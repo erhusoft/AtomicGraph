@@ -106,4 +106,55 @@ int main() {
     CHECK(g.value(inv) == 5 && g.contains(live.id));
     g.flushInvalidations();
     CHECK(!g.contains(live.id));
+    {
+        atg::Graph graph;
+        auto child = graph.makeSubgraph();
+        auto value = graph.input<int>(child, 7);
+        int hooks = 0;
+        bool inside = false;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::invalidateSubgraph && event.primary == child) {
+                CHECK(inside);
+                CHECK(graph.contains(value.id));
+                ++hooks;
+            }
+        });
+        auto rule = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            inside = true;
+            graph.invalidate(child);
+            CHECK(hooks == 1);
+            inside = false;
+            co_return co_await c.read(value);
+        });
+        CHECK(graph.value(rule) == 7);
+        CHECK(graph.contains(value.id));
+        graph.flushInvalidations();
+        CHECK(!graph.contains(value.id));
+        CHECK(hooks == 1);
+    }
+
+    {
+        atg::Graph graph;
+        auto parent = graph.makeSubgraph();
+        auto child = graph.makeSubgraph(parent);
+        auto input = graph.input<int>(child, 5);
+        auto inside = graph.rule<int>(parent, [input](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(input);
+        });
+        auto outside = graph.rule<int>(graph.root(), [input](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(input);
+        });
+        CHECK(graph.value(inside) == 5);
+        CHECK(graph.value(outside) == 5);
+        std::vector<atg::Id> removed;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::removeEdge) removed.push_back(event.primary);
+        });
+        graph.invalidate(parent);
+        CHECK(removed == std::vector<atg::Id>{outside.id});
+        CHECK(graph.value(outside) == 5);
+        CHECK(graph.inputs(outside.id).empty());
+        graph.verify();
+    }
+
 }

@@ -18,6 +18,7 @@ void Graph::freeNode(Id id) {
     removeAllInputs(id);
     for (auto consumer : n.outputs) if (contains(consumer)) {
         auto& other = node(consumer);
+        if (subgraph(other.owner).removing) continue;
         bool hadInput = false;
         for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e); hadInput = true; }
         std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });

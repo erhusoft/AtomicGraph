@@ -44,6 +44,8 @@ struct Node {
     std::vector<Id> outputs;
     std::uint64_t version = 0;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
+    /// Whether the last update was cancelled while retaining its provisional value.
+    bool cancelledUpdate = false;
     Layout valueLayout;
     std::function<RuleTask(Context&)> evaluate;
     std::vector<std::pair<std::uint64_t, std::function<void()>>> valueObservers;

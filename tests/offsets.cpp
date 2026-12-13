@@ -93,4 +93,25 @@ int main() {
         CHECK(graph.value(reader) == 7 && runs == 1);
     }
 
+    {
+        atg::Graph graph;
+        auto first = graph.input<Pair>(graph.root(), {1, 7});
+        auto second = graph.input<Pair>(graph.root(), {2, 7});
+        auto indirect = graph.indirect<Pair>(graph.root(), first);
+        auto field = graph.offset<Pair, std::uint32_t>(graph.root(), indirect, offsetof(Pair, second));
+        int runs = 0;
+        auto reader = graph.rule<std::uint32_t>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            ++runs;
+            auto value = co_await c.readChanged(field);
+            CHECK(value.changed);
+            co_return value.value;
+        });
+        CHECK(graph.value(reader) == 7 && runs == 1);
+        graph.setSource(indirect.id, second.id);
+        CHECK(graph.value(reader) == 7);
+        CHECK(runs == 2);
+        graph.setSource(indirect.id, second.id);
+        CHECK(graph.value(reader) == 7 && runs == 2);
+    }
+
 }

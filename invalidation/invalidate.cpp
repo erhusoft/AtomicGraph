@@ -30,7 +30,10 @@ void Graph::invalidate(Id id) {
         }
         std::erase(subgraph(id).parents, parent);
     }
-    subgraph(id).falling = true; pendingInvalidations_.push_back(id);
+    subgraph(id).falling = true;
+    subgraph(id).invalidationTraced = true;
+    pendingInvalidations_.push_back(id);
+    if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
     if (!updating_ && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
 }
 void Graph::flushInvalidations() {
@@ -46,7 +49,11 @@ void Graph::flushInvalidations() {
         while (!stack.empty()) {
             auto next = stack.back(); stack.pop_back();
             if (!seen.insert(next.raw()).second) continue;
-            auto& sg = subgraph(next); sg.falling = true; plan.push_back(next);
+            auto& sg = subgraph(next); sg.falling = true; sg.removing = true; plan.push_back(next);
+            if (!sg.invalidationTraced) {
+                sg.invalidationTraced = true;
+                if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, next);
+            }
             auto children = sg.children;
             for (auto [child, tag] : children) {
                 (void)tag;
@@ -62,7 +69,6 @@ void Graph::flushInvalidations() {
             for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
         }
         for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
-            if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, *i);
             auto members = std::exchange(subgraph(*i).members, {});
             for (auto member : members) freeNode(member);
         }
