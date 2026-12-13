@@ -154,7 +154,7 @@ static void test_indirect_and_offset(void) {
 static void test_weak_contexts_observers_and_dag(void) {
     uint32_t maj = 0, min = 0;
     atg_abi_version(&maj, &min);
-    C_CHECK(maj == 1 && min == 1);
+    C_CHECK(maj == 1 && min >= 1);
 
     atg_graph_t* g = NULL;
     C_CHECK(atg_graph_create(&g) == ATG_OK);

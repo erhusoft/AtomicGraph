@@ -14,7 +14,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 1u
+#define ATG_ABI_VERSION_MINOR 2u
 
 void atg_abi_version(uint32_t* out_major, uint32_t* out_minor);
 
@@ -333,6 +333,141 @@ atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t at
 atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
 atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph);
 atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr);
+
+/* =========================================================================
+ * Block 3 Functions (ABI 1.2): Owned Strings, Tracing, Profiling, Tree,
+ * Description/Search/ArchiveJSON, and TCP DebugServer
+ * ========================================================================= */
+
+typedef uint64_t atg_tree_elem_id_t;
+typedef uint32_t atg_named_event_id_t;
+typedef uint32_t atg_trace_mask_t;
+
+#define ATG_TRACE_MASK_ALL (~(atg_trace_mask_t)0u)
+
+/* Heap-allocated UTF-8 string owned by the caller; release via atg_string_free. */
+typedef struct atg_string_t {
+    char* data;
+    size_t len;
+} atg_string_t;
+
+void atg_string_free(atg_string_t str);
+
+/* Tracing. */
+typedef enum atg_trace_event_kind_t {
+    ATG_TRACE_BEGIN_UPDATE = 0,
+    ATG_TRACE_END_UPDATE = 1,
+    ATG_TRACE_UPDATE_ATTRIBUTE = 2,
+    ATG_TRACE_SET_VALUE = 3,
+    ATG_TRACE_MARK_DIRTY = 4,
+    ATG_TRACE_ADD_EDGE = 5,
+    ATG_TRACE_REMOVE_EDGE = 6,
+    ATG_TRACE_SET_SOURCE = 7,
+    ATG_TRACE_SET_DEPENDENCY = 8,
+    ATG_TRACE_MUTATE_BODY = 9,
+    ATG_TRACE_CREATE_SUBGRAPH = 10,
+    ATG_TRACE_INVALIDATE_SUBGRAPH = 11,
+    ATG_TRACE_ADD_CHILD = 12,
+    ATG_TRACE_REMOVE_CHILD = 13,
+    ATG_TRACE_SET_NEEDS_UPDATE = 14,
+    ATG_TRACE_SET_DEADLINE = 15,
+    ATG_TRACE_PASSED_DEADLINE = 16,
+    ATG_TRACE_NAMED_EVENT = 17
+} atg_trace_event_kind_t;
+
+typedef struct atg_trace_event_t {
+    uint64_t timestamp_ns;
+    atg_trace_event_kind_t kind;
+    uint64_t graph_id;
+    uint64_t primary;
+    uint64_t secondary;
+    bool changed;
+    const char* name; /* Borrowed UTF-8 string valid only during the callback. */
+} atg_trace_event_t;
+
+typedef void (*atg_trace_cb_fn)(const atg_trace_event_t* event, void* user_ctx);
+
+atg_status_t atg_trace_add(
+    atg_graph_t* graph,
+    atg_trace_cb_fn cb,
+    void* user_ctx,
+    atg_destroy_ctx_fn destroy_ctx,
+    atg_trace_mask_t mask,
+    atg_unique_id_t* out_token);
+atg_status_t atg_trace_remove(atg_graph_t* graph, atg_unique_id_t token);
+atg_status_t atg_trace_prepare(atg_graph_t* graph, atg_unique_id_t token);
+atg_status_t atg_trace_register_named_event(
+    const char* subsystem, const char* name, atg_named_event_id_t* out_event_id);
+atg_status_t atg_trace_record_named_event(
+    atg_graph_t* graph, atg_named_event_id_t event_id, uint64_t subject);
+atg_status_t atg_trace_record_custom_event(
+    atg_graph_t* graph, const char* name, uint64_t subject);
+
+/* Profiling. */
+atg_status_t atg_profile_start(atg_graph_t* graph);
+atg_status_t atg_profile_stop(atg_graph_t* graph);
+atg_status_t atg_profile_is_enabled(const atg_graph_t* graph, bool* out_enabled);
+atg_status_t atg_profile_reset(atg_graph_t* graph);
+void atg_profile_start_global(void);
+void atg_profile_stop_global(void);
+bool atg_profile_is_global_enabled(void);
+void atg_profile_reset_global(void);
+atg_status_t atg_profile_mark(atg_graph_t* graph, const char* label);
+atg_status_t atg_profile_get_counts(const atg_graph_t* graph, size_t* out_attr_count, size_t* out_mark_count);
+
+/* Subgraph tree recording. */
+atg_status_t atg_graph_set_should_record_tree(atg_graph_t* graph, bool enabled);
+atg_status_t atg_graph_should_record_tree(const atg_graph_t* graph, bool* out_enabled);
+atg_status_t atg_tree_begin_element(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_attr_id_t value_attr,
+    const char* type_name,
+    uint32_t flags,
+    atg_tree_elem_id_t* out_elem);
+atg_status_t atg_tree_end_element(atg_graph_t* graph, atg_subgraph_id_t subgraph);
+atg_status_t atg_tree_add_value(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    const char* key,
+    atg_attr_id_t attr,
+    const char* type_name,
+    uint32_t flags);
+atg_status_t atg_tree_get_root(const atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_tree_elem_id_t* out_elem);
+
+/* Description, search & JSON archive. */
+typedef enum atg_description_format_t {
+    ATG_DESC_TEXT = 0,
+    ATG_DESC_DOT = 1,
+    ATG_DESC_JSON = 2
+} atg_description_format_t;
+
+atg_status_t atg_graph_copy_description(
+    const atg_graph_t* graph, atg_description_format_t format, atg_string_t* out_str);
+atg_status_t atg_graph_archive_json(const atg_graph_t* graph, const char* path);
+atg_status_t atg_graph_search(
+    const atg_graph_t* graph,
+    atg_subgraph_id_t subgraph_filter,
+    uint8_t flags_mask,
+    bool only_dirty,
+    bool only_with_value,
+    atg_attr_id_t* out_attrs,
+    size_t capacity,
+    size_t* out_total_count);
+
+/* Cross-platform TCP DebugServer. */
+typedef enum atg_debug_server_mode_t {
+    ATG_DEBUG_SERVER_NONE = 0,
+    ATG_DEBUG_SERVER_LOCAL = 1,
+    ATG_DEBUG_SERVER_NETWORK = 2
+} atg_debug_server_mode_t;
+
+atg_status_t atg_debug_server_start(atg_debug_server_mode_t mode, uint16_t port, bool* out_started);
+void atg_debug_server_stop(void);
+bool atg_debug_server_is_running(void);
+uint16_t atg_debug_server_port(void);
+atg_status_t atg_debug_server_copy_url(atg_string_t* out_url);
+atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled);
 
 #ifdef __cplusplus
 }
