@@ -37,5 +37,7 @@ struct Subgraph {
     std::vector<TreeElementId> treeStack;
     /// All tree element IDs owned by this subgraph (freed on invalidation).
     std::vector<TreeElementId> treeElements;
+    /// Optional attribute that owns this subgraph's tree (`Subgraph(graph:attribute:)`).
+    Id treeOwner;
 };
 }

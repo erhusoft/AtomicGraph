@@ -55,6 +55,7 @@ void Graph::setSource(Id id, Id source) {
     }
     if (n.source == source) return;
     n.source = source; n.dirty = true; n.force = true;
+    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
     rebuildView(id); propagate(id);
 }
 void Graph::setDependency(Id id, Id dependency) {
@@ -64,6 +65,7 @@ void Graph::setDependency(Id id, Id dependency) {
     if (dependency == id) throw std::logic_error("Indirect dependency cycle");
     if (n.dependency == dependency) return;
     n.dependency = dependency; n.dirty = true; n.force = true;
+    if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, id, dependency);
     rebuildView(id); propagate(id);
 }
 }
