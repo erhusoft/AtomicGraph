@@ -12,7 +12,7 @@ namespace atg {
 struct InputEdge {
     Id source;
     std::uint64_t seen = 0;
-    bool read = false, changed = true, always = false;
+    bool read = false, changed = true, always = false, keepForNextRun = false, prefetches = true;
     Id outputTarget;
 };
 class Context;

@@ -39,5 +39,7 @@ struct Subgraph {
     std::vector<TreeElementId> treeElements;
     /// Optional attribute that owns this subgraph's tree (`Subgraph(graph:attribute:)`).
     Id treeOwner;
+    /// User-assigned subgraph index (`AGSubgraphSetIndex` / `AGSubgraphGetIndex`).
+    std::uint32_t index = 0;
 };
 }

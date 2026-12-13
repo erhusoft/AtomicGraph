@@ -1,7 +1,15 @@
 #include "subgraphs/graph.h"
 namespace atg {
 void Graph::invalidateValue(Id id) {
-    auto& n = node(id); n.dirty = true; n.force = true; n.selfModified = false;
+    auto& n = node(id);
+    bool wasDirty = n.dirty;
+    n.dirty = true; n.force = true; n.selfModified = false;
+    if (n.kind == NodeKind::direct && !n.evaluate) {
+        ++n.version;
+        ++changeCount_;
+    } else if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) {
+        emitTrace(TraceEventKind::markDirty, id, {}, true);
+    }
     markDirtyFlags(n.owner, n.flags); propagate(id);
 }
 void Graph::invalidateAllValues() {

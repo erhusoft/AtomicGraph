@@ -39,6 +39,8 @@ const char* traceEventKindName(TraceEventKind kind) {
     case TraceEventKind::setDeadline: return "set_deadline";
     case TraceEventKind::passedDeadline: return "passed_deadline";
     case TraceEventKind::namedEvent: return "named_event";
+    case TraceEventKind::beginUpdateAttribute: return "begin_update_attribute";
+    case TraceEventKind::beginUpdateSubgraph: return "begin_update_subgraph";
     }
     return "unknown";
 }

@@ -53,6 +53,10 @@ enum class TraceEventKind {
     passedDeadline,
     /// A custom named event was recorded via ``Graph::recordNamedEvent``.
     namedEvent,
+    /// A rule attribute began executing its body (`AGTrace.begin_update_attribute`).
+    beginUpdateAttribute,
+    /// A subgraph began an update pass (`AGTrace.begin_update_subgraph`; `primary` = subgraph, `secondary.index` = flags).
+    beginUpdateSubgraph,
 };
 
 /// Returns the single-bit ``TraceEventMask`` corresponding to `kind`.
