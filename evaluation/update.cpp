@@ -119,6 +119,10 @@ void Graph::update(Id target) {
     push(target);
     while (!stack.empty()) {
         auto& f = stack.back(); auto& n = node(f.id);
+        if (!isValid(n.owner)) {
+            n.dirty = false; n.force = false; n.pendingView = false;
+            pop(); continue;
+        }
         if (!f.started) {
             if (n.kind != NodeKind::direct) {
                 if (!f.cancelled && contains(n.dependency)
