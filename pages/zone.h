@@ -90,7 +90,7 @@ public:
             if (current_ && used_ < 512) give({current_, used_, 512 - used_});
             if (current_) used_ = 512;
             start = aligned(24, align);
-            if (size >= 257 && !edge) {
+            if (size >= 257) {
                 auto count = (start + size + 511) / 512;
                 auto page = take();
                 for (std::size_t i = 1; i < count; ++i) take();
