@@ -16,6 +16,10 @@ struct Subgraph {
     std::uint32_t context = 1;
     /// `true` once invalidation has started for this subgraph.
     bool falling = false;
+    /// Whether the invalidation hook has already been delivered.
+    bool invalidationTraced = false;
+    /// Whether this subgraph belongs to the active physical removal closure.
+    bool removing = false;
     /// Aggregated attribute flag bitmasks for this subgraph and its descendants.
     std::uint8_t summary = 0, dirtyOwn = 0, dirtyDescendant = 0;
     /// Page reservation zone owned by this subgraph.

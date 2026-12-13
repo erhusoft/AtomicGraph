@@ -43,9 +43,10 @@ void Graph::propagate(Id id) {
         if (!contains(next) || !nodes_.markVisited(next.index(), epoch)) continue;
         auto& n = nodes_.at(next.index());
         bool wasDirty = n.dirty;
-        n.dirty = true; markDirtyFlags(n.owner, n.flags);
+        n.dirty = true;
         markUnprefetched(next);
         if (!wasDirty) {
+            markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
             if (!n.outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
         }
@@ -140,9 +141,10 @@ void Graph::update(Id target) {
                     push(n.source); continue;
                 }
                 refreshView(f.id); n.dirty = f.cancelled; n.force = f.cancelled;
+                n.cancelledUpdate = f.cancelled;
                 n.pendingView = false; pop(); continue;
             }
-            if (f.cancelled) { n.dirty = true; n.force = true; pop(); continue; }
+            if (f.cancelled) { n.dirty = true; n.force = true; n.cancelledUpdate = true; pop(); continue; }
             bool pushed = false;
             while (f.next < n.inputs.size()) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
@@ -169,6 +171,7 @@ void Graph::update(Id target) {
                 }
                 if (initialExternal) n.needsInitialUpdate = false;
                 n.force = false;
+                n.cancelledUpdate = false;
                 if (wasDirty && !n.dirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
                 pop(); continue;
             }
@@ -222,7 +225,7 @@ void Graph::update(Id target) {
             }
             else {
                 bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
-                    && (node(e.source).force || f.propagationEpoch != propagationEpoch_);
+                    && (node(e.source).cancelledUpdate || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
                 // A dirty source preserves its existing changed bit; it does not force a change.
                 if (!srcDirty) e.changed = false;
@@ -232,6 +235,7 @@ void Graph::update(Id target) {
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
         bool wasDirty = n.dirty;
         n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; n.bodyModified = false;
+        n.cancelledUpdate = f.cancelled;
         if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
         pop();
     }

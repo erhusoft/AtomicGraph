@@ -88,4 +88,24 @@ int main() {
         CHECK(graph.value(reader) == 0);
         CHECK(runs == 1);
     }
+    {
+        atg::Graph graph;
+        auto parent = graph.makeSubgraph();
+        auto child = graph.makeSubgraph(parent);
+        auto source = graph.input<int>(child, 0);
+        bool mutate = true;
+        auto reader = graph.rule<int>(child, [&](atg::Context& c) -> atg::RuleTask {
+            auto value = co_await c.read(source);
+            if (mutate) {
+                mutate = false;
+                graph.withoutUpdate([&] { graph.set(source, 1); });
+            }
+            co_return value;
+        });
+        graph.setFlags(reader.id, 1);
+        graph.updateSubgraph(parent, 1);
+        CHECK(!graph.isDirtySubgraph(parent, 1));
+        CHECK(!graph.isDirtySubgraph(child, 1));
+    }
+
 }

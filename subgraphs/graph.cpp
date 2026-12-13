@@ -406,9 +406,12 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
     mutator(n.body);
     if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
     if (invalidating) {
+        bool wasDirty = n.dirty;
         n.dirty = true;
         n.force = true;
         n.bodyModified = true;
+        if (!wasDirty && n.evaluate && !traces_.empty()) emitTrace(TraceEventKind::markDirty, id, {}, true);
+        markDirtyFlags(n.owner, n.flags);
         propagate(id);
     }
 }

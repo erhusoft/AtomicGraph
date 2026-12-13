@@ -56,7 +56,19 @@ void Graph::setSource(Id id, Id source) {
     if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
     if (n.source == source) return;
     n.source = source; n.dirty = true; n.force = true;
-    rebuildView(id); propagate(id);
+    rebuildView(id);
+    // Native redirects mark downstream range edges without comparing projected values.
+    std::vector<Id> views{n.outputs.begin(), n.outputs.end()};
+    std::unordered_set<std::uint64_t> visited;
+    while (!views.empty()) {
+        auto view = views.back(); views.pop_back();
+        if (!contains(view) || !visited.insert(view.raw()).second) continue;
+        auto& dependent = node(view);
+        if (dependent.kind == NodeKind::direct) continue;
+        dependent.sticky = true;
+        views.insert(views.end(), dependent.outputs.begin(), dependent.outputs.end());
+    }
+    propagate(id);
 }
 void Graph::setDependency(Id id, Id dependency) {
     auto& n = node(id);

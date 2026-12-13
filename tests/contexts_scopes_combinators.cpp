@@ -188,4 +188,26 @@ int main() {
         graph.prefetchValue(input.id);
         CHECK(runs == 0);
     }
+    {
+        atg::Graph graph;
+        auto child = graph.makeSubgraph();
+        auto rule = graph.rule<int>(child, [](atg::Context&) -> atg::RuleTask { co_return 3; });
+        graph.setFlags(rule.id, 2);
+        graph.updateSubgraph(child, 2);
+        CHECK(!graph.isDirtySubgraph(child, 2));
+        int dirtied = 0;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::markDirty && event.primary == rule.id && event.changed)
+                ++dirtied;
+        });
+        graph.mutateBody(rule.id, [](std::any&) {});
+        CHECK(dirtied == 1);
+        CHECK(graph.isDirtySubgraph(child, 2));
+        graph.mutateBody(rule.id, [](std::any&) {});
+        CHECK(dirtied == 1);
+        graph.updateSubgraph(child, 2);
+        CHECK(!graph.isDirtySubgraph(child, 2));
+        CHECK(graph.value(rule) == 3);
+    }
+
 }

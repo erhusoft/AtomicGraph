@@ -106,4 +106,26 @@ int main() {
         CHECK(graph.value(reader) == 3);
         CHECK(runs == 2);
     }
+    {
+        atg::Graph graph;
+        auto cold = graph.rule<int>(graph.root(), [](atg::Context&) -> atg::RuleTask { co_return 1; });
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            graph.recordDynamicRead(c.attribute(), cold.id);
+            co_return 7;
+        });
+        CHECK(graph.value(reader) == 7);
+        CHECK(!graph.hasValue(cold.id));
+        CHECK(graph.isDirty(cold.id));
+        CHECK(!graph.isDirty(reader.id));
+        CHECK(graph.value(cold) == 1);
+        graph.invalidateValue(cold.id);
+        auto pendingReader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            graph.recordDynamicRead(c.attribute(), cold.id);
+            co_return 7;
+        });
+        CHECK(graph.value(pendingReader) == 7);
+        CHECK(graph.isDirty(cold.id));
+        CHECK(!graph.isDirty(pendingReader.id));
+    }
+
 }
