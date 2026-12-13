@@ -35,6 +35,33 @@ static void triple_rule(atg_eval_ctx_t* ctx, void* raw) {
     C_CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
 }
 
+typedef struct cancel_ctx_t {
+    atg_attr_id_t src;
+    atg_type_id_t type;
+    int* evals;
+    bool initialized;
+} cancel_ctx_t;
+
+static void cancel_rule(atg_eval_ctx_t* ctx, void* raw) {
+    cancel_ctx_t* c = (cancel_ctx_t*)raw;
+    (*c->evals)++;
+    int32_t v = 0;
+    C_CHECK(atg_eval_read(ctx, c->src, c->type, &v) == ATG_OK);
+    if (v == 7) {
+        if (!c->initialized) {
+            c->initialized = true;
+            int32_t init_val = 100;
+            C_CHECK(atg_eval_set_output(ctx, &init_val) == ATG_OK);
+        } else {
+            C_CHECK(atg_eval_cancel_update(ctx) == ATG_OK);
+        }
+        return;
+    }
+    c->initialized = true;
+    int32_t out = v + 10;
+    C_CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
+}
+
 int main(void) {
     atg_graph_t* g = NULL;
     C_CHECK(atg_graph_create(&g) == ATG_OK);
@@ -108,6 +135,55 @@ int main(void) {
         has_val = true;
         C_CHECK(atg_weak_get_value(g, w, i32_type, &got, &has_val) == ATG_OK);
         C_CHECK(has_val == false);
+    }
+
+    /* Bug 3 (CANCEL seed=826, 1582): Downstream rule reading a cancelled/dirty rule stays dirty. */
+    {
+        int32_t s_init = 2;
+        atg_attr_id_t src = ATG_ATTR_NIL, mid = ATG_ATTR_NIL, dst = ATG_ATTR_NIL;
+        C_CHECK(atg_attr_create_input(g, root, i32_type, ATG_COMPARE_BITWISE, &s_init, &src) == ATG_OK);
+
+        int mid_evals = 0, dst_evals = 0;
+        cancel_ctx_t* mctx = (cancel_ctx_t*)malloc(sizeof(cancel_ctx_t));
+        mctx->src = src; mctx->type = i32_type; mctx->evals = &mid_evals; mctx->initialized = false;
+        atg_rule_desc_t mdesc = {
+            .struct_size = sizeof(atg_rule_desc_t),
+            .value_type = i32_type, .compare_mode = ATG_COMPARE_BITWISE,
+            .eval = cancel_rule, .rule_ctx = mctx, .destroy_ctx = free
+        };
+        C_CHECK(atg_attr_create_rule(g, root, &mdesc, &mid) == ATG_OK);
+
+        read_ctx_t* dctx = (read_ctx_t*)malloc(sizeof(read_ctx_t));
+        dctx->src = mid; dctx->type = i32_type; dctx->evals = &dst_evals;
+        atg_rule_desc_t ddesc = {
+            .struct_size = sizeof(atg_rule_desc_t),
+            .value_type = i32_type, .compare_mode = ATG_COMPARE_BITWISE,
+            .eval = triple_rule, .rule_ctx = dctx, .destroy_ctx = free
+        };
+        C_CHECK(atg_attr_create_rule(g, root, &ddesc, &dst) == ATG_OK);
+
+        int32_t out = 0;
+        /* Initial eval of mid only: mid = 12 */
+        C_CHECK(atg_attr_get_value(g, mid, i32_type, &out) == ATG_OK && out == 12);
+        C_CHECK(mid_evals == 1 && dst_evals == 0);
+
+        /* Trigger cancel on mid, then read dst for the first time:
+           mid cancels (keeps 12, stays dirty); dst evaluates (36) and MUST stay dirty. */
+        int32_t s_cancel = 7;
+        C_CHECK(atg_attr_set_value(g, src, i32_type, &s_cancel, NULL) == ATG_OK);
+        C_CHECK(atg_attr_get_value(g, dst, i32_type, &out) == ATG_OK && out == 36);
+        C_CHECK(mid_evals == 2 && dst_evals == 1);
+
+        /* Second read of dst while src is still 7: dst stayed dirty so it re-polls mid
+           (mid_evals becomes 3); mid cancels without changing value, so dst_evals stays 1. */
+        C_CHECK(atg_attr_get_value(g, dst, i32_type, &out) == ATG_OK && out == 36);
+        C_CHECK(mid_evals == 3 && dst_evals == 1);
+
+        /* Once src stops cancelling, mid produces 15 and dst re-evaluates to 45. */
+        int32_t s_ok = 5;
+        C_CHECK(atg_attr_set_value(g, src, i32_type, &s_ok, NULL) == ATG_OK);
+        C_CHECK(atg_attr_get_value(g, dst, i32_type, &out) == ATG_OK && out == 45);
+        C_CHECK(mid_evals == 4 && dst_evals == 2);
     }
 
     atg_graph_destroy(g);
