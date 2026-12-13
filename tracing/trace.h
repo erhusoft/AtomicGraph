@@ -23,6 +23,12 @@ enum class TraceEventKind {
     markDirty,
     /// A dependency edge was added from `secondary` (source) to `primary` (consumer).
     addEdge,
+    /// A dependency edge was removed between `primary` (consumer) and `secondary` (source).
+    removeEdge,
+    /// An indirect attribute's source was updated (`primary` = indirect, `secondary` = new source or empty).
+    setSource,
+    /// An indirect attribute's producer dependency was updated (`primary` = indirect, `secondary` = dependency or empty).
+    setDependency,
     /// A subgraph was created (`primary` = subgraph ID).
     createSubgraph,
     /// A subgraph began invalidation (`primary` = subgraph ID).

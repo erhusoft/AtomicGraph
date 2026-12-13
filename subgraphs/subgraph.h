@@ -24,6 +24,9 @@ struct Subgraph {
     NodeCache cache;
     /// Registered invalidation observers paired with their removable ``ObserverId``.
     std::vector<std::pair<ObserverId, std::function<void()>>> observers;
+    /// `true` once the 24-byte observer vector slot has been reserved in ``zone``
+    /// (retained until subgraph invalidation, matching `AG::Subgraph::remove_observer`).
+    bool hasObserverSlot = false;
     /// Attributes owned directly by this subgraph, and parent subgraph links in the DAG.
     std::vector<Id> members, parents;
     /// Child subgraphs paired with their 2-bit edge tags.

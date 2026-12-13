@@ -5,7 +5,12 @@ namespace atg {
 ObserverId Graph::onInvalidate(Id id, std::function<void()> callback) {
     auto& sg = subgraph(id);
     if (sg.falling) throw std::logic_error("Falling subgraph");
-    if (sg.observers.empty()) sg.zone.allocate(24, 8);
+    if (!sg.hasObserverSlot) {
+        // Keep the 24-byte observer slot reserved until subgraph invalidation,
+        // matching AG::Subgraph::remove_observer (0x1b1a5bcec).
+        sg.zone.allocate(24, 8);
+        sg.hasObserverSlot = true;
+    }
     auto observerId = nextObserverId_++;
     sg.observers.emplace_back(observerId, std::move(callback));
     return observerId;
@@ -85,8 +90,16 @@ void Graph::invalidate() {
     for (auto& slot : subgraphs_) {
         if (slot.object && slot.object->id != root_) live.push_back(slot.object->id);
     }
-    for (auto id : live) {
-        if (isLive(id) && !subgraph(id).falling) invalidate(id);
+    {
+        bool wasDeferring = beginDeferringInvalidation();
+        struct DeferGuard {
+            Graph* g;
+            bool was;
+            ~DeferGuard() { g->endDeferringInvalidation(was); }
+        } guard{this, wasDeferring};
+        for (auto id : live) {
+            if (isLive(id) && !subgraph(id).falling) invalidate(id);
+        }
     }
     if (isLive(root_)) {
         clearSubgraphTree(root_);

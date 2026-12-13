@@ -18,14 +18,25 @@ void Graph::freeNode(Id id) {
     removeAllInputs(id);
     for (auto consumer : n.outputs) if (contains(consumer)) {
         auto& other = node(consumer);
-        for (auto& e : other.inputs) if (e.source == id) releaseOutput(e);
+        bool hadInput = false;
+        for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e); hadInput = true; }
         std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });
+        if (hadInput && !traces_.empty()) emitTrace(TraceEventKind::removeEdge, consumer, id);
         if (isValid(other.owner) && other.kind != NodeKind::direct) {
             if (other.kind == NodeKind::offset) detachOffsetReaders(consumer);
-            if (other.dependency == id) other.dependency = {};
+            bool isMutableIndirect = other.kind == NodeKind::indirect;
+            if (other.dependency == id) {
+                other.dependency = {};
+                if (isMutableIndirect && !traces_.empty()) {
+                    emitTrace(TraceEventKind::setDependency, consumer, Id{});
+                }
+            }
             if (other.source == id) {
                 other.source = other.initialSource != id && contains(other.initialSource)
                     && isValid(node(other.initialSource).owner) ? other.initialSource : Id{};
+                if (isMutableIndirect && !traces_.empty()) {
+                    emitTrace(TraceEventKind::setSource, consumer, other.source);
+                }
             }
             rebuildView(consumer); other.dirty = true;
         }
