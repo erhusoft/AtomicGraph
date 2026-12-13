@@ -440,6 +440,11 @@ public:
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, false, always);
     }
+    /// Records a dynamic read edge (`read = true`, pruned if unread in a later evaluation).
+    void recordDynamicRead(Id consumer, Id source) {
+        if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
+        recordRead(consumer, source, true, false);
+    }
     /// Stores an opaque body object on attribute `id`.
     void setBody(Id id, std::any body) { node(id).body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
