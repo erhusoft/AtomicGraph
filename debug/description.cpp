@@ -1,4 +1,5 @@
 #include "subgraphs/graph.h"
+#include <fstream>
 #include <sstream>
 namespace atg {
 namespace {
@@ -138,5 +139,13 @@ std::string Graph::jsonDescription() const {
     }
     out << "]}";
     return out.str();
+}
+
+bool Graph::archiveJSON(const std::string& path) const {
+    auto json = jsonDescription();
+    std::ofstream out(path, std::ios::out | std::ios::trunc);
+    if (!out.is_open()) return false;
+    out << json << '\n';
+    return out.good();
 }
 }

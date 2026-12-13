@@ -8,6 +8,12 @@
 namespace atg {
 /// Removable token identifying a trace listener attached to a ``Graph``.
 using TraceId = std::uint64_t;
+/// Bitmask of enabled ``TraceEventKind`` values for a trace listener.
+using TraceEventMask = std::uint32_t;
+/// Mask enabling every ``TraceEventKind``.
+inline constexpr TraceEventMask kTraceEventMaskAll = ~std::uint32_t{0};
+/// Identifier returned by ``Graph::registerNamedEvent`` for subsystem-scoped custom events.
+using NamedEventId = std::uint32_t;
 
 /// Event kinds emitted to attached trace listeners (`AGTrace`).
 enum class TraceEventKind {
@@ -48,6 +54,14 @@ enum class TraceEventKind {
     /// A custom named event was recorded via ``Graph::recordNamedEvent``.
     namedEvent,
 };
+
+/// Returns the single-bit ``TraceEventMask`` corresponding to `kind`.
+constexpr TraceEventMask traceEventBit(TraceEventKind kind) {
+    return std::uint32_t{1} << static_cast<std::uint32_t>(kind);
+}
+
+/// Returns a stable human-readable name for `kind`.
+const char* traceEventKindName(TraceEventKind kind);
 
 /// Single trace event recorded during graph execution.
 struct TraceEvent {
@@ -93,6 +107,14 @@ struct AttributeProfile {
     std::uint64_t totalDurationNs = 0;
 };
 
+/// Timestamped mark recorded in a graph's profile (`AGGraphMarkProfile`).
+struct ProfileMark {
+    /// Monotonic steady-clock timestamp in nanoseconds.
+    std::uint64_t timestampNs = 0;
+    /// User-supplied label for the mark.
+    std::string label;
+};
+
 /// Point-in-time profiling snapshot of a ``Graph`` (`Graph+Profiling`).
 struct ProfileSnapshot {
     /// Process-wide identifier of the graph.
@@ -109,7 +131,12 @@ struct ProfileSnapshot {
     std::uint64_t subgraphs = 0;
     /// Per-attribute evaluation profiles collected since profiling was enabled or reset.
     std::vector<AttributeProfile> attributes;
+    /// Profile marks recorded via ``Graph::markProfile``.
+    std::vector<ProfileMark> marks;
 };
+
+/// Writes `events` to `path` in a deterministic line-oriented `.ag-trace` format.
+bool writeTraceFile(const std::string& path, const std::vector<TraceEvent>& events);
 
 /// Returns the current monotonic steady-clock time in nanoseconds.
 inline std::uint64_t steadyNowNs() {

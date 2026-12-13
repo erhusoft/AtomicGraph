@@ -89,10 +89,16 @@ class Graph {
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;
+    struct TraceListener {
+        TraceId id = 0;
+        TraceEventMask mask = kTraceEventMaskAll;
+        std::function<void(const TraceEvent&)> callback;
+    };
     TraceId nextTraceId_ = 1;
-    std::vector<std::pair<TraceId, std::function<void(const TraceEvent&)>>> traces_;
+    std::vector<TraceListener> traces_;
     bool profiling_ = false;
     std::unordered_map<std::uint64_t, AttributeProfile> profiles_;
+    std::vector<ProfileMark> profileMarks_;
     bool shouldRecordTree_ = false;
     TreeElementId nextTreeElementId_ = 1;
     std::unordered_map<TreeElementId, TreeElement> treeElements_;
@@ -227,20 +233,44 @@ public:
         needsUpdate_ = true;
         if (!traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
     }
-    /// Attaches a trace listener and returns a removable ``TraceId``.
-    TraceId addTrace(std::function<void(const TraceEvent&)> callback);
+    /// Attaches a trace listener filtered by `mask` and returns a removable ``TraceId``.
+    TraceId addTrace(std::function<void(const TraceEvent&)> callback, TraceEventMask mask = kTraceEventMaskAll);
     /// Detaches a previously attached trace listener.
     void removeTrace(TraceId id);
+    /// Replays a snapshot of all live subgraphs, edges, and indirect sources to listener `id` (`AGGraphPrepareTrace`).
+    void prepareTrace(TraceId id);
+    /// Registers a named custom event under `subsystem` and returns its ``NamedEventId``.
+    static NamedEventId registerNamedEvent(std::string subsystem, std::string name);
+    /// Returns `(subsystem, name)` for a registered ``NamedEventId``, or `std::nullopt` if unknown.
+    static std::optional<std::pair<std::string, std::string>> namedEventInfo(NamedEventId id);
     /// Emits a custom named trace event to all attached listeners.
     void recordNamedEvent(std::string name, Id subject = {});
-    /// Enables or disables per-attribute evaluation timing profiling.
+    /// Emits a registered custom named trace event (`subsystem:name`) to all attached listeners.
+    void recordNamedEvent(NamedEventId eventId, Id subject = {});
+    /// Enables or disables per-attribute evaluation timing profiling on this graph.
     void setProfilingEnabled(bool enabled) { profiling_ = enabled; }
-    /// Returns `true` if profiling is currently enabled.
+    /// Convenience alias for `setProfilingEnabled(true)` (`Graph.startProfiling`).
+    void startProfiling() { setProfilingEnabled(true); }
+    /// Convenience alias for `setProfilingEnabled(false)` (`Graph.stopProfiling`).
+    void stopProfiling() { setProfilingEnabled(false); }
+    /// Returns `true` if per-graph profiling is currently enabled.
     bool isProfilingEnabled() const { return profiling_; }
+    /// Returns `true` if either per-graph or global profiling is active.
+    bool isProfilingActive() const { return profiling_ || isGlobalProfilingEnabled(); }
+    /// Enables process-wide profiling (`Graph.startProfiling()`).
+    static void startGlobalProfiling();
+    /// Disables process-wide profiling (`Graph.stopProfiling()`).
+    static void stopGlobalProfiling();
+    /// Returns `true` if process-wide profiling is currently enabled.
+    static bool isGlobalProfilingEnabled();
+    /// Resets global profiling epoch (`Graph.resetProfile()`).
+    static void resetGlobalProfile();
+    /// Records a timestamped profile mark on this graph (`AGGraphMarkProfile`).
+    void markProfile(std::string label);
     /// Returns a ``ProfileSnapshot`` containing current counters and per-attribute timing profiles.
     ProfileSnapshot profileSnapshot() const;
-    /// Clears accumulated per-attribute profiling statistics.
-    void resetProfile() { profiles_.clear(); }
+    /// Clears accumulated per-attribute profiling statistics and marks.
+    void resetProfile() { profiles_.clear(); profileMarks_.clear(); }
     /// Enables or disables automatic recording of attributes into active ``TreeElement``s.
     void setShouldRecordTree(bool enabled) { shouldRecordTree_ = enabled; }
     /// Returns `true` if tree recording is enabled.
@@ -265,6 +295,8 @@ public:
     std::string dotDescription() const;
     /// Exports the graph's counters, subgraphs, nodes, and edges as a JSON string.
     std::string jsonDescription() const;
+    /// Writes ``jsonDescription()`` to `path` (`Graph.archiveJSON(name:)`).
+    bool archiveJSON(const std::string& path) const;
     /// Returns `true` if `setNeedsUpdate()` has been called since the last top-level rule read.
     bool needsUpdate() const { return needsUpdate_; }
     /// Returns `true` while an update pass is actively executing.
