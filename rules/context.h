@@ -100,7 +100,7 @@ public:
     bool hasChanged(Id source) const {
         auto& edges = graph_.node(self_).inputs;
         auto i = std::find_if(edges.begin(), edges.end(), [&](auto& e) { return e.source == source; });
-        return i != edges.end() && i->changed;
+        return i != edges.end() && (i->changed || (graph_.contains(source) && i->seen != graph_.node(source).version));
     }
     /// Returns `true` if any recorded input (excluding `excluded`) changed since this rule last ran.
     bool anyInputsChanged(const std::vector<Id>& excluded = {}) const {

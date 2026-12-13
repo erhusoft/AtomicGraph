@@ -18,7 +18,7 @@ void Graph::recordRead(Id consumer, Id source, bool read, bool always, bool rese
         subgraph(n.owner).zone.reallocate(n.inputBlock, n.inputCapacity * 5, 1);
     }
     if (reserveOutput) this->reserveOutput(source);
-    InputEdge edge{source, s.version, read, !externalAdd, always, externalAdd, prefetches, reserveOutput ? outputTarget(source) : Id{}};
+    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, reserveOutput ? outputTarget(source) : Id{}};
     auto position = std::lower_bound(n.inputs.begin(), n.inputs.end(), s.reservation.offset(),
         [&](auto& e, auto offset) { return node(e.source).reservation.offset() < offset; });
     n.inputs.insert(position, edge); s.outputs.push_back(consumer);
