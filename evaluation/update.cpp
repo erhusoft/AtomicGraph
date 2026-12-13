@@ -7,6 +7,7 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     if (n.value.has_value() && n.equal(n.value, value)) return false;
     if (!n.valueReservation.size)
         n.valueReservation = subgraph(n.owner).zone.allocate(n.valueLayout.reservation().size, n.valueLayout.reservation().alignment);
+    if (!n.value.has_value() && n.needsInitialUpdate) { n.dirty = true; n.force = true; }
     n.value = std::move(value); ++n.version; ++changeCount_;
     n.selfModified = selfCommit;
     recordViewChanges(id);
@@ -148,7 +149,14 @@ void Graph::update(Id target) {
             if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
                 bool wasDirty = n.dirty;
                 n.dirty = false;
-                if (wasDirty && n.evaluate && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+                bool initialExternal = !n.evaluate && n.needsInitialUpdate && n.value.has_value();
+                if (initialExternal && !traces_.empty()) {
+                    emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
+                    emitTrace(TraceEventKind::updateAttribute, f.id, {}, false);
+                }
+                if (initialExternal) n.needsInitialUpdate = false;
+                n.force = false;
+                if (wasDirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
                 pop(); continue;
             }
             for (auto& e : n.inputs) {

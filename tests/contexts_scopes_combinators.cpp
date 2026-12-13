@@ -163,4 +163,29 @@ int main() {
             CHECK(g.value(initial) == 'G');
         });
     }
+    {
+        atg::Graph graph;
+        auto input = graph.external<int>(graph.root());
+        CHECK(graph.isDirty(input.id));
+        graph.set(input, 9);
+        CHECK(static_cast<int>(graph.valueState(input.id)) == 11);
+        CHECK(graph.isDirty(input.id));
+        CHECK(graph.value(input) == 9);
+        auto reader = graph.rule<int>(graph.root(), [input](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(input);
+        });
+        CHECK(graph.value(reader) == 9);
+        CHECK(!graph.isDirty(input.id));
+    }
+    {
+        atg::Graph graph;
+        auto input = graph.input<int>(graph.root(), 5);
+        int runs = 0;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.primary == input.id && event.kind == atg::TraceEventKind::beginUpdateAttribute) ++runs;
+        });
+        graph.invalidateValue(input.id);
+        graph.prefetchValue(input.id);
+        CHECK(runs == 0);
+    }
 }
