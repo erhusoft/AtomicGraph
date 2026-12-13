@@ -61,4 +61,49 @@ int main() {
     CHECK(!g.isDirty(reader.id));
     g.resetSource(ind.id);
     CHECK(g.value(reader) == 10);
+    {
+        atg::Graph graph;
+        auto a = graph.input<int>(graph.root(), 0);
+        auto b = graph.input<int>(graph.root(), 0);
+        int runs = 0;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            if (++runs == 1) {
+                (void)(co_await c.read(a));
+                (void)(co_await c.read(b));
+                co_return 7;
+            }
+            CHECK(c.anyInputsChanged({a.id}));
+            co_return atg::keepValue;
+        });
+        CHECK(graph.value(reader) == 7);
+        graph.set(a, 1);
+        graph.set(b, 1);
+        CHECK(graph.value(reader) == 7);
+        CHECK(graph.inputs(reader.id).size() == 2);
+        graph.set(b, 2);
+        CHECK(graph.value(reader) == 7);
+        CHECK(runs == 3);
+    }
+    {
+        atg::Graph graph;
+        auto a = graph.input<int>(graph.root(), 0);
+        auto b = graph.input<int>(graph.root(), 0);
+        int runs = 0;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            if (++runs == 1) {
+                (void)(co_await c.read(a));
+                (void)(co_await c.read(b));
+                co_return 3;
+            }
+            CHECK(c.anyInputsChanged());
+            co_return atg::keepValue;
+        });
+        CHECK(graph.value(reader) == 3);
+        graph.set(a, 1);
+        CHECK(graph.value(reader) == 3);
+        CHECK(graph.inputs(reader.id) == std::vector<atg::Id>{a.id});
+        graph.set(b, 1);
+        CHECK(graph.value(reader) == 3);
+        CHECK(runs == 2);
+    }
 }
