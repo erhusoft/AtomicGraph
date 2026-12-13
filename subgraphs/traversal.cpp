@@ -44,6 +44,7 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
             for (auto i = members.rbegin(); i != members.rend(); ++i) {
                 if (!isValid(next)) break;
                 if (contains(*i) && (node(*i).flags & flags) && node(*i).dirty) update(*i);
+                flushInvalidations();
             }
         }
         if (isValid(next) && (sg.dirtyDescendant & flags)) {

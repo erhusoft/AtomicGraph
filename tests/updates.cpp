@@ -36,4 +36,56 @@ int main() {
     CHECK(g.value(deep) == 7 && !g.isDirtySubgraph(attached, 2));
     g.invalidate(attached);
     CHECK(!g.contains(deep.id));
+    {
+        atg::Graph graph;
+        auto root = graph.root();
+        auto branch = graph.makeSubgraph(root);
+        auto leaf = graph.makeSubgraph(branch);
+        auto source = graph.input<int>(root, 0);
+        int leafRuns = 0;
+        auto value = graph.rule<int>(leaf, [&](atg::Context& c) -> atg::RuleTask {
+            ++leafRuns;
+            co_return co_await c.read(source);
+        });
+        auto reader = graph.rule<int>(root, [value](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(value);
+        });
+        auto controller = graph.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+            auto next = co_await c.read(source);
+            if (next) graph.invalidate(branch);
+            co_return next;
+        });
+        CHECK(graph.value(reader) == 0);
+        CHECK(graph.value(controller) == 0);
+        graph.setFlags(reader.id, 1);
+        graph.setFlags(controller.id, 1);
+        graph.set(source, 1);
+        graph.updateSubgraph(root, 1);
+        CHECK(leafRuns == 1);
+        CHECK(!graph.contains(value.id));
+        CHECK(graph.value(reader) == 0);
+    }
+    {
+        atg::Graph graph;
+        auto branch = graph.makeSubgraph(graph.root());
+        auto source = graph.input<int>(graph.root(), 0);
+        int runs = 0;
+        auto leaf = graph.rule<int>(branch, [&](atg::Context& c) -> atg::RuleTask {
+            ++runs;
+            co_return co_await c.read(source);
+        });
+        auto controller = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            auto next = co_await c.read(source);
+            if (next) graph.invalidate(branch);
+            co_return next;
+        });
+        auto reader = graph.rule<int>(graph.root(), [=](atg::Context& c) -> atg::RuleTask {
+            (void)(co_await c.read(controller));
+            co_return co_await c.read(leaf);
+        });
+        CHECK(graph.value(reader) == 0);
+        graph.set(source, 1);
+        CHECK(graph.value(reader) == 0);
+        CHECK(runs == 1);
+    }
 }
