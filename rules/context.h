@@ -104,9 +104,11 @@ public:
     }
     /// Returns `true` if any recorded input (excluding `excluded`) changed since this rule last ran.
     bool anyInputsChanged(const std::vector<Id>& excluded = {}) const {
-        for (auto& e : graph_.node(self_).inputs)
+        for (auto& e : graph_.node(self_).inputs) {
+            e.read = true;
             if (e.changed && std::find(excluded.begin(), excluded.end(), e.source) == excluded.end())
                 return true;
+        }
         return false;
     }
     /// Returns the ``Id`` of the attribute currently being evaluated.
