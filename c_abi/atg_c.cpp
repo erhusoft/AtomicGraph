@@ -735,20 +735,23 @@ atg_status_t atg_attr_create_offset(
         return setError(ATG_ERR_OUT_OF_RANGE, "offset range exceeds source layout");
     try {
         atg::Layout valLayout{fldType->size, fldType->align};
-        auto attr = graph->graph.stateful<CValue>(
+        auto id = graph->graph.createCustomOffset(
             toId(subgraph),
-            [source, fldType, byte_offset, compare_mode](atg::Context& c) -> atg::RuleTask {
-                auto parentVal = co_await c.read(atg::Attribute<CValue>{toId(source)});
+            toId(source),
+            std::type_index(typeid(CValue)),
+            valLayout,
+            [fldType, byte_offset, compare_mode](const std::any& srcAny) -> std::any {
+                const auto& parentVal = std::any_cast<const CValue&>(srcAny);
                 const auto* fieldPtr = static_cast<const std::byte*>(parentVal.ptr) + byte_offset;
-                co_return CValue(fldType, compare_mode, fieldPtr);
+                return CValue(fldType, compare_mode, fieldPtr);
             },
-            std::nullopt,
-            atg::Layout{16, 8},
-            valLayout);
-        graph->attrTypes[attr.id.raw()] = field_type;
-        graph->attrModes[attr.id.raw()] = compare_mode;
-        graph->readOnlyAttrs.insert(attr.id.raw());
-        *out_attr = attr.id.raw();
+            [](const std::any& a, const std::any& b) {
+                return std::any_cast<const CValue&>(a) == std::any_cast<const CValue&>(b);
+            });
+        graph->attrTypes[id.raw()] = field_type;
+        graph->attrModes[id.raw()] = compare_mode;
+        graph->readOnlyAttrs.insert(id.raw());
+        *out_attr = id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -774,7 +777,7 @@ atg_status_t atg_weak_get_value(
     void* out_value,
     bool* out_has_value) {
     if (!graph || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
-    if (weak == ATG_WEAK_ATTR_NIL || !graph->graph.contains(toId(weak))) {
+    if (weak == ATG_WEAK_ATTR_NIL || !graph->graph.contains(toId(weak)) || !graph->graph.hasLiveTerminal(toId(weak))) {
         *out_has_value = false;
         return ATG_OK;
     }
