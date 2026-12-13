@@ -33,7 +33,7 @@ struct Node {
     std::function<std::any(const std::any&)> project;
     std::size_t outputCount = 0;
     std::any value, body, observed;
-    bool sticky = false, fullRange = false;
+    bool sticky = false, fullRange = false, needsInitialUpdate = false;
     std::uint8_t flags = 0;
     std::uint64_t flagSequence = 0;
     std::type_index type{typeid(void)};

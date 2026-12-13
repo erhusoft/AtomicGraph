@@ -8,8 +8,9 @@ Attribute<T> Graph::external(Id owner, Layout body, Layout valueLayout) {
     auto& n = node(id);
     n.type = typeid(T);
     n.valueLayout = valueLayout;
-    n.dirty = false;
-    n.force = false;
+    n.dirty = true;
+    n.force = true;
+    n.needsInitialUpdate = true;
     n.reused = false;
     n.equal = [](const std::any& a, const std::any& b) {
         return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);

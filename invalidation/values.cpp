@@ -3,6 +3,7 @@ namespace atg {
 void Graph::invalidateValue(Id id) {
     auto& n = node(id);
     bool wasDirty = n.dirty;
+    if (n.evaluate) n.bodyModified = true;
     n.dirty = true; n.force = true; n.selfModified = false;
     if (n.kind == NodeKind::direct && !n.evaluate) {
         ++n.version;

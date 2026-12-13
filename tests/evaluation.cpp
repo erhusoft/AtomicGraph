@@ -65,4 +65,21 @@ int main() {
     g.set(a, 10);
     CHECK(g.value(chain) == 30010);
     CHECK(g.maxUpdateDepth() >= 30000);
+    {
+        atg::Graph graph;
+        bool modified = false;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context&) -> atg::RuleTask {
+            modified = graph.currentWasModified();
+            co_return 9;
+        });
+        CHECK(graph.value(reader) == 9);
+        CHECK(!modified);
+        graph.invalidateValue(reader.id);
+        CHECK(graph.value(reader) == 9);
+        CHECK(modified);
+        modified = false;
+        graph.invalidateAllValues();
+        CHECK(graph.value(reader) == 9);
+        CHECK(!modified);
+    }
 }
