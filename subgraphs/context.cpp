@@ -23,9 +23,10 @@ void GraphContext::setInvalidationCallback(std::function<void(Id)> callback) {
 void GraphContext::setNeedsUpdate() {
     if (invalidated_ || !graph_ || graph_->isInvalidated())
         throw std::logic_error("GraphContext invalidated");
+    bool wasNeeded = needsUpdate_;
     needsUpdate_ = true;
     counterNeedsUpdate_ = true;
-    graph_->setNeedsUpdate();
+    graph_->markNeedsUpdateFromContext(!wasNeeded);
 }
 
 Id GraphContext::makeSubgraph(Id parent) {

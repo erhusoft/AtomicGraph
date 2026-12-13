@@ -235,11 +235,13 @@ public:
     bool hasValue(Id id) const { return node(id).value.has_value(); }
     /// Marks this graph as needing an update (`AGGraphSetNeedsUpdate`).
     void setNeedsUpdate() {
+        defaultContext().setNeedsUpdate();
+    }
+    /// Marks the graph dirty-update flag and emits `setNeedsUpdate` trace when `emit` is true.
+    void markNeedsUpdateFromContext(bool emit) {
         if (invalidated_) throw std::logic_error("Graph invalidated");
-        if (!needsUpdate_) {
-            needsUpdate_ = true;
-            if (!traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
-        }
+        needsUpdate_ = true;
+        if (emit && !traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
     }
     /// Attaches a trace listener filtered by `mask` and returns a removable ``TraceId``.
     TraceId addTrace(std::function<void(const TraceEvent&)> callback, TraceEventMask mask = kTraceEventMaskAll);
