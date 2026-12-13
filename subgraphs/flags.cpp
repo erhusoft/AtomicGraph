@@ -22,10 +22,14 @@ void Graph::markDirtyFlags(Id id, std::uint8_t flags) {
     }
 }
 void Graph::setFlags(Id id, std::uint8_t flags) {
+    setFlags(id, flags, 0xFF);
+}
+void Graph::setFlags(Id id, std::uint8_t flags, std::uint8_t mask) {
     auto& n = node(id);
-    if (!n.flags && flags) n.flagSequence = ++flagCounter_;
-    n.flags = flags; addSummary(n.owner, flags);
-    if (n.dirty) markDirtyFlags(n.owner, flags);
+    std::uint8_t next = static_cast<std::uint8_t>((n.flags & ~mask) | (flags & mask));
+    if (!n.flags && next) n.flagSequence = ++flagCounter_;
+    n.flags = next; addSummary(n.owner, next);
+    if (n.dirty) markDirtyFlags(n.owner, next);
 }
 bool Graph::intersects(Id id, std::uint8_t flags) const {
     return isLive(id) && (subgraph(id).summary & flags);

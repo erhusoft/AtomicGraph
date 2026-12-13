@@ -1139,6 +1139,8 @@ static atg_trace_event_kind_t toCTraceKind(atg::TraceEventKind k) noexcept {
     case atg::TraceEventKind::setDeadline: return ATG_TRACE_SET_DEADLINE;
     case atg::TraceEventKind::passedDeadline: return ATG_TRACE_PASSED_DEADLINE;
     case atg::TraceEventKind::namedEvent: return ATG_TRACE_NAMED_EVENT;
+    case atg::TraceEventKind::beginUpdateAttribute: return ATG_TRACE_BEGIN_UPDATE_ATTRIBUTE;
+    case atg::TraceEventKind::beginUpdateSubgraph: return ATG_TRACE_BEGIN_UPDATE_SUBGRAPH;
     }
     return ATG_TRACE_NAMED_EVENT;
 }

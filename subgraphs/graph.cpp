@@ -51,22 +51,33 @@ std::shared_ptr<GraphContext> Graph::makeSharedContext() {
 }
 
 void Graph::drainUpdateCallbacks() {
-    if (updating_) return;
-    std::vector<std::function<void()>> toRun;
-    if (defaultContext_ && defaultContext_->needsUpdate_) {
-        defaultContext_->needsUpdate_ = false;
-        if (defaultContext_->updateCallback_) toRun.push_back(defaultContext_->updateCallback_);
-    }
-    std::erase_if(sharedContexts_, [&](const std::weak_ptr<GraphContext>& w) {
-        auto ctx = w.lock();
-        if (!ctx) return true;
-        if (!ctx->invalidated_ && ctx->needsUpdate_) {
-            ctx->needsUpdate_ = false;
-            if (ctx->updateCallback_) toRun.push_back(ctx->updateCallback_);
+    if (updating_ || inUpdateCallback_) return;
+    inUpdateCallback_ = true;
+    struct Guard { bool& flag; ~Guard() { flag = false; } } guard{inUpdateCallback_};
+    for (int iter = 0; iter < 1024; ++iter) {
+        std::vector<std::function<void()>> toRun;
+        bool firedAny = false;
+        if (defaultContext_ && defaultContext_->needsUpdate_) {
+            defaultContext_->needsUpdate_ = false;
+            defaultContext_->counterNeedsUpdate_ = false;
+            firedAny = true;
+            if (defaultContext_->updateCallback_) toRun.push_back(defaultContext_->updateCallback_);
         }
-        return false;
-    });
-    for (auto& cb : toRun) cb();
+        std::erase_if(sharedContexts_, [&](const std::weak_ptr<GraphContext>& w) {
+            auto ctx = w.lock();
+            if (!ctx) return true;
+            if (!ctx->invalidated_ && ctx->needsUpdate_) {
+                ctx->needsUpdate_ = false;
+                ctx->counterNeedsUpdate_ = false;
+                firedAny = true;
+                if (ctx->updateCallback_) toRun.push_back(ctx->updateCallback_);
+            }
+            return false;
+        });
+        if (!firedAny) break;
+        needsUpdate_ = false;
+        for (auto& cb : toRun) cb();
+    }
 }
 
 void Graph::clearContextNeedsUpdate() {
@@ -174,6 +185,21 @@ Id Graph::makeSubgraph(Id parent, std::optional<std::uint32_t> context) {
     if (root_) { ++liveSubgraphs_; ++createdSubgraphs_; }
     if (parent) addChild(parent, id);
     if (!traces_.empty()) emitTrace(TraceEventKind::createSubgraph, id, parent);
+    return id;
+}
+Id Graph::makeStandaloneSubgraph(std::optional<std::uint32_t> context, Id treeOwner) {
+    if (treeOwner && !contains(treeOwner)) throw std::invalid_argument("Invalid tree owner attribute");
+    std::uint32_t index;
+    if (freeSubgraphs_.empty()) {
+        index = static_cast<std::uint32_t>(subgraphs_.size()); subgraphs_.emplace_back();
+    } else { index = freeSubgraphs_.back(); freeSubgraphs_.pop_back(); }
+    auto& slot = subgraphs_[index];
+    auto id = Id::make(index, tag_, slot.generation);
+    slot.object = std::make_unique<Subgraph>(); slot.object->id = id;
+    slot.object->context = context.value_or(1);
+    slot.object->treeOwner = treeOwner;
+    if (root_) { ++liveSubgraphs_; ++createdSubgraphs_; }
+    if (!traces_.empty()) emitTrace(TraceEventKind::createSubgraph, id, {});
     return id;
 }
 void Graph::addChild(Id parent, Id child, std::uint8_t tag) {
@@ -374,14 +400,16 @@ void Graph::validate(Id id) const {
     if (!isLive(n.owner)) throw std::logic_error("Attribute owner subgraph is dead");
 }
 
-void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator) {
+void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, bool invalidating) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
     auto& n = node(id);
     mutator(n.body);
-    n.dirty = true;
-    n.force = true;
     if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
-    propagate(id);
+    if (invalidating) {
+        n.dirty = true;
+        n.force = true;
+        propagate(id);
+    }
 }
 
 Id Graph::createCustomOffset(

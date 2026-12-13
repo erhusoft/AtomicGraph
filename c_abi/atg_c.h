@@ -372,7 +372,9 @@ typedef enum atg_trace_event_kind_t {
     ATG_TRACE_SET_NEEDS_UPDATE = 14,
     ATG_TRACE_SET_DEADLINE = 15,
     ATG_TRACE_PASSED_DEADLINE = 16,
-    ATG_TRACE_NAMED_EVENT = 17
+    ATG_TRACE_NAMED_EVENT = 17,
+    ATG_TRACE_BEGIN_UPDATE_ATTRIBUTE = 18,
+    ATG_TRACE_BEGIN_UPDATE_SUBGRAPH = 19
 } atg_trace_event_kind_t;
 
 typedef struct atg_trace_event_t {

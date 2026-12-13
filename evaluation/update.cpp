@@ -23,6 +23,15 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
 void Graph::propagate(Id id) {
     auto sourceContext = subgraph(node(id).owner).context;
     auto epoch = nodes_.nextVisitEpoch();
+    auto markUnprefetched = [&](Id src) {
+        for (auto out : node(src).outputs) {
+            if (!contains(out)) continue;
+            for (auto& e : nodes_.at(out.index()).inputs) {
+                if (!e.prefetches && e.source == src) e.changed = true;
+            }
+        }
+    };
+    markUnprefetched(id);
     propagateStack_.clear();
     auto& rootOutputs = node(id).outputs;
     propagateStack_.insert(propagateStack_.end(), rootOutputs.begin(), rootOutputs.end());
@@ -32,8 +41,9 @@ void Graph::propagate(Id id) {
         auto& n = nodes_.at(next.index());
         bool wasDirty = n.dirty;
         n.dirty = true; markDirtyFlags(n.owner, n.flags);
+        markUnprefetched(next);
         if (!wasDirty) {
-            if (!traces_.empty()) emitTrace(TraceEventKind::markDirty, next, id);
+            if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
             if (!n.outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
         }
         propagateStack_.insert(propagateStack_.end(), n.outputs.begin(), n.outputs.end());
@@ -125,18 +135,23 @@ void Graph::update(Id target) {
             bool pushed = false;
             while (f.next < n.inputs.size()) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
-                if (source.dirty || source.pendingView) { push(e.source); pushed = true; break; }
-                f.changed |= e.seen != source.version || e.changed;
+                if (e.prefetches && (source.dirty || source.pendingView)) { push(e.source); pushed = true; break; }
+                f.changed |= e.seen != source.version || e.changed || (!e.prefetches && source.dirty);
                 ++f.next;
             }
             if (pushed) continue;
             if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
-                n.dirty = false; pop(); continue;
+                bool wasDirty = n.dirty;
+                n.dirty = false;
+                if (wasDirty && n.evaluate && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+                pop(); continue;
             }
             for (auto& e : n.inputs) {
                 e.changed |= e.seen != node(e.source).version;
-                e.read = e.always;
+                e.read = e.always || e.keepForNextRun;
+                e.keepForNextRun = false;
             }
+            if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
             f.context = std::make_unique<Context>(*this, f.id);
             f.task.emplace(n.evaluate(*f.context)); f.started = true;
         }
@@ -158,7 +173,11 @@ void Graph::update(Id target) {
         if (!f.task->done()) {
             if (!promise.requested) throw std::logic_error("Rule suspended without a read");
             auto source = promise.requested; node(source);
-            if (promise.dependency) recordRead(f.id, source, true, false);
+            if (promise.dependency) {
+                evaluating_ = f.id;
+                recordRead(f.id, source, true, false);
+                evaluating_ = {};
+            }
             f.waiting = source;
             if (node(source).dirty || node(source).pendingView) push(source);
             continue;
@@ -170,18 +189,22 @@ void Graph::update(Id target) {
         bool anySourceStillDirty = false;
         for (auto& e : n.inputs) {
             if (!e.read && !e.always) {
+                if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
                 releaseOutput(e);
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
             else {
-                bool srcDirty = contains(e.source) && node(e.source).dirty;
+                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty;
                 if (srcDirty) anySourceStillDirty = true;
                 e.changed = srcDirty;
                 e.seen = node(e.source).version;
             }
         }
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
-        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; pop();
+        bool wasDirty = n.dirty;
+        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled;
+        if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+        pop();
     }
 }
 }

@@ -27,8 +27,12 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
     endDeferringInvalidation(defer);
 }
 void Graph::updateSubgraph(Id root, std::uint8_t flags) {
+    if (!updating_ && isValid(root)) drainUpdateCallbacks();
     std::vector<Id> stack;
-    if (isDirtySubgraph(root, flags)) stack.push_back(root);
+    if (isDirtySubgraph(root, flags)) {
+        if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateSubgraph, root, {}, false, std::to_string(flags));
+        stack.push_back(root);
+    }
     std::unordered_set<std::uint64_t> scheduled;
     while (!stack.empty()) {
         auto next = stack.back(); stack.pop_back();

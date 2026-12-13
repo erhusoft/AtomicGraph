@@ -70,11 +70,11 @@ class Graph {
     Id root_;
     std::size_t maxDepth_ = 0;
     std::uint64_t flagCounter_ = 0;
-    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false;
+    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
     std::function<void()> cancelActive_;
     std::function<bool()> currentCancelled_;
     unsigned deferring_ = 0;
-    Id recycling_, evaluating_;
+    Id recycling_, evaluating_, outsideRunNode_;
     std::vector<Id> pendingInvalidations_;
     std::size_t nodeCount_ = 0;
     std::size_t createdNodeCount_ = 0;
@@ -116,7 +116,7 @@ class Graph {
     Subgraph& subgraph(Id id);
     const Subgraph& subgraph(Id id) const;
     Id createNode(Id owner, Layout body, Layout value, bool allocateValue, std::size_t header = 28);
-    void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true);
+    void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
     Id outputTarget(Id source) const;
     void reserveOutput(Id source);
     void releaseOutput(const InputEdge& edge);
@@ -165,6 +165,12 @@ public:
     void setDependency(Id id, Id dependency);
     /// Sets the 8-bit user flags on attribute `id` and updates subgraph flag summaries.
     void setFlags(Id id, std::uint8_t flags);
+    /// Updates the subset of user flags selected by `mask` on attribute `id` (`AGGraphSetFlags`).
+    void setFlags(Id id, std::uint8_t flags, std::uint8_t mask);
+    /// Sets the user-assigned index on subgraph `id` (`AGSubgraphSetIndex`).
+    void setSubgraphIndex(Id id, std::uint32_t index) { subgraph(id).index = index; }
+    /// Returns the user-assigned index on subgraph `id` (`AGSubgraphGetIndex`).
+    std::uint32_t subgraphIndex(Id id) const { return subgraph(id).index; }
     /// Returns the 8-bit user flags of attribute `id`.
     std::uint8_t flags(Id id) const { return node(id).flags; }
     /// Returns `true` if `subgraph` or any descendant contains attributes matching `flags`.
@@ -229,8 +235,10 @@ public:
     /// Marks this graph as needing an update (`AGGraphSetNeedsUpdate`).
     void setNeedsUpdate() {
         if (invalidated_) throw std::logic_error("Graph invalidated");
-        needsUpdate_ = true;
-        if (!traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
+        if (!needsUpdate_) {
+            needsUpdate_ = true;
+            if (!traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
+        }
     }
     /// Attaches a trace listener filtered by `mask` and returns a removable ``TraceId``.
     TraceId addTrace(std::function<void(const TraceEvent&)> callback, TraceEventMask mask = kTraceEventMaskAll);
@@ -304,7 +312,42 @@ public:
     bool isInvalidated() const { return invalidated_; }
     /// Invalidates all subgraphs and nodes of the graph and marks the graph invalidated.
     void invalidate();
-    /// Executes `fn` with active update tracking temporarily suspended (`Graph.withoutUpdate`).
+    /// Saved active update state returned by ``clearUpdate`` and restored by ``setUpdate``.
+    struct UpdateToken {
+        bool updating = false;
+        Id evaluating;
+    };
+    /// Suspends the active update context and returns a token for ``setUpdate`` (`AGGraphClearUpdate`).
+    UpdateToken clearUpdate() {
+        UpdateToken tok{updating_, evaluating_};
+        updating_ = false;
+        evaluating_ = {};
+        return tok;
+    }
+    /// Restores an update context previously suspended by ``clearUpdate`` (`AGGraphSetUpdate`).
+    void setUpdate(UpdateToken tok) {
+        updating_ = tok.updating;
+        evaluating_ = tok.evaluating;
+    }
+    /// Returns the attribute currently being evaluated on this graph, or empty ``Id``.
+    Id currentAttribute() const { return evaluating_; }
+    /// Executes `fn` with `id` installed as the active reader outside its own evaluation (`AnyRuleContext.update(body:)`).
+    template<class F> decltype(auto) withUpdate(Id id, F&& fn) {
+        if (node(id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute for withUpdate");
+        struct Guard {
+            bool& updating;
+            Id& evaluating;
+            Id& outsideRun;
+            bool prevUpdating;
+            Id prevEvaluating;
+            Id prevOutsideRun;
+            ~Guard() { updating = prevUpdating; evaluating = prevEvaluating; outsideRun = prevOutsideRun; }
+        } guard{updating_, evaluating_, outsideRunNode_, updating_, evaluating_, outsideRunNode_};
+        updating_ = true;
+        evaluating_ = id;
+        outsideRunNode_ = id;
+        return std::forward<F>(fn)();
+    }
     template<class F> decltype(auto) withoutUpdate(F&& fn) {
         struct Guard {
             bool& updating;
@@ -396,6 +439,8 @@ public:
     Id makeSubgraph(Id parent = {}, std::optional<std::uint32_t> context = {});
     /// Creates a new child subgraph associated with a tree-owning attribute (`Subgraph(graph:attribute:)`).
     Id makeSubgraphWithTreeOwner(Id treeOwner, Id parent = {}, std::optional<std::uint32_t> context = {});
+    /// Creates a standalone subgraph with no parent edge (`AGSubgraphCreate` / `Subgraph(graph:)`).
+    Id makeStandaloneSubgraph(std::optional<std::uint32_t> context = {}, Id treeOwner = {});
     /// Returns the tree-owning attribute ID associated with subgraph `id` (or empty ``Id`` if none).
     Id treeOwner(Id id) const { return subgraph(id).treeOwner; }
     /// Adds a DAG edge from `parent` to `child` with a 2-bit `tag`.
@@ -450,16 +495,16 @@ public:
         recordRead(consumer, source, false, always);
     }
     /// Records a dynamic read edge (`read = true`, pruned if unread in a later evaluation).
-    void recordDynamicRead(Id consumer, Id source) {
+    void recordDynamicRead(Id consumer, Id source, bool prefetches = true) {
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
-        recordRead(consumer, source, true, false);
+        recordRead(consumer, source, true, false, true, prefetches);
     }
     /// Stores an opaque body object on attribute `id`.
     void setBody(Id id, std::any body) { node(id).body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
     const std::any& body(Id id) const { return node(id).body; }
-    /// Mutates the stored body of attribute `id`, marks it dirty, propagates invalidation, and emits a trace.
-    void mutateBody(Id id, const std::function<void(std::any&)>& mutator);
+    /// Mutates the stored body of attribute `id`, optionally invalidating it, and emits a trace.
+    void mutateBody(Id id, const std::function<void(std::any&)>& mutator, bool invalidating = true);
     /// Typed overload of ``mutateBody`` that mutates `std::any_cast<T&>(body)` in place.
     template<class T, class F> void mutateBody(Id id, F&& mutator) {
         mutateBody(id, [&](std::any& storage) {
