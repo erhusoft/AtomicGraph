@@ -1,0 +1,107 @@
+#pragma once
+#include "identity/id.h"
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+namespace atg {
+/// Removable token identifying a trace listener attached to a ``Graph``.
+using TraceId = std::uint64_t;
+
+/// Event kinds emitted to attached trace listeners (`AGTrace`).
+enum class TraceEventKind {
+    /// A top-level update pass began.
+    beginUpdate,
+    /// A top-level update pass finished.
+    endUpdate,
+    /// A rule or view attribute was evaluated.
+    updateAttribute,
+    /// A value was committed to an attribute.
+    setValue,
+    /// An attribute was marked dirty during propagation.
+    markDirty,
+    /// A dependency edge was added from `secondary` (source) to `primary` (consumer).
+    addEdge,
+    /// A subgraph was created (`primary` = subgraph ID).
+    createSubgraph,
+    /// A subgraph began invalidation (`primary` = subgraph ID).
+    invalidateSubgraph,
+    /// A child subgraph edge was added (`primary` = parent, `secondary` = child).
+    addChild,
+    /// A child subgraph edge was removed (`primary` = parent, `secondary` = child).
+    removeChild,
+    /// `setNeedsUpdate()` was raised on the graph.
+    setNeedsUpdate,
+    /// A custom named event was recorded via ``Graph::recordNamedEvent``.
+    namedEvent,
+};
+
+/// Single trace event recorded during graph execution.
+struct TraceEvent {
+    /// Monotonic steady-clock timestamp in nanoseconds.
+    std::uint64_t timestampNs = 0;
+    /// Category of the event.
+    TraceEventKind kind = TraceEventKind::namedEvent;
+    /// Process-wide identifier of the emitting ``Graph``.
+    std::uint64_t graphID = 0;
+    /// Primary node or subgraph identifier associated with the event (if any).
+    Id primary;
+    /// Secondary node or subgraph identifier associated with the event (if any).
+    Id secondary;
+    /// Whether a value change occurred (relevant for `setValue` / `updateAttribute`).
+    bool changed = false;
+    /// Optional event name (populated for ``TraceEventKind::namedEvent``).
+    std::string name;
+};
+
+/// Convenience trace sink that records all emitted ``TraceEvent`` entries into a vector.
+class TraceRecorder {
+    std::vector<TraceEvent> events_;
+public:
+    /// Appends `event` to the recorded list.
+    void record(const TraceEvent& event) { events_.push_back(event); }
+    /// Returns a callable suitable for passing to ``Graph::addTrace``.
+    std::function<void(const TraceEvent&)> callback() {
+        return [this](const TraceEvent& e) { record(e); };
+    }
+    /// Returns all recorded events.
+    const std::vector<TraceEvent>& events() const { return events_; }
+    /// Clears all recorded events.
+    void clear() { events_.clear(); }
+};
+
+/// Per-attribute evaluation timing statistics collected when profiling is enabled.
+struct AttributeProfile {
+    /// Attribute identifier.
+    Id id;
+    /// Number of times this attribute was evaluated while profiling was enabled.
+    std::uint64_t evaluations = 0;
+    /// Cumulative evaluation time in nanoseconds.
+    std::uint64_t totalDurationNs = 0;
+};
+
+/// Point-in-time profiling snapshot of a ``Graph`` (`Graph+Profiling`).
+struct ProfileSnapshot {
+    /// Process-wide identifier of the graph.
+    std::uint64_t graphID = 0;
+    /// Total top-level rule transactions.
+    std::uint64_t transactions = 0;
+    /// Total updates started.
+    std::uint64_t updates = 0;
+    /// Total value changes committed.
+    std::uint64_t changes = 0;
+    /// Current live non-indirect node count.
+    std::uint64_t nodes = 0;
+    /// Current live non-root subgraph count.
+    std::uint64_t subgraphs = 0;
+    /// Per-attribute evaluation profiles collected since profiling was enabled or reset.
+    std::vector<AttributeProfile> attributes;
+};
+
+/// Returns the current monotonic steady-clock time in nanoseconds.
+inline std::uint64_t steadyNowNs() {
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+}
+}

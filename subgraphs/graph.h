@@ -1,0 +1,477 @@
+#pragma once
+#include "attributes/node.h"
+#include "debug/description.h"
+#include "storage/node_table.h"
+#include "subgraphs/context.h"
+#include "subgraphs/scope.h"
+#include "subgraphs/subgraph.h"
+#include "tracing/trace.h"
+#include "tree/tree.h"
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+namespace atg {
+/// Selectors for ``Graph::counter`` and ``GraphContext::counter`` (`AGGraphCounterQueryType`).
+enum class CounterQueryType {
+    /// Live non-indirect attributes.
+    nodes,
+    /// Top-level reads of rule-backed attributes outside any update.
+    transactions,
+    /// Updates started (top-level dirty reads plus nested cold rule evaluations).
+    updates,
+    /// Value changes committed (initial inputs, differing writes, and differing rule results).
+    changes,
+    /// Total non-indirect attributes ever created.
+    createdNodes,
+    /// Live non-root subgraphs.
+    subgraphs,
+    /// Total non-root subgraphs ever created.
+    createdSubgraphs,
+    /// Process-wide identifier of the context.
+    contextID,
+    /// Process-wide identifier of the graph.
+    graphID,
+    /// `1` while a rule owned by this context is running, `0` otherwise.
+    contextThreadUpdating,
+    /// `1` while any rule of this graph is running, `0` otherwise.
+    threadUpdating,
+    /// `1` if this context has `needsUpdate` raised, `0` otherwise.
+    contextNeedsUpdate,
+    /// `1` if the graph has `needsUpdate` raised, `0` otherwise.
+    needsUpdate,
+    /// Total main-thread updates started.
+    mainThreadUpdates,
+};
+
+/// Single-threaded reactive attribute graph owning all nodes, subgraphs, and contexts.
+///
+/// Rules suspend on reads via C++20 coroutines (`co_await c.read(attr)`) over an explicit
+/// evaluation stack, enabling arbitrary chain depth without system-stack recursion.
+class Graph {
+    friend class Context;
+    friend class GraphContext;
+    friend class SubgraphLease;
+    std::uint16_t tag_ = nextGraphTag();
+    std::uint64_t graphCounterID_ = 0;
+    std::uint64_t contextCounterID_ = 0;
+    std::shared_ptr<GraphContext> defaultContext_;
+    std::vector<std::weak_ptr<GraphContext>> sharedContexts_;
+    std::uint32_t nextSubgraphContext_ = 2;
+    template<class T> struct Slot {
+        std::unique_ptr<T> object;
+        std::uint16_t generation = 1;
+    };
+    NodeTable nodes_;
+    std::vector<Slot<Subgraph>> subgraphs_;
+    std::vector<std::uint32_t> freeSubgraphs_;
+    std::vector<Id> propagateStack_;
+    Id root_;
+    std::size_t maxDepth_ = 0;
+    std::uint64_t flagCounter_ = 0;
+    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false;
+    std::function<void()> cancelActive_;
+    std::function<bool()> currentCancelled_;
+    unsigned deferring_ = 0;
+    Id recycling_, evaluating_;
+    std::vector<Id> pendingInvalidations_;
+    std::size_t nodeCount_ = 0;
+    std::size_t createdNodeCount_ = 0;
+    std::size_t liveIndirectNodes_ = 0;
+    std::size_t createdIndirectNodes_ = 0;
+    std::size_t liveSubgraphs_ = 0;
+    std::size_t createdSubgraphs_ = 0;
+    std::uint64_t transactionCount_ = 0;
+    std::uint64_t updateCount_ = 0;
+    std::uint64_t changeCount_ = 0;
+    ObserverId nextObserverId_ = 1;
+    TraceId nextTraceId_ = 1;
+    std::vector<std::pair<TraceId, std::function<void(const TraceEvent&)>>> traces_;
+    bool profiling_ = false;
+    std::unordered_map<std::uint64_t, AttributeProfile> profiles_;
+    bool shouldRecordTree_ = false;
+    TreeElementId nextTreeElementId_ = 1;
+    std::unordered_map<TreeElementId, TreeElement> treeElements_;
+    void emitTrace(TraceEventKind kind, Id primary = {}, Id secondary = {}, bool changed = false, std::string name = {});
+    void recordProfile(Id id, std::uint64_t durationNs);
+    void clearSubgraphTree(Id sg);
+    bool isRuleBacked(Id id) const;
+    bool hasLiveTerminal(Id id) const;
+    bool isContextUpdating(std::uint32_t sgContext) const;
+    void invalidateContext(std::uint32_t sgContext);
+    void notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext);
+    void clearContextNeedsUpdate();
+    Id requireCurrentSubgraph() const;
+    Node& node(Id id);
+    const Node& node(Id id) const;
+    Subgraph& subgraph(Id id);
+    const Subgraph& subgraph(Id id) const;
+    Id createNode(Id owner, Layout body, Layout value, bool allocateValue, std::size_t header = 28);
+    void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true);
+    Id outputTarget(Id source) const;
+    void reserveOutput(Id source);
+    void releaseOutput(const InputEdge& edge);
+    void rebuildView(Id id);
+    void refreshView(Id id);
+    void recordViewChanges(Id id);
+    void detachOffsetReaders(Id id);
+    void markDirtyFlags(Id subgraph, std::uint8_t flags);
+    void addSummary(Id subgraph, std::uint8_t flags);
+    void freeNode(Id id);
+    void removeAllInputs(Id id);
+    void parkIfUnreferenced(Id id);
+    void update(Id id);
+    void propagate(Id id);
+    bool commitValue(Id id, std::any value, bool selfCommit = false);
+public:
+    /// Marks all frames on the active update stack as cancelled.
+    void cancelUpdate() {
+        if (!updating_) throw std::logic_error("No active update");
+        cancelActive_();
+    }
+    /// Returns `true` if the currently executing update frame has been cancelled.
+    bool updateWasCancelled() const {
+        if (!updating_) throw std::logic_error("No active update");
+        return currentCancelled_();
+    }
+    /// Creates a mutable indirect attribute forwarding reads to `source` (`AG::Graph::add_indirect_attribute`).
+    template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
+    /// Creates an immutable offset attribute projecting a trivially copyable field of type `T` at byte `offset`.
+    template<class S, class T> Attribute<T> offset(Id owner, Attribute<S> source, std::size_t offset);
+    /// Creates a slice attribute reading `source` while comparing only the byte range `[offset, offset + size)`.
+    template<class T> Attribute<T> slice(Id owner, Attribute<T> source, std::size_t offset, std::size_t size);
+    /// Returns the source attribute ID of an indirect or offset attribute.
+    Id source(Id id) const { return node(id).source; }
+    /// Returns the auxiliary producer dependency ID of a mutable indirect attribute.
+    Id dependency(Id id) const { return node(id).dependency; }
+    /// Redirects a mutable indirect attribute to a new `source` attribute.
+    void setSource(Id id, Id source);
+    /// Resets a mutable indirect attribute back to its initial source.
+    void resetSource(Id id) { setSource(id, node(id).initialSource); }
+    /// Sets or clears the auxiliary producer dependency of a mutable indirect attribute.
+    void setDependency(Id id, Id dependency);
+    /// Sets the 8-bit user flags on attribute `id` and updates subgraph flag summaries.
+    void setFlags(Id id, std::uint8_t flags);
+    /// Returns the 8-bit user flags of attribute `id`.
+    std::uint8_t flags(Id id) const { return node(id).flags; }
+    /// Returns `true` if `subgraph` or any descendant contains attributes matching `flags`.
+    bool intersects(Id subgraph, std::uint8_t flags) const;
+    /// Returns `true` if `subgraph` or any descendant has dirty attributes matching `flags`.
+    bool isDirtySubgraph(Id subgraph, std::uint8_t flags) const;
+    /// Iterates live attributes matching `flags` in `subgraph`'s context with deferred invalidation (`AG::Subgraph::apply`).
+    void forEach(Id subgraph, std::uint8_t flags, const std::function<void(Id)>& body);
+    /// Updates all dirty attributes matching `flags` reachable from `subgraph` (`AG::Subgraph::update`).
+    void updateSubgraph(Id subgraph, std::uint8_t flags = 255);
+    /// Marks attribute `id` dirty and forced, propagating dirtiness to its outputs.
+    void invalidateValue(Id id);
+    /// Marks all rule attributes dirty and forced while preserving their cached values.
+    void invalidateAllValues();
+    /// Invalidates `subgraph` and all same-context descendants, notifying observers before freeing nodes.
+    void invalidate(Id subgraph);
+    /// Returns `true` if `id` is a live subgraph that has not started invalidating.
+    bool isValid(Id id) const { return isLive(id) && !subgraph(id).falling; }
+    /// Flushes any queued subgraph invalidations when not inside an update or deferral scope.
+    void flushInvalidations();
+    /// Begins a deferred-invalidation scope; returns whether deferral was already active.
+    bool beginDeferringInvalidation() { return deferring_++ != 0; }
+    /// Ends a deferred-invalidation scope and flushes queued invalidations when the outermost scope closes.
+    void endDeferringInvalidation(bool wasDeferring);
+    /// Registers an invalidation callback on `id` and returns a removable ``ObserverId``.
+    ObserverId onInvalidate(Id id, std::function<void()> callback);
+    /// Unregisters a previously added invalidation observer from subgraph `id`.
+    void removeObserver(Id id, ObserverId observerId);
+    /// Runs a cache aging and expiration pass across all subgraphs (`AG::NodeCache::collect`).
+    void collectCache(std::uint8_t maxAge = 255);
+    /// Returns the graph's default ``GraphContext``.
+    GraphContext& defaultContext();
+    /// Creates a new shared ``GraphContext`` backed by this graph (`AGGraphCreateShared`).
+    std::shared_ptr<GraphContext> makeSharedContext();
+    /// Invokes and clears pending update callbacks on all contexts when not inside an update.
+    void drainUpdateCallbacks();
+    /// Returns the thread-local current subgraph if it is still valid, or null ``Id`` otherwise.
+    static Id currentSubgraph();
+    /// Sets `sg` as the thread-local current subgraph (or clears it if invalid).
+    void setCurrentSubgraph(Id sg);
+    /// Clears the thread-local current subgraph.
+    static void clearCurrentSubgraph();
+    /// Executes `fn` with `sg` bound as the thread-local current subgraph, restoring the previous binding on exit.
+    template<class F> decltype(auto) withCurrent(Id sg, F&& fn) {
+        if (!isValid(sg)) throw std::invalid_argument("Invalid subgraph for withCurrent");
+        auto& slot = threadCurrentSubgraph();
+        auto prev = slot;
+        struct Restore {
+            CurrentSubgraphSlot& target;
+            CurrentSubgraphSlot saved;
+            ~Restore() { target = saved; }
+        } restore{slot, prev};
+        slot = {this, sg};
+        return std::forward<F>(fn)();
+    }
+    /// Queries a graph counter (`AGGraphGetCounter`).
+    std::uint64_t counter(CounterQueryType query) const;
+    /// Returns the ``ValueState`` bitmask for attribute `id`.
+    ValueState valueState(Id id) const;
+    /// Returns `true` if attribute `id` currently has a materialized value.
+    bool hasValue(Id id) const { return node(id).value.has_value(); }
+    /// Marks this graph as needing an update (`AGGraphSetNeedsUpdate`).
+    void setNeedsUpdate() {
+        if (invalidated_) throw std::logic_error("Graph invalidated");
+        needsUpdate_ = true;
+        if (!traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
+    }
+    /// Attaches a trace listener and returns a removable ``TraceId``.
+    TraceId addTrace(std::function<void(const TraceEvent&)> callback);
+    /// Detaches a previously attached trace listener.
+    void removeTrace(TraceId id);
+    /// Emits a custom named trace event to all attached listeners.
+    void recordNamedEvent(std::string name, Id subject = {});
+    /// Enables or disables per-attribute evaluation timing profiling.
+    void setProfilingEnabled(bool enabled) { profiling_ = enabled; }
+    /// Returns `true` if profiling is currently enabled.
+    bool isProfilingEnabled() const { return profiling_; }
+    /// Returns a ``ProfileSnapshot`` containing current counters and per-attribute timing profiles.
+    ProfileSnapshot profileSnapshot() const;
+    /// Clears accumulated per-attribute profiling statistics.
+    void resetProfile() { profiles_.clear(); }
+    /// Enables or disables automatic recording of attributes into active ``TreeElement``s.
+    void setShouldRecordTree(bool enabled) { shouldRecordTree_ = enabled; }
+    /// Returns `true` if tree recording is enabled.
+    bool shouldRecordTree() const { return shouldRecordTree_; }
+    /// Pushes a new ``TreeElement`` onto `subgraph`'s active tree stack and returns its ID.
+    TreeElementId beginTreeElement(Id subgraph, Id value = {}, std::string typeName = {}, std::uint32_t flags = 0);
+    /// Pops the active ``TreeElement`` from `subgraph`'s tree stack.
+    void endTreeElement(Id subgraph);
+    /// Attaches a keyed ``TreeValue`` to the active (or root) ``TreeElement`` of `subgraph`.
+    void addTreeValue(Id subgraph, std::string key, Id attribute, std::string typeName = {}, std::uint32_t flags = 0);
+    /// Returns the root ``TreeElementId`` of `subgraph`, or `0` if none has been created.
+    TreeElementId treeRoot(Id subgraph) const;
+    /// Returns the ``TreeElement`` identified by `id` (throws if not found).
+    const TreeElement& treeElement(TreeElementId id) const;
+    /// Visits the tree rooted at `subgraph` in pre-order, passing each element and its depth.
+    void visitTree(Id subgraph, const std::function<void(const TreeElement&, std::size_t)>& visitor) const;
+    /// Searches live attributes matching `options` (`SearchOptions`).
+    std::vector<Id> findAttributes(const SearchOptions& options = {}) const;
+    /// Returns a human-readable text description of the graph's counters, subgraphs, and attributes.
+    std::string description() const;
+    /// Exports the graph's subgraphs and attribute dependencies in Graphviz DOT format.
+    std::string dotDescription() const;
+    /// Exports the graph's counters, subgraphs, nodes, and edges as a JSON string.
+    std::string jsonDescription() const;
+    /// Returns `true` if `setNeedsUpdate()` has been called since the last top-level rule read.
+    bool needsUpdate() const { return needsUpdate_; }
+    /// Returns `true` while an update pass is actively executing.
+    bool isUpdating() const { return updating_; }
+    /// Returns `true` if the entire graph has been invalidated.
+    bool isInvalidated() const { return invalidated_; }
+    /// Invalidates all subgraphs and nodes of the graph and marks the graph invalidated.
+    void invalidate();
+    /// Executes `fn` with active update tracking temporarily suspended (`Graph.withoutUpdate`).
+    template<class F> decltype(auto) withoutUpdate(F&& fn) {
+        struct Guard {
+            bool& updating;
+            Id& evaluating;
+            bool prevUpdating;
+            Id prevEvaluating;
+            ~Guard() { updating = prevUpdating; evaluating = prevEvaluating; }
+        } guard{updating_, evaluating_, updating_, evaluating_};
+        updating_ = false;
+        evaluating_ = {};
+        return std::forward<F>(fn)();
+    }
+    /// Resolves a ``WeakAttribute`` to a live ``Attribute``, or `std::nullopt` if freed.
+    template<class T> std::optional<Attribute<T>> resolve(WeakAttribute<T> weak) const {
+        if (!weak.id || !contains(weak.id)) return std::nullopt;
+        if (!hasLiveTerminal(weak.id)) return std::nullopt;
+        return Attribute<T>{weak.id};
+    }
+    /// Fetches or creates a cached attribute in `owner` keyed by `(type, key)` (`AG::Subgraph::cache_fetch`).
+    template<class T, class K, class F>
+    Attribute<T> cached(Id owner, K key, F factory, std::type_index type = typeid(T));
+    /// Looks up an existing cached attribute in `owner` without creating one.
+    template<class T, class K>
+    std::optional<Attribute<T>> cachedIfExists(Id owner, K key, std::type_index type = typeid(T));
+    /// Creates a new graph with its default context and root subgraph.
+    Graph();
+    ~Graph();
+    Graph(const Graph&) = delete;
+    Graph& operator=(const Graph&) = delete;
+    /// Returns the graph's root subgraph identifier.
+    Id root() const { return root_; }
+    /// Creates a new child subgraph under `parent` (defaulting to root) with optional invalidation `context`.
+    Id makeSubgraph(Id parent = {}, std::optional<std::uint32_t> context = {});
+    /// Adds a DAG edge from `parent` to `child` with a 2-bit `tag`.
+    void addChild(Id parent, Id child, std::uint8_t tag = 0);
+    /// Removes the DAG edge from `parent` to `child` (swap-remove).
+    void removeChild(Id parent, Id child);
+    /// Returns the list of `(child, tag)` pairs of subgraph `id`.
+    std::vector<std::pair<Id, std::uint8_t>> children(Id id) const;
+    /// Returns `true` if `id` refers to a live attribute in this graph.
+    bool contains(Id id) const;
+    /// Returns `true` if `id` refers to a live subgraph in this graph.
+    bool isLive(Id id) const;
+    /// Returns the total number of live attributes (direct, indirect, and offset).
+    std::size_t nodeCount() const { return nodeCount_; }
+    /// Returns the owning subgraph ID of attribute `id`.
+    Id owner(Id id) const { return node(id).owner; }
+    /// Returns the primary node/body reservation ``Block`` of attribute `id`.
+    Block reservation(Id id) const { return node(id).reservation; }
+    /// Returns the value reservation ``Block`` of attribute `id`.
+    Block valueReservation(Id id) const { return node(id).valueReservation; }
+    /// Returns the input-edge vector reservation ``Block`` of attribute `id`.
+    Block inputBlock(Id id) const { return node(id).inputBlock; }
+    /// Returns the output-edge vector reservation ``Block`` of attribute `id`.
+    Block outputBlock(Id id) const { return node(id).outputBlock; }
+    /// Returns the current input attribute IDs of `id`.
+    std::vector<Id> inputs(Id id) const;
+    /// Returns the current output attribute IDs of `id`.
+    std::vector<Id> outputs(Id id) const { return node(id).outputs; }
+    /// Explicitly registers a dependency edge from `source` to `consumer` (`AG::Graph::add_input`).
+    void addInput(Id consumer, Id source, bool always = false) {
+        if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
+        recordRead(consumer, source, false, always);
+    }
+    /// Stores an opaque body object on attribute `id`.
+    void setBody(Id id, std::any body) { node(id).body = std::move(body); }
+    /// Returns the opaque body object stored on attribute `id`.
+    const std::any& body(Id id) const { return node(id).body; }
+    /// Returns `true` if attribute `id` is marked dirty.
+    bool isDirty(Id id) const { return node(id).dirty; }
+    /// Returns the monotonically increasing value version of attribute `id`.
+    std::uint64_t version(Id id) const { return node(id).version; }
+    /// Returns the maximum explicit evaluation stack depth observed in this graph.
+    std::size_t maxUpdateDepth() const { return maxDepth_; }
+    /// Reads the value of `a`, lazily updating it if dirty (for external reads outside rules).
+    template<class T> T value(Attribute<T> a) {
+        if (invalidated_) throw std::logic_error("Graph invalidated");
+        if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+        auto& n = node(a.id);
+        if (n.kind == NodeKind::direct) {
+            if (n.evaluate) {
+                ++transactionCount_;
+                if (needsUpdate_) {
+                    needsUpdate_ = false;
+                    clearContextNeedsUpdate();
+                    drainUpdateCallbacks();
+                }
+                if (n.dirty || !n.value.has_value()) update(a.id);
+            } else if (!n.value.has_value()) {
+                throw std::logic_error("External attribute has no value");
+            }
+            return stored(a);
+        }
+        if (isRuleBacked(a.id)) {
+            ++transactionCount_;
+            if (needsUpdate_) {
+                needsUpdate_ = false;
+                clearContextNeedsUpdate();
+                drainUpdateCallbacks();
+            }
+        }
+        if (n.dirty || n.pendingView || !n.value.has_value()) update(a.id);
+        return stored(a);
+    }
+    template<class T> std::optional<T> value(WeakAttribute<T> weak) {
+        auto resolved = resolve(weak);
+        if (!resolved) return std::nullopt;
+        return value(*resolved);
+    }
+    template<class T> std::optional<T> value(OptionalAttribute<T> opt) {
+        if (!opt.attribute) return std::nullopt;
+        return value(*opt.attribute);
+    }
+    template<class T> ChangedValue<T> changedValue(Attribute<T> a, ValueOptions options = ValueOptions::none) {
+        (void)options;
+        auto before = node(a.id).version;
+        auto v = value(a);
+        bool ch = node(a.id).version != before;
+        return {std::move(v), ch, ch ? ChangedValueFlags::changed : ChangedValueFlags::none};
+    }
+    template<class T> std::optional<ChangedValue<T>> changedValue(WeakAttribute<T> weak, ValueOptions options = ValueOptions::none) {
+        auto resolved = resolve(weak);
+        if (!resolved) return std::nullopt;
+        return changedValue(*resolved, options);
+    }
+    template<class T> std::optional<ChangedValue<T>> changedValue(OptionalAttribute<T> opt, ValueOptions options = ValueOptions::none) {
+        if (!opt.attribute) return std::nullopt;
+        return changedValue(*opt.attribute, options);
+    }
+    /// Writes a new `value` to direct attribute `a`, propagating dirtiness if it differs.
+    template<class T> void set(Attribute<T> a, T value) {
+        if (node(a.id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute");
+        if (node(a.id).type != typeid(T)) throw std::invalid_argument("Invalid value type");
+        if (evaluating_ && node(a.id).outputCount) throw std::logic_error("Cannot write a value with readers during evaluation");
+        if (commitValue(a.id, std::move(value))) propagate(a.id);
+    }
+    /// Creates a stateful rule attribute in `owner` with an optional initial value.
+    template<class T, class F> Attribute<T> stateful(Id owner, F function,
+                std::optional<T> initial = {}, Layout body = {16, 8}, Layout valueLayout = Layout::of<T>()) {
+        auto id = createNode(owner, body, valueLayout, initial.has_value());
+        auto& n = node(id);
+        n.type = typeid(T); n.valueLayout = valueLayout;
+        n.equal = [](const std::any& a, const std::any& b) {
+            return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
+        };
+        if (initial && !n.reused) { n.value = std::move(*initial); n.version = 1; }
+        n.reused = false;
+        n.evaluate = std::move(function); n.dirty = true; n.force = true;
+        return {id};
+    }
+    /// Creates a rule attribute in `owner` evaluated by coroutine `function`.
+    template<class T, class F> Attribute<T> rule(Id owner, F function, Layout body = {16, 8}, Layout valueLayout = Layout::of<T>()) {
+        return stateful<T>(owner, std::move(function), {}, body, valueLayout);
+    }
+    /// Creates a rule attribute in the thread-local current subgraph.
+    template<class T, class F> Attribute<T> rule(F function, Layout body = {16, 8}, Layout valueLayout = Layout::of<T>()) {
+        return rule<T>(requireCurrentSubgraph(), std::move(function), body, valueLayout);
+    }
+    /// Creates a mutable input attribute in `owner` initialized to `value`.
+    template<class T> Attribute<T> input(Id owner, T value, Layout body = {}, Layout valueLayout = Layout::of<T>()) {
+        auto id = createNode(owner, body, valueLayout, true);
+        auto& n = node(id);
+        n.type = typeid(T); n.valueLayout = valueLayout;
+        if (!n.reused) { n.value = std::move(value); n.version = 1; ++changeCount_; }
+        n.reused = false;
+        n.equal = [](const std::any& a, const std::any& b) {
+            return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
+        };
+        return {id};
+    }
+    /// Creates a mutable input attribute in the thread-local current subgraph.
+    template<class T> Attribute<T> input(T value, Layout body = {}, Layout valueLayout = Layout::of<T>()) {
+        return input<T>(requireCurrentSubgraph(), std::move(value), body, valueLayout);
+    }
+    /// Creates an external input attribute in `owner` with no initial value until ``set`` is called.
+    template<class T> Attribute<T> external(Id owner, Layout body = {}, Layout valueLayout = Layout::of<T>());
+    /// Creates an external input attribute in the thread-local current subgraph.
+    template<class T> Attribute<T> external(Layout body = {}, Layout valueLayout = Layout::of<T>());
+    /// Creates a ``Focus`` rule in `owner` projecting member `member` of `root` with equality cut.
+    template<class Root, class Member>
+    Attribute<Member> focus(Id owner, Attribute<Root> root, Member Root::* member);
+    /// Creates a ``Focus`` rule in the thread-local current subgraph.
+    template<class Root, class Member>
+    Attribute<Member> focus(Attribute<Root> root, Member Root::* member);
+    /// Creates a ``Focus`` rule in `owner` projecting `root` through callable `projection`.
+    template<class Root, class F>
+    auto focus(Id owner, Attribute<Root> root, F projection)
+        -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Root&>>>;
+    /// Creates a callable ``Focus`` rule in the thread-local current subgraph.
+    template<class Root, class F>
+    auto focus(Attribute<Root> root, F projection)
+        -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Root&>>>;
+    /// Creates a ``Map`` rule in `owner` transforming `arg` through callable `transform` with equality cut.
+    template<class Source, class F>
+    auto map(Id owner, Attribute<Source> arg, F transform)
+        -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Source&>>>;
+    /// Creates a ``Map`` rule in the thread-local current subgraph.
+    template<class Source, class F>
+    auto map(Attribute<Source> arg, F transform)
+        -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Source&>>>;
+    /// Returns a const reference to the currently stored value of `a` without triggering an update.
+    template<class T> const T& stored(Attribute<T> a) const {
+        return std::any_cast<const T&>(node(a.id).value);
+    }
+};
+}
+
+#include "cache/access.h"
+#include "offsets/access.h"

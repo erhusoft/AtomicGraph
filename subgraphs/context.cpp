@@ -1,0 +1,57 @@
+#include "subgraphs/context.h"
+#include "subgraphs/graph.h"
+#include <stdexcept>
+namespace atg {
+GraphContext::~GraphContext() {
+    if (!invalidated_ && graph_ && !graph_->isInvalidated() && subgraphContext_ != 1) {
+        invalidate();
+    }
+}
+
+void GraphContext::setUpdateCallback(std::function<void()> callback) {
+    if (invalidated_ || !graph_ || graph_->isInvalidated())
+        throw std::logic_error("GraphContext invalidated");
+    updateCallback_ = std::move(callback);
+}
+
+void GraphContext::setInvalidationCallback(std::function<void(Id)> callback) {
+    if (invalidated_ || !graph_ || graph_->isInvalidated())
+        throw std::logic_error("GraphContext invalidated");
+    invalidationCallback_ = std::move(callback);
+}
+
+void GraphContext::setNeedsUpdate() {
+    if (invalidated_ || !graph_ || graph_->isInvalidated())
+        throw std::logic_error("GraphContext invalidated");
+    needsUpdate_ = true;
+    counterNeedsUpdate_ = true;
+    graph_->setNeedsUpdate();
+}
+
+Id GraphContext::makeSubgraph(Id parent) {
+    if (invalidated_ || !graph_ || graph_->isInvalidated())
+        throw std::logic_error("GraphContext invalidated");
+    return graph_->makeSubgraph(parent, subgraphContext_);
+}
+
+std::uint64_t GraphContext::counter(CounterQueryType query) const {
+    if (invalidated_ || !graph_ || graph_->isInvalidated())
+        throw std::logic_error("GraphContext invalidated");
+    switch (query) {
+    case CounterQueryType::contextID: return contextID_;
+    case CounterQueryType::graphID: return graphID_;
+    case CounterQueryType::contextNeedsUpdate: return counterNeedsUpdate_ ? 1 : 0;
+    case CounterQueryType::contextThreadUpdating:
+        return graph_->isContextUpdating(subgraphContext_) ? 1 : 0;
+    default:
+        return graph_->counter(query);
+    }
+}
+
+void GraphContext::invalidate() {
+    if (invalidated_) return;
+    invalidated_ = true;
+    if (!graph_ || graph_->isInvalidated()) return;
+    graph_->invalidateContext(subgraphContext_);
+}
+}

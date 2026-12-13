@@ -1,0 +1,26 @@
+#pragma once
+#include <cstdint>
+#include <set>
+#include <stdexcept>
+namespace atg {
+/// Process-wide page-number reservation pool shared across graphs on the engine thread.
+///
+/// Reuses the lowest-numbered freed page first (`AG::data::zone` page table behavior).
+class PagePool {
+    std::uint32_t next_ = 1;
+    std::set<std::uint32_t> free_;
+public:
+    /// Returns the process-wide shared ``PagePool`` instance.
+    static PagePool& shared() { static PagePool pool; return pool; }
+    /// Reserves and returns the lowest available page number.
+    std::uint32_t take() {
+        if (!free_.empty()) {
+            auto page = *free_.begin(); free_.erase(free_.begin()); return page;
+        }
+        if (next_ == UINT32_MAX / 512) throw std::overflow_error("Page space exhausted");
+        return next_++;
+    }
+    /// Returns a previously taken page number back to the pool.
+    void give(std::uint32_t page) { free_.insert(page); }
+};
+}
