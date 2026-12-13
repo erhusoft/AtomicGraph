@@ -408,6 +408,7 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
     if (invalidating) {
         n.dirty = true;
         n.force = true;
+        n.bodyModified = true;
         propagate(id);
     }
 }

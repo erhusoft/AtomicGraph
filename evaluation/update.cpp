@@ -90,6 +90,7 @@ void Graph::update(Id target) {
         Id waiting;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
+        std::uint64_t changeCountBefore = 0;
         explicit Frame(Id value) : id(value) {}
     };
     std::vector<Frame> stack;
@@ -151,6 +152,7 @@ void Graph::update(Id target) {
                 e.read = e.always || e.keepForNextRun;
                 e.keepForNextRun = false;
             }
+            f.changeCountBefore = changeCount_;
             if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
             f.context = std::make_unique<Context>(*this, f.id);
             f.task.emplace(n.evaluate(*f.context)); f.started = true;
@@ -184,7 +186,7 @@ void Graph::update(Id target) {
         }
         bool committed = false;
         if (promise.result) committed = commitValue(f.id, std::move(*promise.result), true);
-        if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed);
+        if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
         bool anySourceStillDirty = false;
         for (auto& e : n.inputs) {
@@ -202,7 +204,7 @@ void Graph::update(Id target) {
         }
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
         bool wasDirty = n.dirty;
-        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled;
+        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; n.bodyModified = false;
         if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
         pop();
     }

@@ -43,7 +43,7 @@ struct Node {
     std::vector<InputEdge> inputs;
     std::vector<Id> outputs;
     std::uint64_t version = 0;
-    bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false;
+    bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
     Layout valueLayout;
     std::function<RuleTask(Context&)> evaluate;
     std::vector<std::pair<std::uint64_t, std::function<void()>>> valueObservers;
