@@ -167,15 +167,21 @@ void Graph::update(Id target) {
         if (promise.result) committed = commitValue(f.id, std::move(*promise.result), true);
         if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed);
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
+        bool anySourceStillDirty = false;
         for (auto& e : n.inputs) {
             if (!e.read && !e.always) {
                 releaseOutput(e);
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
-            else { e.changed = false; e.seen = node(e.source).version; }
+            else {
+                bool srcDirty = contains(e.source) && node(e.source).dirty;
+                if (srcDirty) anySourceStillDirty = true;
+                e.changed = srcDirty;
+                e.seen = node(e.source).version;
+            }
         }
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
-        n.dirty = f.cancelled; n.force = f.cancelled; pop();
+        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; pop();
     }
 }
 }

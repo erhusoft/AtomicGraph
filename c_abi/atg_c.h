@@ -14,7 +14,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 2u
+#define ATG_ABI_VERSION_MINOR 3u
 
 void atg_abi_version(uint32_t* out_major, uint32_t* out_minor);
 
@@ -468,6 +468,27 @@ bool atg_debug_server_is_running(void);
 uint16_t atg_debug_server_port(void);
 atg_status_t atg_debug_server_copy_url(atg_string_t* out_url);
 atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled);
+
+/* =========================================================================
+ * Block 4 Functions (ABI 1.3): Cooperative Cancellation & Cached Attributes
+ * ========================================================================= */
+
+atg_status_t atg_eval_cancel_update(atg_eval_ctx_t* ctx);
+atg_status_t atg_eval_was_cancelled(const atg_eval_ctx_t* ctx, bool* out_cancelled);
+
+atg_status_t atg_attr_read_cached(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    uint64_t key_hash,
+    const atg_rule_desc_t* desc,
+    atg_attr_id_t* out_attr);
+
+atg_status_t atg_attr_read_cached_if_exists(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    uint64_t key_hash,
+    atg_type_id_t value_type,
+    atg_attr_id_t* out_attr);
 
 #ifdef __cplusplus
 }
