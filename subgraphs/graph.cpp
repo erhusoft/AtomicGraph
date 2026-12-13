@@ -284,8 +284,42 @@ std::uint64_t Graph::counter(CounterQueryType query) const {
     case CounterQueryType::threadUpdating: return updating_ ? 1 : 0;
     case CounterQueryType::contextNeedsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::needsUpdate: return needsUpdate_ ? 1 : 0;
-    case CounterQueryType::mainThreadUpdates: return updateCount_;
+    case CounterQueryType::mainThreadUpdates: return updateCount_ + mainHandlerPasses_;
     }
     return 0;
+}
+
+bool Graph::hasDeadlinePassed() {
+    if (!deadline_) return false;
+    bool passed = std::chrono::steady_clock::now() > *deadline_;
+    if (passed && !traces_.empty()) emitTrace(TraceEventKind::passedDeadline);
+    return passed;
+}
+
+void Graph::cancelUpdateIfNeeded() {
+    if (!updating_) throw std::logic_error("No active update");
+    if (hasDeadlinePassed()) cancelUpdate();
+}
+
+void Graph::prefetchValue(Id id) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    auto& n = node(id);
+    if (n.kind == NodeKind::direct && !n.evaluate && !n.value.has_value())
+        throw std::logic_error("External attribute has no value");
+    if (n.dirty || n.pendingView || !n.value.has_value()) update(id);
+}
+
+ObserverId Graph::onValueChanged(Id id, std::function<void()> callback) {
+    auto& n = node(id);
+    auto obsId = nextObserverId_++;
+    n.valueObservers.emplace_back(obsId, std::move(callback));
+    return obsId;
+}
+
+void Graph::removeValueObserver(Id id, ObserverId observerId) {
+    if (!contains(id)) return;
+    auto& obs = node(id).valueObservers;
+    std::erase_if(obs, [&](const auto& entry) { return entry.first == observerId; });
 }
 }

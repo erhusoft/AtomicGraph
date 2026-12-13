@@ -33,6 +33,10 @@ enum class TraceEventKind {
     removeChild,
     /// `setNeedsUpdate()` was raised on the graph.
     setNeedsUpdate,
+    /// A cooperative update deadline was installed (`AGTraceEventsDeadline`).
+    setDeadline,
+    /// An active update deadline was observed to have passed.
+    passedDeadline,
     /// A custom named event was recorded via ``Graph::recordNamedEvent``.
     namedEvent,
 };

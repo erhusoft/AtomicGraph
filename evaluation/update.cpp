@@ -11,6 +11,13 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     n.selfModified = selfCommit;
     recordViewChanges(id);
     if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
+    if (!n.valueObservers.empty()) {
+        auto observers = n.valueObservers;
+        for (auto& [obsId, cb] : observers) {
+            (void)obsId;
+            if (cb) cb();
+        }
+    }
     return true;
 }
 void Graph::propagate(Id id) {
@@ -36,6 +43,23 @@ void Graph::update(Id target) {
     node(target);
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     if (!node(target).dirty && !node(target).pendingView) return;
+    if (mainThreadHandler_) {
+        auto handler = std::move(mainThreadHandler_);
+        mainThreadHandler_ = {};
+        struct RestoreHandler {
+            std::function<void(const std::function<void()>&)>& slot;
+            std::function<void(const std::function<void()>&)> saved;
+            ~RestoreHandler() { slot = std::move(saved); }
+        } restoreHandler{mainThreadHandler_, handler};
+        bool ran = false;
+        handler([&] {
+            ran = true;
+            ++mainHandlerPasses_;
+            update(target);
+        });
+        if (!ran) throw std::logic_error("MainThreadHandler did not execute update closure");
+        return;
+    }
     updating_ = true;
     if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdate, target);
     struct Reset {
