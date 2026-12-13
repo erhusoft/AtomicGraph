@@ -1,0 +1,55 @@
+#include "subgraphs/graph.h"
+#include <algorithm>
+#include <unordered_set>
+namespace atg {
+void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& body) {
+    if (!isValid(root) || !intersects(root, flags)) return;
+    auto defer = beginDeferringInvalidation();
+    try {
+        auto context = subgraph(root).context;
+        std::vector<Id> stack{root}; std::unordered_set<std::uint64_t> visited;
+        while (!stack.empty()) {
+            auto next = stack.back(); stack.pop_back();
+            if (!isValid(next) || subgraph(next).context != context || !visited.insert(next.raw()).second)
+                continue;
+            auto& sg = subgraph(next); std::vector<Id> matching;
+            for (auto id : sg.members) if (node(id).flags & flags) matching.push_back(id);
+            std::sort(matching.begin(), matching.end(), [&](Id a, Id b) {
+                auto& first = node(a); auto& second = node(b);
+                if (first.reservation.local != second.reservation.local)
+                    return first.reservation.local > second.reservation.local;
+                return first.flagSequence > second.flagSequence;
+            });
+            for (auto id : matching) if (contains(id) && (node(id).flags & flags)) body(id);
+            for (auto [child, tag] : sg.children) { (void)tag; stack.push_back(child); }
+        }
+    } catch (...) { endDeferringInvalidation(defer); throw; }
+    endDeferringInvalidation(defer);
+}
+void Graph::updateSubgraph(Id root, std::uint8_t flags) {
+    std::vector<Id> stack;
+    if (isDirtySubgraph(root, flags)) stack.push_back(root);
+    std::unordered_set<std::uint64_t> scheduled;
+    while (!stack.empty()) {
+        auto next = stack.back(); stack.pop_back();
+        if (!isValid(next) || !scheduled.insert(next.raw()).second) continue;
+        auto& sg = subgraph(next);
+        while (isValid(next) && (sg.dirtyOwn & flags)) {
+            sg.dirtyOwn &= ~flags;
+            auto members = sg.members;
+            for (auto i = members.rbegin(); i != members.rend(); ++i) {
+                if (!isValid(next)) break;
+                if (contains(*i) && (node(*i).flags & flags) && node(*i).dirty) update(*i);
+            }
+        }
+        if (isValid(next) && (sg.dirtyDescendant & flags)) {
+            sg.dirtyDescendant &= ~flags;
+            for (auto [child, tag] : sg.children) {
+                (void)tag; if (isDirtySubgraph(child, flags)) stack.push_back(child);
+            }
+        }
+        flushInvalidations();
+    }
+    flushInvalidations(); collectCache();
+}
+}

@@ -1,0 +1,104 @@
+#include "subgraphs/graph.h"
+#include <algorithm>
+#include <unordered_set>
+namespace atg {
+ObserverId Graph::onInvalidate(Id id, std::function<void()> callback) {
+    auto& sg = subgraph(id);
+    if (sg.falling) throw std::logic_error("Falling subgraph");
+    if (sg.observers.empty()) sg.zone.allocate(24, 8);
+    auto observerId = nextObserverId_++;
+    sg.observers.emplace_back(observerId, std::move(callback));
+    return observerId;
+}
+void Graph::removeObserver(Id id, ObserverId observerId) {
+    if (!isLive(id)) return;
+    auto& obs = subgraph(id).observers;
+    std::erase_if(obs, [&](const auto& entry) { return entry.first == observerId; });
+}
+void Graph::invalidate(Id id) {
+    if (id == root_) throw std::logic_error("Cannot invalidate root subgraph");
+    if (!isLive(id) || subgraph(id).falling) return;
+    auto parents = subgraph(id).parents;
+    for (auto parent : parents) removeChild(parent, id);
+    subgraph(id).falling = true; pendingInvalidations_.push_back(id);
+    if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
+    if (!updating_ && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
+}
+void Graph::flushInvalidations() {
+    if (updating_ || deferring_ || invalidating_) return;
+    invalidating_ = true;
+    struct Reset { bool& flag; ~Reset() { flag = false; } } reset{invalidating_};
+    while (!pendingInvalidations_.empty()) {
+        auto root = pendingInvalidations_.back(); pendingInvalidations_.pop_back();
+        if (!isLive(root)) continue;
+        std::vector<Id> stack{root}, plan;
+        std::unordered_set<std::uint64_t> seen;
+        auto context = subgraph(root).context;
+        while (!stack.empty()) {
+            auto next = stack.back(); stack.pop_back();
+            if (!seen.insert(next.raw()).second) continue;
+            auto& sg = subgraph(next); sg.falling = true; plan.push_back(next);
+            auto children = sg.children;
+            for (auto [child, tag] : children) {
+                (void)tag;
+                if (subgraph(child).context != context) continue;
+                auto parents = subgraph(child).parents;
+                for (auto parent : parents) if (parent != next) removeChild(parent, child);
+                stack.push_back(child);
+            }
+        }
+        // Every notice sees every value in this invalidation closure still alive.
+        for (auto id : plan) {
+            auto observers = std::move(subgraph(id).observers);
+            for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
+        }
+        for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
+            auto members = std::exchange(subgraph(*i).members, {});
+            for (auto member : members) freeNode(member);
+        }
+        for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
+            clearSubgraphTree(*i);
+            auto& sg = subgraph(*i);
+            auto parents = sg.parents;
+            for (auto parent : parents) removeChild(parent, *i);
+            auto children = sg.children;
+            for (auto [child, tag] : children) { (void)tag; removeChild(*i, child); }
+            auto& slot = subgraphs_[i->index()]; slot.object.reset();
+            if (*i != root_ && liveSubgraphs_) --liveSubgraphs_;
+            if (slot.generation != UINT16_MAX) {
+                ++slot.generation; freeSubgraphs_.push_back(i->index());
+            } else slot.generation = 0;
+        }
+    }
+}
+void Graph::endDeferringInvalidation(bool wasDeferring) {
+    if (!deferring_ || wasDeferring != (deferring_ > 1))
+        throw std::logic_error("Unbalanced invalidation deferral");
+    if (!--deferring_) { flushInvalidations(); collectCache(); }
+}
+void Graph::invalidate() {
+    if (invalidated_) return;
+    if (updating_) throw std::logic_error("Cannot invalidate graph during update");
+    deferring_ = 0;
+    flushInvalidations();
+    std::vector<Id> live;
+    for (auto& slot : subgraphs_) {
+        if (slot.object && slot.object->id != root_) live.push_back(slot.object->id);
+    }
+    for (auto id : live) {
+        if (isLive(id) && !subgraph(id).falling) invalidate(id);
+    }
+    if (isLive(root_)) {
+        clearSubgraphTree(root_);
+        auto observers = std::move(subgraph(root_).observers);
+        for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
+        auto members = std::exchange(subgraph(root_).members, {});
+        for (auto member : members) freeNode(member);
+        auto& slot = subgraphs_[root_.index()];
+        slot.object.reset();
+        if (slot.generation != UINT16_MAX) ++slot.generation;
+        else slot.generation = 0;
+    }
+    invalidated_ = true;
+}
+}

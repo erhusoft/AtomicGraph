@@ -1,0 +1,117 @@
+#pragma once
+#include "subgraphs/graph.h"
+#include <algorithm>
+namespace atg {
+/// Evaluation context passed to rule coroutines for reading dependencies and inspecting change state.
+class Context {
+    Graph& graph_;
+    Id self_;
+public:
+    /// Creates an evaluation context bound to `graph` and the executing attribute `self`.
+    Context(Graph& graph, Id self) : graph_(graph), self_(self) {}
+
+    /// Awaitable suspending the rule to read `attribute`, optionally recording a dependency edge.
+    template<class T> struct Read {
+        Graph& graph;
+        Attribute<T> attribute;
+        bool dependency;
+        bool await_ready() const noexcept { return false; }
+        void await_suspend(RuleTask::Handle h) const noexcept {
+            h.promise().requested = attribute.id;
+            h.promise().dependency = dependency;
+        }
+        T await_resume() const { return graph.stored(attribute); }
+    };
+    /// Reads `attribute` inside a rule; set `dependency = false` to suppress edge registration.
+    template<class T> Read<T> read(Attribute<T> attribute, bool dependency = true) {
+        return {graph_, attribute, dependency};
+    }
+    /// Reads `attribute` using ``ValueOptions`` (``ValueOptions::incrementGraphVersion`` suppresses edge registration).
+    template<class T> Read<T> read(Attribute<T> attribute, ValueOptions options) {
+        return {graph_, attribute, !hasFlag(options, ValueOptions::incrementGraphVersion)};
+    }
+    /// Awaitable returning ``ChangedValue<T>`` with both the value and whether it changed since the last run.
+    template<class T> struct ReadChanged {
+        Context& context;
+        Attribute<T> attribute;
+        bool dependency;
+        bool await_ready() const noexcept { return false; }
+        void await_suspend(RuleTask::Handle h) const noexcept {
+            h.promise().requested = attribute.id;
+            h.promise().dependency = dependency;
+        }
+        ChangedValue<T> await_resume() const {
+            bool ch = dependency ? context.hasChanged(attribute.id) : false;
+            return {context.graph_.stored(attribute), ch,
+                    ch ? ChangedValueFlags::changed : ChangedValueFlags::none};
+        }
+    };
+    /// Reads `attribute` and reports whether its value changed since this rule last ran.
+    template<class T> ReadChanged<T> readChanged(Attribute<T> attribute, ValueOptions options = ValueOptions::none) {
+        return {*this, attribute, !hasFlag(options, ValueOptions::incrementGraphVersion)};
+    }
+    /// Awaitable reading a ``WeakAttribute<T>``, returning `std::nullopt` without suspending if the target is dead.
+    template<class T> struct ReadWeak {
+        Graph& graph;
+        std::optional<Attribute<T>> resolved;
+        bool dependency;
+        bool await_ready() const noexcept { return !resolved.has_value(); }
+        void await_suspend(RuleTask::Handle h) const noexcept {
+            h.promise().requested = resolved->id;
+            h.promise().dependency = dependency;
+        }
+        std::optional<T> await_resume() const {
+            if (!resolved) return std::nullopt;
+            return graph.stored(*resolved);
+        }
+    };
+    /// Reads a ``WeakAttribute<T>`` if alive (recording a dependency), or yields `std::nullopt` if freed.
+    template<class T> ReadWeak<T> readWeak(WeakAttribute<T> weak, ValueOptions options = ValueOptions::none) {
+        return {graph_, graph_.resolve(weak), !hasFlag(options, ValueOptions::incrementGraphVersion)};
+    }
+    /// Awaitable reading an ``OptionalAttribute<T>``, returning `std::nullopt` if empty.
+    template<class T> struct ReadOptional {
+        Graph& graph;
+        std::optional<Attribute<T>> attribute;
+        bool dependency;
+        bool await_ready() const noexcept { return !attribute.has_value(); }
+        void await_suspend(RuleTask::Handle h) const noexcept {
+            h.promise().requested = attribute->id;
+            h.promise().dependency = dependency;
+        }
+        std::optional<T> await_resume() const {
+            if (!attribute) return std::nullopt;
+            return graph.stored(*attribute);
+        }
+    };
+    /// Reads an ``OptionalAttribute<T>`` if non-empty, or yields `std::nullopt` without recording a dependency.
+    template<class T> ReadOptional<T> readOptional(OptionalAttribute<T> opt, ValueOptions options = ValueOptions::none) {
+        return {graph_, opt.attribute, !hasFlag(options, ValueOptions::incrementGraphVersion)};
+    }
+    /// Returns this attribute's previous value if one has already been materialized.
+    template<class T> std::optional<T> previous() const {
+        auto& value = graph_.node(self_).value;
+        if (!value.has_value()) return {};
+        return std::any_cast<T>(value);
+    }
+    /// Returns `true` if this attribute currently holds a previously materialized value.
+    bool hasValue() const { return graph_.node(self_).value.has_value(); }
+    /// Returns `true` if input `source` changed since this rule last ran.
+    bool hasChanged(Id source) const {
+        auto& edges = graph_.node(self_).inputs;
+        auto i = std::find_if(edges.begin(), edges.end(), [&](auto& e) { return e.source == source; });
+        return i != edges.end() && i->changed;
+    }
+    /// Returns `true` if any recorded input (excluding `excluded`) changed since this rule last ran.
+    bool anyInputsChanged(const std::vector<Id>& excluded = {}) const {
+        for (auto& e : graph_.node(self_).inputs)
+            if (e.changed && std::find(excluded.begin(), excluded.end(), e.source) == excluded.end())
+                return true;
+        return false;
+    }
+    /// Returns the ``Id`` of the attribute currently being evaluated.
+    Id attribute() const { return self_; }
+};
+}
+
+#include "rules/combinators.h"

@@ -1,0 +1,64 @@
+#include "rules/context.h"
+#include "tests/check.h"
+// Adapted from StatefulRuleTests, ReadOptionsTests, PreOrderEdgeRecordingTests,
+// IndirectTests and VersionedReadPropagationTests.
+int main() {
+    atg::Graph g;
+    auto root = g.root();
+    auto a = g.input<int>(root, 1), b = g.input<int>(root, 2);
+    std::vector<bool> changes;
+    auto r = g.stateful<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+        co_await c.read(a); co_await c.read(b);
+        changes.push_back(c.hasChanged(a.id));
+        changes.push_back(c.anyInputsChanged({a.id}));
+        co_return c.previous<int>().value_or(0) + 1;
+    });
+    CHECK(g.value(r) == 1);
+    CHECK(changes == std::vector<bool>({true, true}));
+    changes.clear(); g.set(b, 4);
+    CHECK(g.value(r) == 2);
+    CHECK(changes == std::vector<bool>({false, true}));
+    auto isolated = g.rule<int>(root, [=](atg::Context& c) -> atg::RuleTask {
+        co_return co_await c.read(a, false);
+    });
+    CHECK(g.value(isolated) == 1 && g.inputs(isolated.id).empty());
+    g.set(a, 3);
+    CHECK(g.value(isolated) == 1);
+    int manualRuns = 0;
+    auto manualSource = g.rule<int>(root, [&](atg::Context&) -> atg::RuleTask {
+        ++manualRuns; co_return 99;
+    });
+    auto manual = g.input<int>(root, 42);
+    g.addInput(manual.id, manualSource.id, true);
+    g.invalidateValue(manualSource.id);
+    CHECK(g.value(manual) == 42 && manualRuns == 0);
+    auto manualReader = g.rule<int>(root, [=](atg::Context& c) -> atg::RuleTask {
+        co_return co_await c.read(manual);
+    });
+    CHECK(g.value(manualReader) == 42 && manualRuns == 1);
+    int oldRuns = 0, newRuns = 0;
+    auto oldSource = g.rule<int>(root, [&](atg::Context&) -> atg::RuleTask {
+        ++oldRuns; co_return 10;
+    });
+    auto newSource = g.rule<int>(root, [&](atg::Context&) -> atg::RuleTask {
+        ++newRuns; co_return 20;
+    });
+    auto ind = g.indirect(root, oldSource);
+    auto producer = g.rule<int>(root, [&](atg::Context&) -> atg::RuleTask {
+        g.setSource(ind.id, newSource.id); co_return 0;
+    });
+    g.setDependency(ind.id, producer.id);
+    CHECK(g.value(ind) == 20 && oldRuns == 0 && newRuns == 1);
+    auto other = g.input<int>(root, 20);
+    int runs = 0;
+    auto reader = g.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+        ++runs; co_return co_await c.read(ind);
+    });
+    CHECK(g.value(reader) == 20 && runs == 1);
+    g.setSource(ind.id, other.id);
+    CHECK(g.value(reader) == 20 && runs == 2);
+    g.setSource(ind.id, other.id);
+    CHECK(!g.isDirty(reader.id));
+    g.resetSource(ind.id);
+    CHECK(g.value(reader) == 10);
+}

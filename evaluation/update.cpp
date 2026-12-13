@@ -1,0 +1,157 @@
+#include "rules/context.h"
+#include <unordered_set>
+namespace atg {
+bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
+    auto& n = node(id);
+    if (std::type_index(value.type()) != n.type) throw std::invalid_argument(std::string("Rule returned ") + value.type().name() + " instead of " + n.type.name() + " at " + std::to_string(id.index()));
+    if (n.value.has_value() && n.equal(n.value, value)) return false;
+    if (!n.valueReservation.size)
+        n.valueReservation = subgraph(n.owner).zone.allocate(n.valueLayout.reservation().size, n.valueLayout.reservation().alignment);
+    n.value = std::move(value); ++n.version; ++changeCount_;
+    n.selfModified = selfCommit;
+    recordViewChanges(id);
+    if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
+    return true;
+}
+void Graph::propagate(Id id) {
+    auto sourceContext = subgraph(node(id).owner).context;
+    auto epoch = nodes_.nextVisitEpoch();
+    propagateStack_.clear();
+    auto& rootOutputs = node(id).outputs;
+    propagateStack_.insert(propagateStack_.end(), rootOutputs.begin(), rootOutputs.end());
+    while (!propagateStack_.empty()) {
+        auto next = propagateStack_.back(); propagateStack_.pop_back();
+        if (!contains(next) || !nodes_.markVisited(next.index(), epoch)) continue;
+        auto& n = nodes_.at(next.index());
+        bool wasDirty = n.dirty;
+        n.dirty = true; markDirtyFlags(n.owner, n.flags);
+        if (!wasDirty) {
+            if (!traces_.empty()) emitTrace(TraceEventKind::markDirty, next, id);
+            if (!n.outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
+        }
+        propagateStack_.insert(propagateStack_.end(), n.outputs.begin(), n.outputs.end());
+    }
+}
+void Graph::update(Id target) {
+    node(target);
+    if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    if (!node(target).dirty && !node(target).pendingView) return;
+    updating_ = true;
+    if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdate, target);
+    struct Reset {
+        Graph& graph;
+        Id target;
+        bool& flag;
+        std::function<void()>& cancel;
+        std::function<bool()>& query;
+        ~Reset() {
+            flag = false; cancel = {}; query = {};
+            if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
+        }
+    } reset{*this, target, updating_, cancelActive_, currentCancelled_};
+    struct Frame {
+        Id id;
+        std::size_t next = 0;
+        bool changed = false, started = false, cancelled = false;
+        Id waiting;
+        std::unique_ptr<Context> context;
+        std::optional<RuleTask> task;
+        explicit Frame(Id value) : id(value) {}
+    };
+    std::vector<Frame> stack;
+    struct ClearActive {
+        NodeTable& table;
+        std::vector<Frame>& frames;
+        ~ClearActive() {
+            for (auto& f : frames) table.setInStack(f.id.index(), false);
+        }
+    } clearActive{nodes_, stack};
+    auto push = [&](Id id) {
+        if (nodes_.isInStack(id.index())) throw std::logic_error("Evaluation cycle");
+        nodes_.setInStack(id.index(), true);
+        if (stack.empty()) {
+            ++updateCount_;
+        } else {
+            auto& pushedNode = node(id);
+            if (pushedNode.kind == NodeKind::direct && pushedNode.evaluate && !pushedNode.value.has_value())
+                ++updateCount_;
+        }
+        stack.emplace_back(id); maxDepth_ = std::max(maxDepth_, stack.size());
+    };
+    auto pop = [&] { nodes_.setInStack(stack.back().id.index(), false); stack.pop_back(); };
+    cancelActive_ = [&] { for (auto& f : stack) f.cancelled = true; };
+    currentCancelled_ = [&] { return stack.back().cancelled; };
+    push(target);
+    while (!stack.empty()) {
+        auto& f = stack.back(); auto& n = node(f.id);
+        if (!f.started) {
+            if (n.kind != NodeKind::direct) {
+                if (!f.cancelled && contains(n.dependency)
+                    && (node(n.dependency).dirty || node(n.dependency).pendingView)) {
+                    push(n.dependency); continue;
+                }
+                if (!f.cancelled && contains(n.source)
+                    && (node(n.source).dirty || node(n.source).pendingView)) {
+                    push(n.source); continue;
+                }
+                refreshView(f.id); n.dirty = f.cancelled; n.force = f.cancelled;
+                n.pendingView = false; pop(); continue;
+            }
+            if (f.cancelled) { n.dirty = true; n.force = true; pop(); continue; }
+            bool pushed = false;
+            while (f.next < n.inputs.size()) {
+                auto& e = n.inputs[f.next]; auto& source = node(e.source);
+                if (source.dirty || source.pendingView) { push(e.source); pushed = true; break; }
+                f.changed |= e.seen != source.version || e.changed;
+                ++f.next;
+            }
+            if (pushed) continue;
+            if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
+                n.dirty = false; pop(); continue;
+            }
+            for (auto& e : n.inputs) {
+                e.changed |= e.seen != node(e.source).version;
+                e.read = e.always;
+            }
+            f.context = std::make_unique<Context>(*this, f.id);
+            f.task.emplace(n.evaluate(*f.context)); f.started = true;
+        }
+        if (f.waiting) {
+            for (auto& e : n.inputs) if (e.source == f.waiting) {
+                e.changed |= e.seen != node(e.source).version;
+                e.seen = node(e.source).version;
+            }
+            f.waiting = {};
+        }
+        f.task->promise().requested = {};
+        auto startNs = profiling_ ? steadyNowNs() : 0;
+        evaluating_ = f.id;
+        f.task->resume();
+        evaluating_ = {};
+        if (profiling_) recordProfile(f.id, steadyNowNs() - startNs);
+        auto& promise = f.task->promise();
+        if (promise.error) std::rethrow_exception(promise.error);
+        if (!f.task->done()) {
+            if (!promise.requested) throw std::logic_error("Rule suspended without a read");
+            auto source = promise.requested; node(source);
+            if (promise.dependency) recordRead(f.id, source, true, false);
+            f.waiting = source;
+            if (node(source).dirty || node(source).pendingView) push(source);
+            continue;
+        }
+        bool committed = false;
+        if (promise.result) committed = commitValue(f.id, std::move(*promise.result), true);
+        if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed);
+        if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
+        for (auto& e : n.inputs) {
+            if (!e.read && !e.always) {
+                releaseOutput(e);
+                std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
+            }
+            else { e.changed = false; e.seen = node(e.source).version; }
+        }
+        std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
+        n.dirty = f.cancelled; n.force = f.cancelled; pop();
+    }
+}
+}

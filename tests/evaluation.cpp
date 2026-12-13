@@ -1,0 +1,68 @@
+#include "rules/context.h"
+#include "tests/check.h"
+#include <string>
+// Adapted from RuleTests, StatefulRuleTests, and ColdChainDepthTests.
+int main() {
+    atg::Graph g;
+    auto root = g.root();
+    auto a = g.input<int>(root, 2);
+    int parityRuns = 0, labelRuns = 0;
+    auto parity = g.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+        ++parityRuns; co_return (co_await c.read(a)) % 2;
+    });
+    auto label = g.rule<std::string>(root, [&](atg::Context& c) -> atg::RuleTask {
+        ++labelRuns; co_return std::string((co_await c.read(parity)) ? "odd" : "even");
+    });
+    CHECK(parityRuns == 0);
+    CHECK(g.value(label) == "even");
+    CHECK(parityRuns == 1 && labelRuns == 1);
+    g.set(a, 4);
+    CHECK(g.value(label) == "even");
+    CHECK(parityRuns == 2 && labelRuns == 1);
+    g.set(a, 5);
+    CHECK(g.value(label) == "odd");
+    CHECK(parityRuns == 3 && labelRuns == 2);
+    auto selector = g.input<bool>(root, false);
+    auto b = g.input<int>(root, 22);
+    auto branch = g.rule<int>(root, [=](atg::Context& c) -> atg::RuleTask {
+        co_return (co_await c.read(selector)) ? co_await c.read(b) : co_await c.read(a);
+    });
+    CHECK(g.value(branch) == 5);
+    g.set(selector, true);
+    CHECK(g.value(branch) == 22);
+    CHECK(g.inputs(branch.id) == std::vector<atg::Id>({selector.id, b.id}));
+    g.set(a, 9);
+    CHECK(!g.isDirty(branch.id));
+    auto sum = g.stateful<int>(root, [=](atg::Context& c) -> atg::RuleTask {
+        auto next = co_await c.read(a);
+        co_return c.previous<int>().value_or(0) + next;
+    }, 0);
+    CHECK(g.value(sum) == 9);
+    g.set(a, 3); g.set(a, 4);
+    CHECK(g.value(sum) == 13);
+    auto keep = g.stateful<int>(root, [=](atg::Context& c) -> atg::RuleTask {
+        co_await c.read(a); co_return atg::keepValue;
+    }, 7);
+    auto version = g.version(keep.id);
+    CHECK(g.value(keep) == 7 && g.version(keep.id) == version);
+    auto missing = g.stateful<int>(root, [](atg::Context&) -> atg::RuleTask {
+        co_return atg::keepValue;
+    });
+    rejects([&] { g.value(missing); });
+    CHECK(g.value(label) == "even"); // Recovery after failed evaluation.
+    atg::Attribute<int> cycle;
+    cycle = g.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+        co_return co_await c.read(cycle);
+    });
+    rejects([&] { g.value(cycle); });
+    auto chain = a;
+    for (int i = 0; i < 30000; ++i) {
+        chain = g.rule<int>(root, [source = chain](atg::Context& c) -> atg::RuleTask {
+            co_return (co_await c.read(source)) + 1;
+        });
+    }
+    CHECK(g.value(chain) == 30004);
+    g.set(a, 10);
+    CHECK(g.value(chain) == 30010);
+    CHECK(g.maxUpdateDepth() >= 30000);
+}
