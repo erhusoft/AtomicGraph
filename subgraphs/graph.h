@@ -1,4 +1,5 @@
 #pragma once
+#include "attributes/any_attribute.h"
 #include "attributes/node.h"
 #include "debug/description.h"
 #include "storage/node_table.h"
@@ -83,7 +84,10 @@ class Graph {
     std::size_t createdSubgraphs_ = 0;
     std::uint64_t transactionCount_ = 0;
     std::uint64_t updateCount_ = 0;
+    std::uint64_t mainHandlerPasses_ = 0;
     std::uint64_t changeCount_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> deadline_;
+    std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;
     TraceId nextTraceId_ = 1;
     std::vector<std::pair<TraceId, std::function<void(const TraceEvent&)>>> traces_;
@@ -138,6 +142,10 @@ public:
     template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
     /// Creates an immutable offset attribute projecting a trivially copyable field of type `T` at byte `offset`.
     template<class S, class T> Attribute<T> offset(Id owner, Attribute<S> source, std::size_t offset);
+    /// Creates an immutable offset attribute using a typed ``PointerOffset<S, T>``.
+    template<class S, class T> Attribute<T> offset(Id owner, Attribute<S> source, PointerOffset<S, T> ptrOffset) {
+        return offset<S, T>(owner, source, ptrOffset.bytes);
+    }
     /// Creates a slice attribute reading `source` while comparing only the byte range `[offset, offset + size)`.
     template<class T> Attribute<T> slice(Id owner, Attribute<T> source, std::size_t offset, std::size_t size);
     /// Returns the source attribute ID of an indirect or offset attribute.
@@ -278,6 +286,62 @@ public:
         evaluating_ = {};
         return std::forward<F>(fn)();
     }
+    /// Runs `body` with cooperative `deadline` in effect, restoring the previous deadline on exit (`AGGraphSetDeadline`).
+    template<class F> decltype(auto) withDeadline(std::chrono::steady_clock::time_point deadline, F&& body) {
+        struct Guard {
+            std::optional<std::chrono::steady_clock::time_point>& slot;
+            std::optional<std::chrono::steady_clock::time_point> prev;
+            ~Guard() { slot = prev; }
+        } guard{deadline_, deadline_};
+        deadline_ = deadline;
+        if (!traces_.empty()) emitTrace(TraceEventKind::setDeadline);
+        return std::forward<F>(body)();
+    }
+    /// Returns `true` if a cooperative deadline is active and has passed (`AGGraphHasDeadlinePassed`).
+    bool hasDeadlinePassed();
+    /// Cancels the active update if the current deadline has passed (`AGGraphCancelUpdateIfNeeded`).
+    void cancelUpdateIfNeeded();
+    /// Runs `body` with `handler` intercepting top-level dirty rule updates (`Graph.withMainThreadHandler`).
+    template<class Handler, class Body>
+    void withMainThreadHandler(Handler&& handler, Body&& body) {
+        if (invalidated_) throw std::logic_error("Graph invalidated");
+        struct Guard {
+            std::function<void(const std::function<void()>&)>& slot;
+            std::function<void(const std::function<void()>&)> prev;
+            unsigned& deferring;
+            ~Guard() { --deferring; slot = std::move(prev); }
+        } guard{mainThreadHandler_, std::move(mainThreadHandler_), deferring_};
+        mainThreadHandler_ = std::forward<Handler>(handler);
+        ++deferring_;
+        std::forward<Body>(body)();
+    }
+    /// Returns the number of main-thread updates (`CounterQueryType::mainThreadUpdates`).
+    std::uint64_t mainUpdates() const { return counter(CounterQueryType::mainThreadUpdates); }
+    /// Sets a custom equality comparison policy on attribute `id`.
+    template<class T> void setComparisonMode(Attribute<T> a, ComparisonMode mode) {
+        node(a.id).equal = makeComparator<T>(mode);
+    }
+    /// Sets a custom typed equality predicate `pred(const T&, const T&)` on attribute `a`.
+    template<class T, class Pred> void setComparator(Attribute<T> a, Pred pred) {
+        node(a.id).equal = [p = std::move(pred)](const std::any& lhs, const std::any& rhs) {
+            return p(std::any_cast<const T&>(lhs), std::any_cast<const T&>(rhs));
+        };
+    }
+    /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
+    void prefetchValue(Id id);
+    /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
+    ObserverId onValueChanged(Id id, std::function<void()> callback);
+    /// Removes a previously registered value-change observer from attribute `id`.
+    void removeValueObserver(Id id, ObserverId observerId);
+    /// Verifies all internal graph invariants (edges, owners, counters, subgraph DAG); throws on corruption.
+    void verify() const;
+    /// Resolves a type-erased ``AnyWeakAttribute`` to a live ``AnyAttribute``, or `std::nullopt` if freed.
+    std::optional<AnyAttribute> resolve(AnyWeakAttribute weak) const {
+        if (!weak.id || !contains(weak.id) || !hasLiveTerminal(weak.id)) return std::nullopt;
+        return AnyAttribute{weak.id};
+    }
+    /// Returns the `std::type_index` of the value stored in type-erased attribute `attr`.
+    std::type_index valueType(AnyAttribute attr) const { return node(attr.id).type; }
     /// Resolves a ``WeakAttribute`` to a live ``Attribute``, or `std::nullopt` if freed.
     template<class T> std::optional<Attribute<T>> resolve(WeakAttribute<T> weak) const {
         if (!weak.id || !contains(weak.id)) return std::nullopt;

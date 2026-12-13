@@ -46,5 +46,6 @@ struct Node {
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false;
     Layout valueLayout;
     std::function<RuleTask(Context&)> evaluate;
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> valueObservers;
 };
 }
