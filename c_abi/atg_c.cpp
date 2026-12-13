@@ -1,6 +1,8 @@
 #include "c_abi/atg_c.h"
 #include "rules/context.h"
+#include "subgraphs/context.h"
 #include "subgraphs/graph.h"
+#include <cstddef>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -9,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -187,12 +190,18 @@ struct atg_graph {
     std::vector<std::shared_ptr<TypeRecord>> types;
     std::unordered_map<std::uint64_t, atg_type_id_t> attrTypes;
     std::unordered_map<std::uint64_t, atg_compare_mode_t> attrModes;
+    std::unordered_set<std::uint64_t> readOnlyAttrs;
     atg::Graph graph;
 
     std::shared_ptr<TypeRecord> findType(atg_type_id_t tid) const noexcept {
         if (tid == ATG_TYPE_NIL || tid > types.size()) return nullptr;
         return types[tid - 1];
     }
+};
+
+struct atg_context {
+    atg_graph_t* owner = nullptr;
+    std::shared_ptr<atg::GraphContext> ctx;
 };
 
 struct atg_eval_ctx {
@@ -504,6 +513,8 @@ atg_status_t atg_attr_set_value(
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
     if (type->size > 0 && !new_value)
         return setError(ATG_ERR_INVALID_ARG, "new_value is null");
+    if (graph->readOnlyAttrs.count(attr) != 0)
+        return setError(ATG_ERR_INVALID_HANDLE, "cannot write to offset attribute");
     try {
         auto mode = graph->attrModes[attr];
         auto beforeVersion = graph->graph.version(toId(attr));
@@ -586,6 +597,501 @@ atg_status_t atg_eval_set_output(atg_eval_ctx_t* ctx, const void* value) {
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {
         ctx->output.emplace(ctx->outputType, ctx->outputMode, value);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+/* =========================================================================
+ * Block 2 Implementation (ABI 1.1)
+ * ========================================================================= */
+
+static atg::CounterQueryType toCounterQuery(atg_counter_query_t q) noexcept {
+    switch (q) {
+    case ATG_COUNTER_NODES: return atg::CounterQueryType::nodes;
+    case ATG_COUNTER_TRANSACTIONS: return atg::CounterQueryType::transactions;
+    case ATG_COUNTER_UPDATES: return atg::CounterQueryType::updates;
+    case ATG_COUNTER_CHANGES: return atg::CounterQueryType::changes;
+    case ATG_COUNTER_CONTEXT_ID: return atg::CounterQueryType::contextID;
+    case ATG_COUNTER_GRAPH_ID: return atg::CounterQueryType::graphID;
+    case ATG_COUNTER_CONTEXT_THREAD_UPDATING: return atg::CounterQueryType::contextThreadUpdating;
+    case ATG_COUNTER_THREAD_UPDATING: return atg::CounterQueryType::threadUpdating;
+    case ATG_COUNTER_CONTEXT_NEEDS_UPDATE: return atg::CounterQueryType::contextNeedsUpdate;
+    case ATG_COUNTER_SUBGRAPHS: return atg::CounterQueryType::subgraphs;
+    case ATG_COUNTER_CREATED_SUBGRAPHS: return atg::CounterQueryType::createdSubgraphs;
+    case ATG_COUNTER_MAIN_THREAD_UPDATES: return atg::CounterQueryType::mainThreadUpdates;
+    case ATG_COUNTER_CREATED_NODES: return atg::CounterQueryType::createdNodes;
+    case ATG_COUNTER_NEEDS_UPDATE: return atg::CounterQueryType::needsUpdate;
+    }
+    return atg::CounterQueryType::nodes;
+}
+
+atg_status_t atg_attr_create_indirect(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_attr_id_t source,
+    size_t logical_size,
+    atg_attr_id_t* out_attr) {
+    (void)logical_size;
+    if (!graph || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    auto it = graph->attrTypes.find(source);
+    if (it == graph->attrTypes.end() || !graph->graph.contains(toId(source)))
+        return setError(ATG_ERR_INVALID_HANDLE, "invalid source attribute");
+    try {
+        auto attr = graph->graph.indirect<CValue>(toId(subgraph), atg::Attribute<CValue>{toId(source)});
+        graph->attrTypes[attr.id.raw()] = it->second;
+        graph->attrModes[attr.id.raw()] = graph->attrModes[source];
+        *out_attr = attr.id.raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_source) {
+    if (!graph || !out_source) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (!graph->graph.contains(toId(indirect))) return setError(ATG_ERR_INVALID_HANDLE, "invalid indirect");
+    try {
+        *out_source = graph->graph.source(toId(indirect)).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    auto itInd = graph->attrTypes.find(indirect);
+    auto itSrc = graph->attrTypes.find(new_source);
+    if (itInd == graph->attrTypes.end() || itSrc == graph->attrTypes.end())
+        return setError(ATG_ERR_INVALID_HANDLE, "invalid attribute");
+    if (itInd->second != itSrc->second)
+        return setError(ATG_ERR_TYPE_MISMATCH, "indirect source type mismatch");
+    try {
+        graph->graph.setSource(toId(indirect), toId(new_source));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_indirect_reset_source(atg_graph_t* graph, atg_attr_id_t indirect) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        graph->graph.resetSource(toId(indirect));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_indirect_get_dependency(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_dep) {
+    if (!graph || !out_dep) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (!graph->graph.contains(toId(indirect))) return setError(ATG_ERR_INVALID_HANDLE, "invalid indirect");
+    try {
+        *out_dep = graph->graph.dependency(toId(indirect)).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_indirect_set_dependency(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t dep) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        graph->graph.setDependency(toId(indirect), toId(dep));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_create_offset(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_attr_id_t source,
+    atg_type_id_t field_type,
+    size_t byte_offset,
+    atg_compare_mode_t compare_mode,
+    atg_attr_id_t* out_attr) {
+    if (!graph || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    auto itSrc = graph->attrTypes.find(source);
+    if (itSrc == graph->attrTypes.end() || !graph->graph.contains(toId(source)))
+        return setError(ATG_ERR_INVALID_HANDLE, "invalid source attribute");
+    auto srcType = graph->findType(itSrc->second);
+    auto fldType = graph->findType(field_type);
+    if (!srcType || !fldType) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
+    if (!srcType->isPOD() || !fldType->isPOD())
+        return setError(ATG_ERR_TYPE_MISMATCH, "offset requires POD source and field types");
+    if (byte_offset > srcType->size || fldType->size > srcType->size - byte_offset)
+        return setError(ATG_ERR_OUT_OF_RANGE, "offset range exceeds source layout");
+    try {
+        atg::Layout valLayout{fldType->size, fldType->align};
+        auto attr = graph->graph.stateful<CValue>(
+            toId(subgraph),
+            [source, fldType, byte_offset, compare_mode](atg::Context& c) -> atg::RuleTask {
+                auto parentVal = co_await c.read(atg::Attribute<CValue>{toId(source)});
+                const auto* fieldPtr = static_cast<const std::byte*>(parentVal.ptr) + byte_offset;
+                co_return CValue(fldType, compare_mode, fieldPtr);
+            },
+            std::nullopt,
+            atg::Layout{16, 8},
+            valLayout);
+        graph->attrTypes[attr.id.raw()] = field_type;
+        graph->attrModes[attr.id.raw()] = compare_mode;
+        graph->readOnlyAttrs.insert(attr.id.raw());
+        *out_attr = attr.id.raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_weak_create(const atg_graph_t* graph, atg_attr_id_t attr, atg_weak_attr_id_t* out_weak) {
+    if (!graph || !out_weak) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_weak = (attr != ATG_ATTR_NIL && graph->graph.contains(toId(attr))) ? attr : ATG_WEAK_ATTR_NIL;
+    return ATG_OK;
+}
+
+atg_status_t atg_weak_resolve(const atg_graph_t* graph, atg_weak_attr_id_t weak, atg_attr_id_t* out_attr) {
+    if (!graph || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_attr = (weak != ATG_WEAK_ATTR_NIL && graph->graph.contains(toId(weak))) ? weak : ATG_ATTR_NIL;
+    return ATG_OK;
+}
+
+atg_status_t atg_weak_get_value(
+    atg_graph_t* graph,
+    atg_weak_attr_id_t weak,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value) {
+    if (!graph || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (weak == ATG_WEAK_ATTR_NIL || !graph->graph.contains(toId(weak))) {
+        *out_has_value = false;
+        return ATG_OK;
+    }
+    auto status = atg_attr_get_value(graph, weak, expected_type, out_value);
+    if (status == ATG_OK) *out_has_value = true;
+    else *out_has_value = false;
+    return status;
+}
+
+atg_status_t atg_context_create_shared(atg_graph_t* graph, atg_context_t** out_ctx) {
+    if (!graph || !out_ctx) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        auto shared = graph->graph.makeSharedContext();
+        *out_ctx = new atg_context{graph, std::move(shared)};
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+void atg_context_destroy(atg_context_t* ctx) {
+    delete ctx;
+}
+
+atg_status_t atg_context_invalidate(atg_context_t* ctx) {
+    if (!ctx || !ctx->ctx) return setError(ATG_ERR_INVALID_ARG, "ctx is null");
+    try {
+        ctx->ctx->invalidate();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_context_create_subgraph(atg_context_t* ctx, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph) {
+    if (!ctx || !ctx->ctx || !out_subgraph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_subgraph = ctx->ctx->makeSubgraph(toId(parent)).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_context_set_update_callback(
+    atg_context_t* ctx, atg_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx) {
+    if (!ctx || !ctx->ctx) return setError(ATG_ERR_INVALID_ARG, "ctx is null");
+    try {
+        if (!cb) {
+            if (destroy_ctx && user_ctx) destroy_ctx(user_ctx);
+            ctx->ctx->setUpdateCallback({});
+            return ATG_OK;
+        }
+        auto holder = std::make_shared<RuleCtxHolder>();
+        holder->ctx = user_ctx;
+        holder->destroy = destroy_ctx;
+        ctx->ctx->setUpdateCallback([cb, holder] { cb(holder->ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_context_set_invalidation_callback(
+    atg_context_t* ctx, atg_attr_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx) {
+    if (!ctx || !ctx->ctx) return setError(ATG_ERR_INVALID_ARG, "ctx is null");
+    try {
+        if (!cb) {
+            if (destroy_ctx && user_ctx) destroy_ctx(user_ctx);
+            ctx->ctx->setInvalidationCallback({});
+            return ATG_OK;
+        }
+        auto holder = std::make_shared<RuleCtxHolder>();
+        holder->ctx = user_ctx;
+        holder->destroy = destroy_ctx;
+        ctx->ctx->setInvalidationCallback([cb, holder](atg::Id attrId) { cb(attrId.raw(), holder->ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_context_set_needs_update(atg_context_t* ctx) {
+    if (!ctx || !ctx->ctx) return setError(ATG_ERR_INVALID_ARG, "ctx is null");
+    try {
+        ctx->ctx->setNeedsUpdate();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_set_needs_update(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.setNeedsUpdate();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_get_counter(const atg_graph_t* graph, atg_counter_query_t query, uint64_t* out_value) {
+    if (!graph || !out_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_value = graph->graph.counter(toCounterQuery(query));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_context_get_counter(const atg_context_t* ctx, atg_counter_query_t query, uint64_t* out_value) {
+    if (!ctx || !ctx->ctx || !out_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_value = ctx->ctx->counter(toCounterQuery(query));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_add_observer(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_callback_fn cb,
+    void* user_ctx,
+    atg_destroy_ctx_fn destroy_ctx,
+    atg_unique_id_t* out_token) {
+    if (!graph || !cb || !out_token) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        auto holder = std::make_shared<RuleCtxHolder>();
+        holder->ctx = user_ctx;
+        holder->destroy = destroy_ctx;
+        *out_token = graph->graph.onInvalidate(toId(subgraph), [cb, holder] { cb(holder->ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_remove_observer(atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_unique_id_t token) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.removeObserver(toId(subgraph), token);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_begin_deferring_invalidation(atg_graph_t* graph, bool* out_was_deferring) {
+    if (!graph || !out_was_deferring) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_was_deferring = graph->graph.beginDeferringInvalidation();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_end_deferring_invalidation(atg_graph_t* graph, bool was_deferring) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.endDeferringInvalidation(was_deferring);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_is_ancestor(
+    const atg_graph_t* graph, atg_subgraph_id_t ancestor, atg_subgraph_id_t descendant, bool* out_result) {
+    if (!graph || !out_result) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_result = graph->graph.isAncestor(toId(ancestor), toId(descendant));
+    return ATG_OK;
+}
+
+atg_status_t atg_subgraph_parent_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count) {
+    if (!graph || !out_count) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_count = graph->graph.parentCount(toId(subgraph));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_get_parent(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_parent) {
+    if (!graph || !out_parent) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_parent = graph->graph.parent(toId(subgraph), index).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_child_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count) {
+    if (!graph || !out_count) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_count = graph->graph.childCount(toId(subgraph));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_get_child(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_child, uint8_t* out_tag) {
+    if (!graph || !out_child) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_child = graph->graph.child(toId(subgraph), index, out_tag).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_intersects(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result) {
+    if (!graph || !out_result) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_result = graph->graph.intersects(toId(subgraph), flags);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_is_dirty(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result) {
+    if (!graph || !out_result) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_result = graph->graph.isDirtySubgraph(toId(subgraph), flags);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_update(atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        graph->graph.updateSubgraph(toId(subgraph), flags);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_get_flags(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_flags) {
+    if (!graph || !out_flags) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_flags = graph->graph.flags(toId(attr));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_set_flags(atg_graph_t* graph, atg_attr_id_t attr, uint8_t flags) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.setFlags(toId(attr), flags);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_has_value(const atg_graph_t* graph, atg_attr_id_t attr, bool* out_has_value) {
+    if (!graph || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_has_value = graph->graph.hasValue(toId(attr));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state) {
+    if (!graph || !out_state) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_state = static_cast<uint8_t>(graph->graph.valueState(toId(attr)));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.invalidateValue(toId(attr));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.invalidateAllValues();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.validate(toId(attr));
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

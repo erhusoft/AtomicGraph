@@ -14,7 +14,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 0u
+#define ATG_ABI_VERSION_MINOR 1u
 
 void atg_abi_version(uint32_t* out_major, uint32_t* out_minor);
 
@@ -23,15 +23,19 @@ void atg_abi_version(uint32_t* out_major, uint32_t* out_minor);
  * ========================================================================= */
 
 typedef struct atg_graph atg_graph_t;
+typedef struct atg_context atg_context_t;
 typedef struct atg_eval_ctx atg_eval_ctx_t;
 
 typedef uint64_t atg_subgraph_id_t;
 typedef uint64_t atg_attr_id_t;
+typedef uint64_t atg_weak_attr_id_t;
 typedef uint64_t atg_type_id_t;
+typedef uint64_t atg_unique_id_t;
 
-#define ATG_SUBGRAPH_NIL ((atg_subgraph_id_t)0u)
-#define ATG_ATTR_NIL     ((atg_attr_id_t)0u)
-#define ATG_TYPE_NIL     ((atg_type_id_t)0u)
+#define ATG_SUBGRAPH_NIL  ((atg_subgraph_id_t)0u)
+#define ATG_ATTR_NIL      ((atg_attr_id_t)0u)
+#define ATG_WEAK_ATTR_NIL ((atg_weak_attr_id_t)0u)
+#define ATG_TYPE_NIL      ((atg_type_id_t)0u)
 
 /* =========================================================================
  * Status Codes (no C++ exceptions cross the ABI boundary)
@@ -224,6 +228,111 @@ atg_status_t atg_eval_poll(
 atg_status_t atg_eval_set_output(
     atg_eval_ctx_t* ctx,
     const void* value);
+
+/* =========================================================================
+ * Block 2 Functions (ABI 1.1): Indirect, Offset, Weak, Contexts, Observers,
+ * Deferral, Flags, Counters, and Subgraph DAG Queries
+ * ========================================================================= */
+
+typedef void (*atg_callback_fn)(void* user_ctx);
+typedef void (*atg_attr_callback_fn)(atg_attr_id_t attr, void* user_ctx);
+
+typedef enum atg_counter_query_t {
+    ATG_COUNTER_NODES = 0,
+    ATG_COUNTER_TRANSACTIONS = 1,
+    ATG_COUNTER_UPDATES = 2,
+    ATG_COUNTER_CHANGES = 3,
+    ATG_COUNTER_CONTEXT_ID = 4,
+    ATG_COUNTER_GRAPH_ID = 5,
+    ATG_COUNTER_CONTEXT_THREAD_UPDATING = 6,
+    ATG_COUNTER_THREAD_UPDATING = 7,
+    ATG_COUNTER_CONTEXT_NEEDS_UPDATE = 8,
+    ATG_COUNTER_SUBGRAPHS = 9,
+    ATG_COUNTER_CREATED_SUBGRAPHS = 10,
+    ATG_COUNTER_MAIN_THREAD_UPDATES = 11,
+    ATG_COUNTER_CREATED_NODES = 12,
+    ATG_COUNTER_NEEDS_UPDATE = 13
+} atg_counter_query_t;
+
+/* Indirect attributes & field offsets. */
+atg_status_t atg_attr_create_indirect(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_attr_id_t source,
+    size_t logical_size,
+    atg_attr_id_t* out_attr);
+
+atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_source);
+atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source);
+atg_status_t atg_indirect_reset_source(atg_graph_t* graph, atg_attr_id_t indirect);
+atg_status_t atg_indirect_get_dependency(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_dep);
+atg_status_t atg_indirect_set_dependency(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t dep);
+
+atg_status_t atg_attr_create_offset(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_attr_id_t source,
+    atg_type_id_t field_type,
+    size_t byte_offset,
+    atg_compare_mode_t compare_mode,
+    atg_attr_id_t* out_attr);
+
+/* Weak attributes. */
+atg_status_t atg_weak_create(const atg_graph_t* graph, atg_attr_id_t attr, atg_weak_attr_id_t* out_weak);
+atg_status_t atg_weak_resolve(const atg_graph_t* graph, atg_weak_attr_id_t weak, atg_attr_id_t* out_attr);
+atg_status_t atg_weak_get_value(
+    atg_graph_t* graph,
+    atg_weak_attr_id_t weak,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value);
+
+/* Shared contexts & callbacks (caller owns atg_context_t* and releases it via atg_context_destroy). */
+atg_status_t atg_context_create_shared(atg_graph_t* graph, atg_context_t** out_ctx);
+void atg_context_destroy(atg_context_t* ctx);
+atg_status_t atg_context_invalidate(atg_context_t* ctx);
+atg_status_t atg_context_create_subgraph(atg_context_t* ctx, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph);
+atg_status_t atg_context_set_update_callback(
+    atg_context_t* ctx, atg_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
+atg_status_t atg_context_set_invalidation_callback(
+    atg_context_t* ctx, atg_attr_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
+atg_status_t atg_context_set_needs_update(atg_context_t* ctx);
+atg_status_t atg_graph_set_needs_update(atg_graph_t* graph);
+atg_status_t atg_graph_get_counter(const atg_graph_t* graph, atg_counter_query_t query, uint64_t* out_value);
+atg_status_t atg_context_get_counter(const atg_context_t* ctx, atg_counter_query_t query, uint64_t* out_value);
+
+/* Subgraph observers, deferred invalidation, DAG queries & flag updates. */
+atg_status_t atg_subgraph_add_observer(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    atg_callback_fn cb,
+    void* user_ctx,
+    atg_destroy_ctx_fn destroy_ctx,
+    atg_unique_id_t* out_token);
+atg_status_t atg_subgraph_remove_observer(atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_unique_id_t token);
+atg_status_t atg_graph_begin_deferring_invalidation(atg_graph_t* graph, bool* out_was_deferring);
+atg_status_t atg_graph_end_deferring_invalidation(atg_graph_t* graph, bool was_deferring);
+
+atg_status_t atg_subgraph_is_ancestor(
+    const atg_graph_t* graph, atg_subgraph_id_t ancestor, atg_subgraph_id_t descendant, bool* out_result);
+atg_status_t atg_subgraph_parent_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count);
+atg_status_t atg_subgraph_get_parent(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_parent);
+atg_status_t atg_subgraph_child_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count);
+atg_status_t atg_subgraph_get_child(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_child, uint8_t* out_tag);
+atg_status_t atg_subgraph_intersects(const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result);
+atg_status_t atg_subgraph_is_dirty(const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result);
+atg_status_t atg_subgraph_update(atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags);
+
+/* Attribute flags, state, invalidation & validation. */
+atg_status_t atg_attr_get_flags(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_flags);
+atg_status_t atg_attr_set_flags(atg_graph_t* graph, atg_attr_id_t attr, uint8_t flags);
+atg_status_t atg_attr_has_value(const atg_graph_t* graph, atg_attr_id_t attr, bool* out_has_value);
+atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state);
+atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
+atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph);
+atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr);
 
 #ifdef __cplusplus
 }
