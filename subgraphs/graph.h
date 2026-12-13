@@ -86,6 +86,7 @@ class Graph {
     std::uint64_t updateCount_ = 0;
     std::uint64_t mainHandlerPasses_ = 0;
     std::uint64_t changeCount_ = 0;
+    std::uint64_t propagationEpoch_ = 0;
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;

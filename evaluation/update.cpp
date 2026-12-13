@@ -22,6 +22,8 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     return true;
 }
 void Graph::propagate(Id id) {
+    // Native propagation marks every active frame, including suspended update contexts.
+    ++propagationEpoch_;
     auto sourceContext = subgraph(node(id).owner).context;
     auto epoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
@@ -88,10 +90,11 @@ void Graph::update(Id target) {
         Id id;
         std::size_t next = 0;
         bool changed = false, started = false, cancelled = false;
-        Id waiting;
+        Id waiting, prefetched;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
         std::uint64_t changeCountBefore = 0;
+        std::uint64_t propagationEpoch = 0;
         explicit Frame(Id value) : id(value) {}
     };
     std::vector<Frame> stack;
@@ -112,7 +115,9 @@ void Graph::update(Id target) {
             if (pushedNode.kind == NodeKind::direct && pushedNode.evaluate && !pushedNode.value.has_value())
                 ++updateCount_;
         }
-        stack.emplace_back(id); maxDepth_ = std::max(maxDepth_, stack.size());
+        stack.emplace_back(id);
+        stack.back().propagationEpoch = propagationEpoch_;
+        maxDepth_ = std::max(maxDepth_, stack.size());
     };
     auto pop = [&] { nodes_.setInStack(stack.back().id.index(), false); stack.pop_back(); };
     cancelActive_ = [&] { for (auto& f : stack) f.cancelled = true; };
@@ -141,14 +146,22 @@ void Graph::update(Id target) {
             bool pushed = false;
             while (f.next < n.inputs.size()) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
-                if (e.prefetches && (source.dirty || source.pendingView)) { push(e.source); pushed = true; break; }
+                // Resume past this input even if its update leaves it dirty.
+                if (e.prefetches && f.prefetched != e.source && (source.dirty || source.pendingView)) {
+                    f.prefetched = e.source;
+                    push(e.source); pushed = true; break;
+                }
+                f.prefetched = {};
                 f.changed |= e.seen != source.version || e.changed || (!e.prefetches && source.dirty);
                 ++f.next;
             }
             if (pushed) continue;
             if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
                 bool wasDirty = n.dirty;
-                n.dirty = false;
+                n.dirty = n.evaluate && f.propagationEpoch != propagationEpoch_
+                    && std::any_of(n.inputs.begin(), n.inputs.end(), [&](const auto& edge) {
+                        return edge.prefetches && contains(edge.source) && node(edge.source).dirty;
+                    });
                 bool initialExternal = !n.evaluate && n.needsInitialUpdate && n.value.has_value();
                 if (initialExternal && !traces_.empty()) {
                     emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
@@ -156,7 +169,7 @@ void Graph::update(Id target) {
                 }
                 if (initialExternal) n.needsInitialUpdate = false;
                 n.force = false;
-                if (wasDirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+                if (wasDirty && !n.dirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
                 pop(); continue;
             }
             for (auto& e : n.inputs) {
@@ -208,9 +221,11 @@ void Graph::update(Id target) {
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
             else {
-                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty && node(e.source).force;
+                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
+                    && (node(e.source).force || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
-                e.changed = srcDirty;
+                // A dirty source preserves its existing changed bit; it does not force a change.
+                if (!srcDirty) e.changed = false;
                 e.seen = node(e.source).version;
             }
         }

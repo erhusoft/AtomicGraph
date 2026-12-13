@@ -69,4 +69,28 @@ int main() {
         co_return co_await c.read(source);
     });
     CHECK(g.value(directReader) == Pair{30, 40});
+    {
+        atg::Graph graph;
+        auto input = graph.input<int>(graph.root(), 7);
+        auto indirect = graph.indirect<int>(graph.root(), input);
+        int runs = 0;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            ++runs;
+            co_return co_await c.read(indirect);
+        });
+        CHECK(graph.value(reader) == 7);
+        auto version = graph.version(indirect.id);
+        auto state = graph.valueState(indirect.id);
+        std::vector<atg::TraceEvent> events;
+        graph.addTrace([&](const atg::TraceEvent& event) { events.push_back(event); });
+        graph.setSource(indirect.id, input.id);
+        CHECK(events.size() == 1);
+        CHECK(events[0].kind == atg::TraceEventKind::setSource);
+        CHECK(events[0].primary == indirect.id && events[0].secondary == input.id);
+        CHECK(graph.version(indirect.id) == version);
+        CHECK(graph.valueState(indirect.id) == state);
+        CHECK(!graph.isDirty(reader.id));
+        CHECK(graph.value(reader) == 7 && runs == 1);
+    }
+
 }

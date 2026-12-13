@@ -53,9 +53,9 @@ void Graph::setSource(Id id, Id source) {
         if (!seen.insert(next.raw()).second) continue;
         for (auto& e : node(next).inputs) stack.push_back(e.source);
     }
+    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
     if (n.source == source) return;
     n.source = source; n.dirty = true; n.force = true;
-    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
     rebuildView(id); propagate(id);
 }
 void Graph::setDependency(Id id, Id dependency) {
