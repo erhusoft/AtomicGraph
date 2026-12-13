@@ -331,6 +331,10 @@ public:
     }
     /// Returns the attribute currently being evaluated on this graph, or empty ``Id``.
     Id currentAttribute() const { return evaluating_; }
+    /// Returns `true` if the currently evaluating attribute had its body mutated (`AGGraphCurrentAttributeWasModified`).
+    bool currentWasModified() const {
+        return evaluating_ && contains(evaluating_) && node(evaluating_).bodyModified;
+    }
     /// Executes `fn` with `id` installed as the active reader outside its own evaluation (`AnyRuleContext.update(body:)`).
     template<class F> decltype(auto) withUpdate(Id id, F&& fn) {
         if (node(id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute for withUpdate");
