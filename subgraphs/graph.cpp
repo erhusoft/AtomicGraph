@@ -383,4 +383,29 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator) {
     if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
     propagate(id);
 }
+
+Id Graph::createCustomOffset(
+    Id owner,
+    Id source,
+    std::type_index valueType,
+    Layout valueLayout,
+    std::function<std::any(const std::any&)> project,
+    std::function<bool(const std::any&, const std::any&)> equal) {
+    auto& original = node(source);
+    auto id = createNode(owner, {}, {}, false, 16);
+    ++liveIndirectNodes_;
+    ++createdIndirectNodes_;
+    auto& n = node(id);
+    n.kind = NodeKind::offset;
+    n.source = source;
+    n.type = valueType;
+    n.valueLayout = valueLayout;
+    n.pendingView = true;
+    n.project = std::move(project);
+    n.equal = std::move(equal);
+    const auto& srcVal = original.kind == NodeKind::direct ? original.value : original.observed;
+    if (srcVal.has_value()) n.observed = n.project(srcVal);
+    rebuildView(id);
+    return id;
+}
 }

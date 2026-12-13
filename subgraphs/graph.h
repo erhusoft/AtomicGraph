@@ -106,7 +106,6 @@ class Graph {
     void recordProfile(Id id, std::uint64_t durationNs);
     void clearSubgraphTree(Id sg);
     bool isRuleBacked(Id id) const;
-    bool hasLiveTerminal(Id id) const;
     bool isContextUpdating(std::uint32_t sgContext) const;
     void invalidateContext(std::uint32_t sgContext);
     void notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext);
@@ -417,6 +416,16 @@ public:
     Id child(Id id, std::size_t index, std::uint8_t* tagOut = nullptr) const;
     /// Returns `true` if `id` refers to a live attribute in this graph.
     bool contains(Id id) const;
+    /// Returns `true` if `id` resolves to a live terminal attribute (false for indirects whose source died).
+    bool hasLiveTerminal(Id id) const;
+    /// Creates a type-erased `NodeKind::offset` node (used by the C ABI for POD field projections).
+    Id createCustomOffset(
+        Id owner,
+        Id source,
+        std::type_index valueType,
+        Layout valueLayout,
+        std::function<std::any(const std::any&)> project,
+        std::function<bool(const std::any&, const std::any&)> equal);
     /// Returns `true` if `id` refers to a live subgraph in this graph.
     bool isLive(Id id) const;
     /// Returns the total number of live attributes (direct, indirect, and offset).
