@@ -21,8 +21,10 @@ void Graph::freeNode(Id id) {
         bool hadInput = false;
         for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e); hadInput = true; }
         std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });
-        if (hadInput && !traces_.empty()) emitTrace(TraceEventKind::removeEdge, consumer, id);
-        if (isValid(other.owner) && other.kind != NodeKind::direct) {
+        if (hadInput && !traces_.empty() && other.kind == NodeKind::direct && other.owner != n.owner) {
+            emitTrace(TraceEventKind::removeEdge, consumer, id);
+        }
+        if (other.owner != n.owner && other.kind != NodeKind::direct) {
             if (other.kind == NodeKind::offset) detachOffsetReaders(consumer);
             bool isMutableIndirect = other.kind == NodeKind::indirect;
             if (other.dependency == id) {

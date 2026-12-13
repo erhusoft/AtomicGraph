@@ -24,9 +24,13 @@ void Graph::invalidate(Id id) {
     if (id == root_) throw std::logic_error("Cannot invalidate root subgraph");
     if (!isLive(id) || subgraph(id).falling) return;
     auto parents = subgraph(id).parents;
-    for (auto parent : parents) removeChild(parent, id);
+    for (auto parent : parents) {
+        if (isLive(parent)) {
+            std::erase_if(subgraph(parent).children, [&](const auto& c) { return c.first == id; });
+        }
+        std::erase(subgraph(id).parents, parent);
+    }
     subgraph(id).falling = true; pendingInvalidations_.push_back(id);
-    if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
     if (!updating_ && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
 }
 void Graph::flushInvalidations() {
@@ -58,16 +62,24 @@ void Graph::flushInvalidations() {
             for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
         }
         for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
+            if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, *i);
             auto members = std::exchange(subgraph(*i).members, {});
             for (auto member : members) freeNode(member);
         }
         for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
             clearSubgraphTree(*i);
             auto& sg = subgraph(*i);
-            auto parents = sg.parents;
-            for (auto parent : parents) removeChild(parent, *i);
-            auto children = sg.children;
-            for (auto [child, tag] : children) { (void)tag; removeChild(*i, child); }
+            for (auto parent : sg.parents) {
+                if (isLive(parent)) {
+                    std::erase_if(subgraph(parent).children, [&](const auto& c) { return c.first == *i; });
+                }
+            }
+            sg.parents.clear();
+            for (auto [child, tag] : sg.children) {
+                (void)tag;
+                if (isLive(child)) std::erase(subgraph(child).parents, *i);
+            }
+            sg.children.clear();
             auto& slot = subgraphs_[i->index()]; slot.object.reset();
             if (*i != root_ && liveSubgraphs_) --liveSubgraphs_;
             if (slot.generation != UINT16_MAX) {
