@@ -29,6 +29,8 @@ enum class TraceEventKind {
     setSource,
     /// An indirect attribute's producer dependency was updated (`primary` = indirect, `secondary` = dependency or empty).
     setDependency,
+    /// An attribute's stored body was mutated via ``Graph::mutateBody`` (`primary` = attribute).
+    mutateBody,
     /// A subgraph was created (`primary` = subgraph ID).
     createSubgraph,
     /// A subgraph began invalidation (`primary` = subgraph ID).

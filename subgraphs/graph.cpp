@@ -329,4 +329,58 @@ void Graph::removeValueObserver(Id id, ObserverId observerId) {
     auto& obs = node(id).valueObservers;
     std::erase_if(obs, [&](const auto& entry) { return entry.first == observerId; });
 }
+
+Id Graph::makeSubgraphWithTreeOwner(Id ownerAttr, Id parent, std::optional<std::uint32_t> context) {
+    auto sgId = makeSubgraph(parent, context);
+    subgraph(sgId).treeOwner = ownerAttr;
+    return sgId;
+}
+
+bool Graph::isAncestor(Id ancestor, Id descendant) const {
+    if (!isLive(ancestor) || !isLive(descendant)) return false;
+    if (ancestor == descendant) return true;
+    std::vector<Id> stack{descendant};
+    std::unordered_set<std::uint64_t> seen;
+    while (!stack.empty()) {
+        auto cur = stack.back();
+        stack.pop_back();
+        if (!seen.insert(cur.raw()).second) continue;
+        const auto& parents = subgraph(cur).parents;
+        for (auto p : parents) {
+            if (p == ancestor) return true;
+            if (isLive(p)) stack.push_back(p);
+        }
+    }
+    return false;
+}
+
+Id Graph::parent(Id id, std::size_t index) const {
+    const auto& parents = subgraph(id).parents;
+    if (index >= parents.size()) throw std::out_of_range("Subgraph parent index out of range");
+    return parents[index];
+}
+
+Id Graph::child(Id id, std::size_t index, std::uint8_t* tagOut) const {
+    const auto& kids = subgraph(id).children;
+    if (index >= kids.size()) throw std::out_of_range("Subgraph child index out of range");
+    if (tagOut) *tagOut = kids[index].second;
+    return kids[index].first;
+}
+
+void Graph::validate(Id id) const {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (!contains(id)) throw std::logic_error("Invalid or dead attribute");
+    const auto& n = node(id);
+    if (!isLive(n.owner)) throw std::logic_error("Attribute owner subgraph is dead");
+}
+
+void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    auto& n = node(id);
+    mutator(n.body);
+    n.dirty = true;
+    n.force = true;
+    if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
+    propagate(id);
+}
 }

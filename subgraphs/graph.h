@@ -363,12 +363,26 @@ public:
     Id root() const { return root_; }
     /// Creates a new child subgraph under `parent` (defaulting to root) with optional invalidation `context`.
     Id makeSubgraph(Id parent = {}, std::optional<std::uint32_t> context = {});
+    /// Creates a new child subgraph associated with a tree-owning attribute (`Subgraph(graph:attribute:)`).
+    Id makeSubgraphWithTreeOwner(Id treeOwner, Id parent = {}, std::optional<std::uint32_t> context = {});
+    /// Returns the tree-owning attribute ID associated with subgraph `id` (or empty ``Id`` if none).
+    Id treeOwner(Id id) const { return subgraph(id).treeOwner; }
     /// Adds a DAG edge from `parent` to `child` with a 2-bit `tag`.
     void addChild(Id parent, Id child, std::uint8_t tag = 0);
     /// Removes the DAG edge from `parent` to `child` (swap-remove).
     void removeChild(Id parent, Id child);
     /// Returns the list of `(child, tag)` pairs of subgraph `id`.
     std::vector<std::pair<Id, std::uint8_t>> children(Id id) const;
+    /// Returns `true` if `ancestor` equals `descendant` or reaches it in the subgraph DAG (iterative).
+    bool isAncestor(Id ancestor, Id descendant) const;
+    /// Returns the number of parent subgraphs of `id`.
+    std::size_t parentCount(Id id) const { return subgraph(id).parents.size(); }
+    /// Returns the `index`-th parent subgraph of `id` (throws `std::out_of_range` if out of bounds).
+    Id parent(Id id, std::size_t index) const;
+    /// Returns the number of child subgraphs of `id`.
+    std::size_t childCount(Id id) const { return subgraph(id).children.size(); }
+    /// Returns the `index`-th child subgraph of `id` and optionally writes its 2-bit tag to `tagOut`.
+    Id child(Id id, std::size_t index, std::uint8_t* tagOut = nullptr) const;
     /// Returns `true` if `id` refers to a live attribute in this graph.
     bool contains(Id id) const;
     /// Returns `true` if `id` refers to a live subgraph in this graph.
@@ -398,6 +412,16 @@ public:
     void setBody(Id id, std::any body) { node(id).body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
     const std::any& body(Id id) const { return node(id).body; }
+    /// Mutates the stored body of attribute `id`, marks it dirty, propagates invalidation, and emits a trace.
+    void mutateBody(Id id, const std::function<void(std::any&)>& mutator);
+    /// Typed overload of ``mutateBody`` that mutates `std::any_cast<T&>(body)` in place.
+    template<class T, class F> void mutateBody(Id id, F&& mutator) {
+        mutateBody(id, [&](std::any& storage) {
+            mutator(std::any_cast<T&>(storage));
+        });
+    }
+    /// Validates that `id` refers to a live direct, indirect, or offset attribute (`Attribute.validate()`).
+    void validate(Id id) const;
     /// Returns `true` if attribute `id` is marked dirty.
     bool isDirty(Id id) const { return node(id).dirty; }
     /// Returns the monotonically increasing value version of attribute `id`.
