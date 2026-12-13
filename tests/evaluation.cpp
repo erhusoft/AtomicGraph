@@ -82,4 +82,84 @@ int main() {
         CHECK(graph.value(reader) == 9);
         CHECK(!modified);
     }
+    {
+        atg::Graph graph;
+        auto source = graph.input<int>(graph.root(), 0);
+        auto intermediate = graph.rule<int>(graph.root(), [source](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(source);
+        });
+        bool mutate = true;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            auto value = co_await c.read(intermediate);
+            if (mutate) {
+                mutate = false;
+                graph.withoutUpdate([&] { graph.set(source, 1); });
+            }
+            co_return value;
+        });
+        CHECK(graph.value(reader) == 0);
+        CHECK(graph.isDirty(intermediate.id));
+        CHECK(!atg::hasFlag(graph.valueState(intermediate.id), atg::ValueState::pending));
+        CHECK(graph.isDirty(reader.id));
+        CHECK(graph.value(reader) == 1);
+        CHECK(!graph.isDirty(reader.id));
+    }
+
+    {
+        atg::Graph graph;
+        auto source = graph.input<int>(graph.root(), 0);
+        auto intermediate = graph.rule<int>(graph.root(), [source](atg::Context& c) -> atg::RuleTask {
+            co_return (co_await c.read(source)) % 2;
+        });
+        bool mutate = false;
+        int runs = 0;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            ++runs;
+            auto value = co_await c.read(intermediate);
+            if (mutate) {
+                mutate = false;
+                graph.withoutUpdate([&] { graph.set(source, 2); });
+            }
+            co_return value;
+        });
+        CHECK(graph.value(reader) == 0);
+        mutate = true;
+        graph.invalidateValue(reader.id);
+        CHECK(graph.value(reader) == 0);
+        CHECK(graph.isDirty(reader.id));
+        CHECK(runs == 2);
+        CHECK(graph.value(reader) == 0);
+        CHECK(runs == 2);
+        CHECK(!graph.isDirty(reader.id));
+    }
+
+    {
+        atg::Graph graph;
+        auto source = graph.input<int>(graph.root(), 0);
+        auto intermediate = graph.rule<int>(graph.root(), [source](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(source);
+        });
+        bool mutate = false;
+        auto reader = graph.rule<int>(graph.root(), [&](atg::Context& c) -> atg::RuleTask {
+            auto value = co_await c.read(intermediate);
+            if (mutate) {
+                mutate = false;
+                graph.withoutUpdate([&] { graph.set(source, 1); });
+            }
+            co_return value;
+        });
+        auto outer = graph.rule<int>(graph.root(), [&](atg::Context&) -> atg::RuleTask {
+            co_return graph.stored(reader);
+        });
+        graph.addInput(outer.id, reader.id, true);
+        CHECK(graph.value(outer) == 0);
+        mutate = true;
+        graph.invalidateValue(reader.id);
+        CHECK(graph.value(outer) == 0);
+        CHECK(graph.isDirty(reader.id));
+        CHECK(graph.isDirty(outer.id));
+        CHECK(graph.value(outer) == 1);
+        CHECK(!graph.isDirty(outer.id));
+    }
+
 }
