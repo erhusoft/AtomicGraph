@@ -196,7 +196,7 @@ void Graph::update(Id target) {
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
             else {
-                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty;
+                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty && node(e.source).force;
                 if (srcDirty) anySourceStillDirty = true;
                 e.changed = srcDirty;
                 e.seen = node(e.source).version;
