@@ -148,11 +148,11 @@ void Graph::update(Id target) {
             f.waiting = {};
         }
         f.task->promise().requested = {};
-        auto startNs = profiling_ ? steadyNowNs() : 0;
+        auto startNs = isProfilingActive() ? steadyNowNs() : 0;
         evaluating_ = f.id;
         f.task->resume();
         evaluating_ = {};
-        if (profiling_) recordProfile(f.id, steadyNowNs() - startNs);
+        if (isProfilingActive()) recordProfile(f.id, steadyNowNs() - startNs);
         auto& promise = f.task->promise();
         if (promise.error) std::rethrow_exception(promise.error);
         if (!f.task->done()) {
