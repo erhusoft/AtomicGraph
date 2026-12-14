@@ -186,9 +186,15 @@ void Graph::update(Id target) {
             f.task.emplace(n.evaluate(*f.context)); f.started = true;
         }
         if (f.waiting) {
-            for (auto& e : n.inputs) if (e.source == f.waiting) {
+            auto offset = node(f.waiting).reservation.offset();
+            auto first = std::lower_bound(n.inputs.begin(), n.inputs.end(), offset,
+                [&](const auto& edge, auto value) { return node(edge.source).reservation.offset() < value; });
+            for (auto it = first; it != n.inputs.end() && node(it->source).reservation.offset() == offset; ++it) {
+                auto& e = *it;
+                if (e.source != f.waiting) continue;
                 e.changed |= e.seen != node(e.source).version;
                 e.seen = node(e.source).version;
+                break;
             }
             f.waiting = {};
         }
