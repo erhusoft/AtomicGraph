@@ -97,6 +97,84 @@ static bool heap_buf_equal(const void* lhs, const void* rhs, void* ctx) {
     return a->len == b->len && memcmp(a->data, b->data, a->len) == 0;
 }
 
+typedef struct tracked_storage_t {
+    size_t size;
+    size_t align;
+    int copies;
+    int destroys;
+    int live;
+} tracked_storage_t;
+
+typedef struct small_tracked_t {
+    uint64_t value;
+    uint32_t magic;
+    uint8_t padding[12];
+} small_tracked_t;
+
+typedef struct large_tracked_t {
+    _Alignas(32) uint64_t value;
+    uint32_t magic;
+    uint8_t padding[52];
+} large_tracked_t;
+
+static void tracked_copy(void* dst, const void* src, void* raw) {
+    tracked_storage_t* state = (tracked_storage_t*)raw;
+    C_CHECK((uintptr_t)dst % state->align == 0);
+    C_CHECK(((const small_tracked_t*)src)->magic == 0xA10C5AFEu);
+    memcpy(dst, src, state->size);
+    state->copies++;
+    state->live++;
+}
+
+static void tracked_destroy(void* ptr, void* raw) {
+    tracked_storage_t* state = (tracked_storage_t*)raw;
+    C_CHECK((uintptr_t)ptr % state->align == 0);
+    C_CHECK(((small_tracked_t*)ptr)->magic == 0xA10C5AFEu);
+    ((small_tracked_t*)ptr)->magic = 0xDEADDEADu;
+    state->destroys++;
+    state->live--;
+    C_CHECK(state->live >= 0);
+}
+
+static void test_small_and_overaligned_value_lifetimes(void) {
+    const size_t sizes[] = {sizeof(small_tracked_t), sizeof(large_tracked_t)};
+    const size_t aligns[] = {alignof(small_tracked_t), alignof(large_tracked_t)};
+    C_CHECK(sizes[0] <= 32 && aligns[0] <= alignof(max_align_t));
+    C_CHECK(sizes[1] > 32 && aligns[1] > alignof(max_align_t));
+
+    for (int index = 0; index < 2; index++) {
+        tracked_storage_t state = {.size = sizes[index], .align = aligns[index]};
+        atg_graph_t* graph = NULL;
+        C_CHECK(atg_graph_create(&graph) == ATG_OK);
+        atg_subgraph_id_t root = ATG_SUBGRAPH_NIL;
+        C_CHECK(atg_graph_root_subgraph(graph, &root) == ATG_OK);
+        atg_type_desc_t desc = {
+            .struct_size = sizeof(atg_type_desc_t), .size = state.size, .align = state.align,
+            .flags = ATG_TYPE_FLAG_NONE, .name = "tracked_storage",
+            .copy_init = tracked_copy, .destroy = tracked_destroy, .type_ctx = &state
+        };
+        atg_type_id_t type = ATG_TYPE_NIL;
+        C_CHECK(atg_type_register(graph, &desc, &type) == ATG_OK);
+
+        large_tracked_t source = {.value = 7, .magic = 0xA10C5AFEu};
+        atg_attr_id_t attr = ATG_ATTR_NIL;
+        C_CHECK(atg_attr_create_input(graph, root, type, ATG_COMPARE_BITWISE, &source, &attr) == ATG_OK);
+        C_CHECK(state.live > 0 && state.copies - state.destroys == state.live);
+
+        bool changed = true;
+        C_CHECK(atg_attr_set_value(graph, attr, type, &source, &changed) == ATG_OK && !changed);
+        source.value = 9;
+        C_CHECK(atg_attr_set_value(graph, attr, type, &source, &changed) == ATG_OK && changed);
+        large_tracked_t output = {0};
+        C_CHECK(atg_attr_get_value(graph, attr, type, &output) == ATG_OK);
+        C_CHECK(output.value == 9);
+        tracked_destroy(&output, &state);
+
+        atg_graph_destroy(graph);
+        C_CHECK(state.live == 0 && state.copies == state.destroys);
+    }
+}
+
 /* Rule contexts */
 typedef struct counter_rule_ctx_t {
     atg_attr_id_t input;
@@ -519,6 +597,7 @@ int main(void) {
     test_plus_zero_vs_minus_zero();
     test_equality_differs_from_bytes();
     test_heap_buffer_and_exact_single_destroy();
+    test_small_and_overaligned_value_lifetimes();
     test_resumable_100k_cold_chain();
     return 0;
 }
