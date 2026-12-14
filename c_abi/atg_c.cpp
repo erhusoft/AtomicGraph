@@ -110,38 +110,54 @@ struct CValue {
     std::shared_ptr<TypeRecord> type;
     atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
     void* ptr = nullptr;
+    alignas(std::max_align_t) std::byte inlineBuffer[32];
+
+    bool canStoreInline() const noexcept {
+        return type && type->size <= sizeof(inlineBuffer) &&
+               type->align <= alignof(std::max_align_t) &&
+               type->align != 0 && (type->align & (type->align - 1)) == 0;
+    }
+
+    bool isInline() const noexcept { return ptr == inlineBuffer; }
+
+    void copyFrom(const void* source) {
+        if (!type || type->size == 0 || !source) return;
+        if (canStoreInline()) {
+            type->copyInit(inlineBuffer, source);
+            ptr = inlineBuffer;
+            return;
+        }
+        void* allocation = ::operator new(type->size, std::align_val_t{type->align});
+        try {
+            type->copyInit(allocation, source);
+        } catch (...) {
+            ::operator delete(allocation, std::align_val_t{type->align});
+            throw;
+        }
+        ptr = allocation;
+    }
 
     CValue() = default;
 
     CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, const void* src)
         : type(std::move(t)), mode(m) {
-        if (type && type->size > 0) {
-            ptr = ::operator new(type->size, std::align_val_t{type->align});
-            try {
-                type->copyInit(ptr, src);
-            } catch (...) {
-                ::operator delete(ptr, std::align_val_t{type->align});
-                ptr = nullptr;
-                throw;
-            }
-        }
+        copyFrom(src);
     }
 
     CValue(const CValue& other) : type(other.type), mode(other.mode) {
-        if (type && type->size > 0 && other.ptr) {
-            ptr = ::operator new(type->size, std::align_val_t{type->align});
-            try {
-                type->copyInit(ptr, other.ptr);
-            } catch (...) {
-                ::operator delete(ptr, std::align_val_t{type->align});
-                ptr = nullptr;
-                throw;
-            }
-        }
+        copyFrom(other.ptr);
     }
 
-    CValue(CValue&& other) noexcept
-        : type(std::move(other.type)), mode(other.mode), ptr(std::exchange(other.ptr, nullptr)) {}
+    CValue(CValue&& other) : type(other.type), mode(other.mode) {
+        if (other.isInline()) {
+            copyFrom(other.ptr);
+            other.reset();
+            other.type.reset();
+        } else {
+            type = std::move(other.type);
+            ptr = std::exchange(other.ptr, nullptr);
+        }
+    }
 
     CValue& operator=(const CValue& other) {
         if (this == &other) return *this;
@@ -150,12 +166,19 @@ struct CValue {
         return *this;
     }
 
-    CValue& operator=(CValue&& other) noexcept {
+    CValue& operator=(CValue&& other) {
         if (this == &other) return *this;
         reset();
-        type = std::move(other.type);
         mode = other.mode;
-        ptr = std::exchange(other.ptr, nullptr);
+        if (other.isInline()) {
+            type = other.type;
+            copyFrom(other.ptr);
+            other.reset();
+            other.type.reset();
+        } else {
+            type = std::move(other.type);
+            ptr = std::exchange(other.ptr, nullptr);
+        }
         return *this;
     }
 
@@ -164,13 +187,14 @@ struct CValue {
     void reset() noexcept {
         if (ptr && type) {
             type->destroyValue(ptr);
-            ::operator delete(ptr, std::align_val_t{type->align});
+            if (!isInline()) ::operator delete(ptr, std::align_val_t{type->align});
             ptr = nullptr;
         }
     }
 
     bool operator==(const CValue& other) const {
         if (!type || !other.type || type->id != other.type->id) return false;
+        if (!ptr || !other.ptr) return ptr == other.ptr;
         return type->valuesEqual(ptr, other.ptr, mode);
     }
 };
