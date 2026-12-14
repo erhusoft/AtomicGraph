@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  update.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "rules/context.h"
 #include <unordered_set>
 namespace atg {

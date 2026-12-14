@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  changes.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "subgraphs/graph.h"
 namespace atg {
 void Graph::recordViewChanges(Id id) {

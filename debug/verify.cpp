@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  verify.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "subgraphs/graph.h"
 #include <algorithm>
 #include <stdexcept>

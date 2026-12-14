@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  flags.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "subgraphs/graph.h"
 namespace atg {
 void Graph::addSummary(Id id, std::uint8_t flags) {

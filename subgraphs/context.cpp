@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  context.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "subgraphs/context.h"
 #include "subgraphs/graph.h"
 #include <stdexcept>

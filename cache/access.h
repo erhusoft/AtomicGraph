@@ -1,5 +1,10 @@
+//  AtomicGraph
+//  access.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 namespace atg {
+/// Returns a cached attribute when its key still names a live node.
 template<class T, class K>
 std::optional<Attribute<T>> Graph::cachedIfExists(Id owner, K key, std::type_index type) {
     if (!owner) owner = evaluating_ ? node(evaluating_).owner : root_;
@@ -11,6 +16,7 @@ std::optional<Attribute<T>> Graph::cachedIfExists(Id owner, K key, std::type_ind
     if (!evaluating_ && node(id).outputs.empty()) cache.park(id);
     return Attribute<T>{id};
 }
+/// Returns a cached attribute or creates one, recycling an eligible parked node.
 template<class T, class K, class F>
 Attribute<T> Graph::cached(Id owner, K key, F factory, std::type_index type) {
     if (!owner) owner = evaluating_ ? node(evaluating_).owner : root_;

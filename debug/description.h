@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  description.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "attributes/node.h"
 #include "identity/id.h"

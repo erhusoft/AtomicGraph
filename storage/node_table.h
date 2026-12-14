@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  node_table.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "attributes/node.h"
 #include <array>

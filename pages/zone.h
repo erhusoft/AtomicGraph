@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  zone.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "pages/pool.h"
 #include <algorithm>
@@ -32,15 +36,18 @@ class Zone {
     std::unordered_map<std::size_t, std::vector<Block>> largeFree_;
     std::uint32_t current_ = 0, local_ = 0;
     std::size_t used_ = 0;
+    /// Rounds a byte offset up to a valid power-of-two alignment.
     static std::size_t aligned(std::size_t size, std::size_t align) {
         if (!align || (align & (align - 1))) throw std::invalid_argument("Invalid alignment");
         if (size > UINT32_MAX - align) throw std::overflow_error("Reservation too large");
         return (size + align - 1) & ~(align - 1);
     }
+    /// Obtains a page from the shared pool and records zone ownership.
     std::uint32_t take() {
         auto page = PagePool::shared().take();
         owned_.push_back(page); return page;
     }
+    /// Removes a compatible freed block from a size bucket.
     static std::optional<Block> takeFrom(std::vector<Block>& bucket, std::size_t align) {
         for (auto i = bucket.size(); i > 0; --i) {
             auto b = bucket[i - 1];
@@ -51,6 +58,7 @@ class Zone {
         }
         return {};
     }
+    /// Finds a reusable block of the requested size and alignment.
     std::optional<Block> recycle(std::size_t size, std::size_t align) {
         if (size <= kSmallBucketMax) return takeFrom(smallFree_[size], align);
         auto it = largeFree_.find(size);
