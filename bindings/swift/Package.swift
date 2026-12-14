@@ -4,7 +4,7 @@ import PackageDescription
 
 let libAtgPath = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
-    .appendingPathComponent("../build-release/libatg.a")
+    .appendingPathComponent("../../build-release/libatg.a")
     .standardized
     .path
 

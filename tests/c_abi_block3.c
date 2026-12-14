@@ -1,4 +1,4 @@
-#include "c_abi/atg_c.h"
+#include "atomicgraph/atg_c.h"
 #include <stdalign.h>
 #include <stdbool.h>
 #include <stdint.h>
