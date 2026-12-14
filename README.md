@@ -1,10 +1,10 @@
 # AtomicGraph
 
-Motor reactivo en C++20 con **ABI en C puro** (`include/atomicgraph/atg_c.h`) y **adaptador Swift** (`bindings/swift/`, módulo `AtomicGraph`), diseñado para ofrecer paridad funcional con `AttributeGraph` de Apple y ser portable a cualquier lenguaje con FFI en C (Swift, Kotlin, Rust, Python, C#, etc.).
+Reactive engine in C++20 with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional parity with Apple's `AttributeGraph` and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
 
-Repositorio: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
+Repository: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
 
-## Construcción y comprobación
+## Build and verification
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -22,13 +22,20 @@ ctest --test-dir build-release --output-on-failure
 ./build-release/atg_bench
 ```
 
-`python3 tests/verify.py final` ejecuta las tres configuraciones y guarda los
-comandos y su salida completa en `build/evidence/final.log`,
-`build-asan/evidence/final.log` y `build-ubsan/evidence/final.log`.
-UBSan se configura sin recuperación: un diagnóstico falla la prueba.
-CMake no estaba instalado; se instaló con `brew install cmake`.
+The Swift adapter links against `build-release/libatg.a`, so build the Release configuration first:
 
-## Uso y propiedad
+```sh
+cd bindings/swift
+swift test -c release
+```
+
+`python3 tests/verify.py final` runs the three configurations and saves the
+commands and their full output to `build/evidence/final.log`,
+`build-asan/evidence/final.log` and `build-ubsan/evidence/final.log`.
+UBSan is configured without recovery: any diagnostic fails the test.
+CMake was not installed; it was installed with `brew install cmake`.
+
+## Usage and ownership
 
 ```cpp
 #include "src/rules/context.h"
@@ -43,81 +50,119 @@ graph.set(source, 3);
 result = graph.value(doubled);
 ```
 
-Todo el motor vive en `atg`. El grafo posee nodos, cuerpos, valores y subgrafos.
-Los handles no poseen el grafo. Sus identidades contienen índice de 32 bits,
-etiqueta de grafo de 16 y generación de 16. No se reciclan etiquetas; un slot
-agota sus generaciones y se retira. Un handle obsoleto no nombra su reemplazo.
-Esto difiere deliberadamente de los offsets públicos de 32 bits del origen.
+The whole engine lives in `atg`. The graph owns nodes, bodies, values and subgraphs.
+Handles do not own the graph. Their identities contain a 32-bit index,
+a 16-bit graph tag and a 16-bit generation. Tags are never recycled; a slot
+exhausts its generations and is retired. A stale handle never names its replacement.
+This deliberately differs from the original's public 32-bit offsets.
 
-Uso exclusivo desde un hilo, incluida la tabla de páginas compartida entre
-grafos. No hay sincronización, actor, planificador ni soporte Windows.
-Las capturas de los callables deben conservar explícitamente sus dependencias.
-Los valores son copiables; la igualdad se declara mediante `operator==`.
-No se porta el subsistema Comparison ni su reflexión o políticas Swift.
+Single-thread use only, including the page table shared between graphs.
+There is no synchronization, actor, scheduler or Windows support.
+Callable captures must explicitly retain their dependencies.
+Values are copyable; equality is declared through `operator==`.
+The Comparison subsystem and its Swift reflection and policies are not ported.
 
-Cada lectura dentro de una regla usa `co_await c.read(attribute)`; con segundo
-argumento `false` no registra dependencia. El callable se suspende y reanuda
-sin repetirse y sin evaluación recursiva en la pila del sistema. `Graph::value`
-es para lecturas externas. `stateful<T>` acepta valor inicial opcional;
-`c.previous<T>()`, `c.hasChanged()` y `c.anyInputsChanged()` consultan el contexto.
-`co_return atg::keepValue` conserva el valor y la versión. Los errores de uso
-lanzan excepciones C++ en lugar de ejecutar precondiciones Swift.
+Every read inside a rule uses `co_await c.read(attribute)`; with a second
+argument of `false` it does not record a dependency. The callable suspends and
+resumes without being repeated and without recursive evaluation on the system
+stack. `Graph::value` is for external reads. `stateful<T>` accepts an optional
+initial value; `c.previous<T>()`, `c.hasChanged()` and `c.anyInputsChanged()`
+query the context. `co_return atg::keepValue` keeps the value and version.
+Usage errors throw C++ exceptions instead of running Swift preconditions.
 
-Los layouts de reserva del cuerpo y valor son argumentos separados de
-`input`, `rule` y `stateful`. Por defecto el cuerpo de un input es vacío,
-el de una closure es `{16,8}` y el valor usa `sizeof(T), alignof(T)`.
-Se pueden declarar tamaños lógicos diferentes a los objetos C++:
+Body and value reservation layouts are separate arguments of
+`input`, `rule` and `stateful`. By default an input body is empty,
+a closure body is `{16,8}` and the value uses `sizeof(T), alignof(T)`.
+Logical sizes different from the C++ objects can be declared:
 `graph.input<std::string>(owner, "text", {}, {16,8})`.
-Un layout mayor de 128 bytes o con `boxed=true` reserva un puntero `{8,8}`.
-No se inspeccionan closures ni estructuras por reflexión.
+A layout larger than 128 bytes or with `boxed=true` reserves a `{8,8}` pointer.
+Closures and structures are not inspected through reflection.
 
-Las zonas modelan reservas y posiciones; los objetos C++ viven en almacenamiento
-tipado independiente. Las páginas son de 512 bytes con cabecera de 24.
-Un bloque de al menos 257 bytes que no cabe toma páginas laterales; si cabe
-permanece en la página actual, como en el origen. Las laterales no sustituyen
-la página actual. Solo se reciclan bloques de tamaño exacto y alineación válida.
+Zones model reservations and positions; C++ objects live in separate typed
+storage. Pages are 512 bytes with a 24-byte header.
+A block of at least 257 bytes that does not fit takes side pages; if it fits it
+stays in the current page, as in the original. Side pages do not replace
+the current page. Only blocks of exact size and valid alignment are recycled.
 
-`offset<S,T>` declara un campo almacenado de tipos trivialmente copiables;
-el llamador garantiza que ese rango contiene un `T` válido. `slice` lee el
-valor completo pero compara el rango declarado. Las proyecciones de tipos
-no triviales se expresan con reglas y acceso tipado a sus campos.
-Los indirectos mutables permiten redirección, reset y dependencia productora.
-Se rechazan las escrituras a offsets e indirectos.
+`offset<S,T>` declares a stored field of trivially copyable types;
+the caller guarantees that the range contains a valid `T`. `slice` reads the
+whole value but compares the declared range. Projections of non-trivial
+types are expressed with rules and typed access to their fields.
+Mutable indirects allow redirection, reset and a producing dependency.
+Writes to offsets and indirects are rejected.
 
-La caché es por subgrafo y tipo explícito. Reserva 280 bytes una vez y 40 por
-tipo; mantiene edad y orden de aparcado, toma el más antiguo con edad ≥2 y
-conserva identidad, valor, flags y capacidad de aristas durante su reutilización.
-`cached` admite un `type_index` para distinguir tipos de regla con igual valor.
-La invalidación y la actualización explícitas ejecutan pasadas de colección.
-Las invalidaciones pedidas desde una regla esperan a `flushInvalidations`,
-una actualización explícita, otra invalidación o el fin de un aplazamiento.
-Los avisos ven todos los valores todavía vivos. Los lectores externos pierden
-las aristas de orígenes liberados y conservan sus valores cacheados.
+The cache is per subgraph and explicit type. It reserves 280 bytes once and 40
+per type; it tracks age and parking order, takes the oldest entry with age ≥2 and
+preserves identity, value, flags and edge capacity while it is reused.
+`cached` accepts a `type_index` to distinguish rule types with the same value.
+Explicit invalidation and update run collection passes.
+Invalidations requested from inside a rule wait for `flushInvalidations`,
+an explicit update, another invalidation or the end of a deferral.
+Notifications see all values that are still alive. External readers lose
+the edges of released sources and keep their cached values.
 
-## Entrega por pasos
+## Source layout by responsibility
 
-Los fallos se ejecutaron antes de implementar la API correspondiente; los
-pasos posteriores ampliaron también pruebas y cabeceras comunes. Las salidas
-completas de las fases verdes están en `build*/evidence/stepN.log`.
-Los fallos iniciales y los de comportamiento se mostraron en la conversación.
+Each layer is split so that one file owns one concern. No public signature
+changed when the files were split.
 
-| Paso | Estado | Fallo observado antes | Verde normal / ASan / UBSan | Filas del mapa añadidas, incluidas ampliaciones |
+**C++ engine (`src/`)**
+
+| File | Responsibility |
+|---|---|
+| `subgraphs/graph.h` / `graph.cpp` | `Graph` class: construction, contexts, node access, counters, observers, cancellation, `mutateBody`, `validate` |
+| `subgraphs/subgraph.h` / `subgraph.cpp` | `Subgraph` data, `SubgraphLease`, current-subgraph scope, creation, DAG edges, parent/child/ancestor queries |
+| `subgraphs/context.*`, `flags.cpp`, `traversal.cpp`, `scope.h` | `GraphContext`, flag summaries, update traversal, scopes |
+
+**C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header.
+
+| File | Responsibility |
+|---|---|
+| `atg_c_internal.h` | Private: error translation, `TypeRecord`, `CValue`, handle structs and shared helpers |
+| `atg_c_graph.cpp` | ABI version, graph lifecycle, type registration, shared contexts, counters, deferred invalidation |
+| `atg_c_subgraph.cpp` | Subgraph lifecycle, DAG edges, observers, dirty/update queries |
+| `atg_c_attr.cpp` | Input/indirect/offset/weak attributes, values, flags, cached reads |
+| `atg_c_eval.cpp` | Rule and resumable-rule creation, evaluation context (`atg_eval_*`), cancellation |
+| `atg_c_trace.cpp` | Tracing, profiling, tree recording, description/archive/search, debug server |
+
+**Swift adapter (`bindings/swift/Sources/AtomicGraph/`)**
+
+| File | Responsibility |
+|---|---|
+| `Graph.swift` | `Graph`, its extensions (profiling, counters, descriptions, cancellation), `ComparisonOptions`, `compareValues` |
+| `Subgraph.swift` | `Subgraph`, update/dirty/observer extensions |
+| `GraphContext.swift` | `GraphContext` |
+| `Trace.swift` | `Trace` callback table and `Graph.addTrace` |
+| `Attribute.swift` | `AnyAttribute`, `Attribute`, `AttributeFlags`, flag accessors |
+| `Rule.swift` | `Rule`, `StatefulRule`, `ResumableRule` and rule creation |
+| `RuleContext.swift` | `RuleContext`, `AnyRuleContext` |
+| `IndirectAndOffset.swift` | `IndirectAttribute`, `WeakAttribute`, `PointerOffset` |
+| `TypeBridge.swift` | Type registry and value policies |
+
+## Delivery by steps
+
+The failures were run before implementing the corresponding API; later
+steps also extended the tests and common headers. The full outputs
+of the green phases are in `build*/evidence/stepN.log`.
+The initial and behavioral failures were shown in the conversation.
+
+| Step | Status | Failure observed before | Green normal / ASan / UBSan | Map rows added, including extensions |
 |---|---|---|---|---|
-| 1. Base | hecho | `cmake: command not found` | 1/1, 1/1, 1/1 | 0; mapa inicialmente vacío |
-| 2. Identidad | hecho | `identity/id.h file not found` | 2/2, 2/2, 2/2 | 1 |
-| 3. Páginas | hecho | `pages/zone.h file not found` | 3/3, 3/3, 3/3 | 6 |
-| 4. Subgrafos y nodos | hecho | `subgraphs/graph.h file not found` | 4/4, 4/4, 4/4 | 9 |
-| 5. Reglas y evaluación | hecho | `rules/context.h file not found`; después `Rule returned wrong type` | 5/5, 5/5, 5/5 | 5 |
-| 6. Invalidación y caché | hecho | API ausente; después fallos de avisos, desconexión y reutilización | 6/6, 6/6, 6/6 | 7 |
-| 7. Offsets e indirectos | hecho | API ausente; después fallo de rango A→B→A y `Indirect source has no value` | 7/7, 7/7, 7/7 | 6 |
-| Hito 1. Contadores, ValueState y handles | hecho | Brecha detectada en auditoría vs `SwiftAttributeGraph` | 14/14, 14/14, 14/14 | 5 |
-| Hito 2. Contextos, scopes y combinadores | hecho | `GraphContext`, `Subgraph::current`, `SubgraphLease`, `External`/`Focus`/`Map` | 15/15, 15/15, 15/15 | 6 |
-| Hito 3. Almacenamiento SoA y rendimiento | hecho | `NodeTable` slab+SoA, `NodeCache`/`Zone` `O(1)`, benchmarks `Release` | 15/15, 15/15, 15/15, 15/15 (`Release`) | 2 |
-| Hito 4. Tracing, Tree, Debug y `///` docs | hecho | `Trace`/`ProfileSnapshot`, `TreeElement`, `description`/`dot`/`json`, docs `///` | 16/16, 16/16, 16/16, 16/16 (`Release`) | 5 |
+| 1. Base | done | `cmake: command not found` | 1/1, 1/1, 1/1 | 0; map initially empty |
+| 2. Identity | done | `identity/id.h file not found` | 2/2, 2/2, 2/2 | 1 |
+| 3. Pages | done | `pages/zone.h file not found` | 3/3, 3/3, 3/3 | 6 |
+| 4. Subgraphs and nodes | done | `subgraphs/graph.h file not found` | 4/4, 4/4, 4/4 | 9 |
+| 5. Rules and evaluation | done | `rules/context.h file not found`; then `Rule returned wrong type` | 5/5, 5/5, 5/5 | 5 |
+| 6. Invalidation and cache | done | missing API; then notification, disconnection and reuse failures | 6/6, 6/6, 6/6 | 7 |
+| 7. Offsets and indirects | done | missing API; then A→B→A range failure and `Indirect source has no value` | 7/7, 7/7, 7/7 | 6 |
+| Milestone 1. Counters, ValueState and handles | done | Gap found in the audit vs `SwiftAttributeGraph` | 14/14, 14/14, 14/14 | 5 |
+| Milestone 2. Contexts, scopes and combinators | done | `GraphContext`, `Subgraph::current`, `SubgraphLease`, `External`/`Focus`/`Map` | 15/15, 15/15, 15/15 | 6 |
+| Milestone 3. SoA storage and performance | done | `NodeTable` slab+SoA, `O(1)` `NodeCache`/`Zone`, `Release` benchmarks | 15/15, 15/15, 15/15, 15/15 (`Release`) | 2 |
+| Milestone 4. Tracing, Tree, Debug and `///` docs | done | `Trace`/`ProfileSnapshot`, `TreeElement`, `description`/`dot`/`json`, `///` docs | 16/16, 16/16, 16/16, 16/16 (`Release`) | 5 |
 
-### Benchmarks en `Release` (`-O3`, macOS arm64)
+### `Release` benchmarks (`-O3`, macOS arm64)
 
-Mediana mediante `./build-release/atg_bench`:
+Median via `./build-release/atg_bench`:
 
 | Workload | `AtomicGraph` C++20 |
 |---|---:|
@@ -126,106 +171,155 @@ Mediana mediante `./build-release/atg_bench`:
 | `equal-write-cut` | 52.61 ms |
 | `hot-chain` | 75.67 ms |
 | `subgraph-churn` | 68.22 ms |
-| `hot-read-input` | **44.99 ms (4.50 ns/lectura)** |
-| `hot-read-rule` | **44.69 ms (4.47 ns/lectura)** |
+| `hot-read-input` | **44.99 ms (4.50 ns/read)** |
+| `hot-read-rule` | **44.69 ms (4.47 ns/read)** |
 | `fan-in` | **80.47 ms** |
 | `diamond-layers` | 69.52 ms |
 | `cold-read-moderate` | 2.34 ms |
 
-## Paridad con Apple Native
+## Parity with Apple Native
 
-- **25/25 CTest** en `Debug`, `Release`, `ASan` y `UBSan`.
-- **0 / 21 000 diferencias** entre Apple Native y `AtomicGraph` C++ en la sonda diferencial de 7 fases.
-- **15 / 15 trazas reales** con **0 problemas** (`11/15` en `SAME_SET` `0/0`; las 4 restantes corresponden a orden de `malloc` en heap en `navigation-2` y timing de cola diferida en `transition-1..3`).
-- **10 / 10 pruebas Swift** pasando sobre el adaptador `AtomicGraph` (`bindings/swift/`).
+- **25/25 CTest** in `Debug`, `Release`, `ASan` and `UBSan`.
+- **0 / 21,000 differences** between Apple Native and `AtomicGraph` C++ in the 7-phase differential probe.
+- **15 / 15 real traces** with **0 problems** (`11/15` in `SAME_SET` `0/0`; the remaining 4 correspond to heap `malloc` ordering in `navigation-2` and deferred-queue timing in `transition-1..3`).
+- **10 / 10 Swift tests** passing on the `AtomicGraph` adapter (`bindings/swift/`).
 
-## Uso de la ABI en C y bindings para otros lenguajes
+## Using the C ABI and bindings for other languages
 
-La frontera pública para cualquier lenguaje está en [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (C puro, sin tipos de C++ ni Swift).
+The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
 
-### Conceptos clave de la ABI
+### Key ABI concepts
 
-1. **Handles opacos:** `atg_graph_t`, `atg_subgraph_t`, `atg_attr_t`, `atg_context_t` nunca exponen la estructura interna de nodos ni subgrafos.
-2. **Descriptores de tipo (`atg_type_desc_t`):** cada tipo de valor se registra con `size`, `align`, callbacks `copy`, `destroy`, `compare` y el modo de comparación nativo (`0` bitwise, `1` indirect, `2` equatableUnlessPOD, `3` equatableAlways).
-3. **Reglas:** se pasan como puntero a función junto con su `context` opaco y un callback `destroy` para liberar el contexto cuando el nodo muere.
-4. **Propiedad explícita y errores:** toda memoria tiene dueño explícito y los errores se devuelven por código sin lanzar excepciones C++ a través de la frontera.
+1. **Opaque handles:** `atg_graph_t`, `atg_subgraph_t`, `atg_attr_t`, `atg_context_t` never expose the internal structure of nodes or subgraphs.
+2. **Type descriptors (`atg_type_desc_t`):** each value type is registered with `size`, `align`, `copy`, `destroy` and `compare` callbacks and the native comparison mode (`0` bitwise, `1` indirect, `2` equatableUnlessPOD, `3` equatableAlways).
+3. **Rules:** passed as a function pointer together with their opaque `context` and a `destroy` callback that releases the context when the node dies.
+4. **Explicit ownership and errors:** all memory has an explicit owner and errors are returned as codes, without throwing C++ exceptions across the boundary.
 
-### Cómo crear bindings en otro lenguaje
+### How to create bindings in another language
 
-1. Compila `AtomicGraph` con CMake (`cmake --build build-release`) y enlaza contra la biblioteca C resultante junto con `include/atomicgraph/atg_c.h`.
-2. Envuelve `atg_type_desc_t` en tu lenguaje para describir cómo copiar, destruir y comparar valores nativos (por ejemplo, usando `bindings/swift/Sources/AtomicGraph/` como referencia).
-3. Expón `Graph`, `Subgraph`, `Attribute`, `RuleContext` y `IndirectAttribute` mapeando sus llamadas directamente a las funciones `atg_*` de `include/atomicgraph/atg_c.h`.
+1. Build `AtomicGraph` with CMake (`cmake --build build-release`) and link against the resulting C library together with `include/atomicgraph/atg_c.h`.
+2. Wrap `atg_type_desc_t` in your language to describe how to copy, destroy and compare native values (for example, using `bindings/swift/Sources/AtomicGraph/` as a reference).
+3. Expose `Graph`, `Subgraph`, `Attribute`, `RuleContext` and `IndirectAttribute`, mapping their calls directly to the `atg_*` functions of `include/atomicgraph/atg_c.h`.
 
-Comandos de cada fase: `cmake -S . -B build`, `cmake --build build -j 4`,
-seguido de `python3 tests/verify.py stepN`. Cada ejecución del script configura,
-compila y ejecuta CTest en normal, ASan y UBSan, en ese orden.
-Las ampliaciones de ciclo de vida pasaron 8/8 en las tres configuraciones;
-la integración final contiene 13 ejecutables con varios escenarios cada uno.
-La línea de salida final en cada configuración es `100% tests passed out of 13`.
+Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
+followed by `python3 tests/verify.py stepN`. Each run of the script configures,
+builds and runs CTest in normal, ASan and UBSan, in that order.
+The lifecycle extensions passed 8/8 in all three configurations;
+the current suite contains 25 CTest targets (21 C++ suites and 4 C ABI tests), each with several scenarios.
+The final output line in each configuration is `100% tests passed out of 25`.
 
-Las pruebas adaptan escenarios de IdentityTests, ReusedAttributeIdentityTests,
+The tests adapt scenarios from IdentityTests, ReusedAttributeIdentityTests,
 EdgeVectorPageTests, CacheAndSidePageReservationTests, NativeBodyLayoutTests,
 SubgraphTests, SubgraphDAGTests, SubgraphDirtyUpdateGateTests,
 RuleTests, StatefulRuleTests, ColdChainDepthTests, ReadOptionsTests,
 CancellationTests, InvalidateAllValuesTests, DeferredInvalidationDeliveryTests,
 WriteDuringUpdateTests, NodeCacheAndUpdateCallbackTests, CacheRecyclingTests,
 IndirectTests, OffsetAttributeTests, OffsetReservationSizeTests,
-IndirectOutputEdgeReservationTests y OffsetIndirectEdgeCompareTests.
-No se trasladan las sondas ni la frontera ABI de esas suites.
-Se comprueban cadenas frías de 30 000 reglas, 10 000 indirectos y 20 000 subgrafos.
+IndirectOutputEdgeReservationTests and OffsetIndirectEdgeCompareTests.
+The probes and the ABI boundary of those suites are not carried over.
+Cold chains of 30,000 rules, 10,000 indirects and 20,000 subgraphs are checked.
 
-## Archivos y líneas
+## Files and lines
 
-Recuentos del estado final; todos son nuevos respecto a la carpeta vacía.
-`CMakeLists.txt` cambió en cada paso; las estructuras comunes y las pruebas de
-integración se ampliaron durante los pasos 5–7. Los artefactos generados de
-compilación están ignorados por git y no forman parte de los archivos mantenidos.
+Counts of the current state of the maintained sources (`probes/` and generated
+build artifacts, which are ignored by git, are excluded).
 
-| Archivo | Paso de origen | Líneas finales |
-|---|---|---:|
-| `.gitignore` | 1 | 2 |
-| `CMakeLists.txt` | 1 | 40 |
-| `README.md` | 1 | 210 |
-| `src/attributes/attribute.h` | 4 | 12 |
-| `src/attributes/edges.cpp` | 4 | 28 |
-| `src/attributes/node.h` | 4 | 40 |
-| `src/cache/access.h` | 6 | 31 |
-| `src/cache/collection.cpp` | 6 | 44 |
-| `src/cache/node_cache.h` | 6 | 72 |
-| `src/evaluation/update.cpp` | 5 | 121 |
-| `src/identity/id.h` | 2 | 29 |
-| `src/invalidation/invalidate.cpp` | 6 | 69 |
-| `src/invalidation/values.cpp` | 6 | 12 |
-| `src/offsets/access.h` | 7 | 57 |
-| `src/offsets/changes.cpp` | 7 | 19 |
-| `src/offsets/detach.cpp` | 7 | 22 |
-| `src/offsets/views.cpp` | 7 | 69 |
-| `src/pages/pool.h` | 3 | 21 |
-| `src/pages/zone.h` | 3 | 85 |
-| `src/rules/context.h` | 5 | 43 |
-| `src/rules/task.h` | 5 | 46 |
-| `src/subgraphs/flags.cpp` | 4 | 38 |
-| `src/subgraphs/graph.cpp` | 4 | 107 |
-| `src/subgraphs/graph.h` | 4 | 157 |
-| `src/subgraphs/subgraph.h` | 4 | 18 |
-| `src/subgraphs/traversal.cpp` | 4 | 55 |
-| `tests/base.cpp` | 1 | 7 |
-| `tests/cancellation.cpp` | 5 | 32 |
-| `tests/check.h` | 2 | 12 |
-| `tests/dependencies.cpp` | 5 | 64 |
-| `tests/evaluation.cpp` | 5 | 68 |
-| `tests/identity.cpp` | 2 | 17 |
-| `tests/invalidation_cache.cpp` | 6 | 109 |
-| `tests/lifecycle.cpp` | 6 | 68 |
-| `tests/offsets.cpp` | 7 | 72 |
-| `tests/pages.cpp` | 3 | 48 |
-| `tests/ranges.cpp` | 7 | 40 |
-| `tests/reservations.cpp` | 4 | 36 |
-| `tests/subgraphs.cpp` | 4 | 44 |
-| `tests/updates.cpp` | 4 | 39 |
-| `tests/verify.py` | 1 | 25 |
+| File | Lines |
+|---|---:|
+| `.gitignore` | 3 |
+| `CMakeLists.txt` | 67 |
+| `README.md` | 346 |
+| `bindings/swift/Package.swift` | 35 |
+| `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 202 |
+| `bindings/swift/Sources/AtomicGraph/Graph.swift` | 238 |
+| `bindings/swift/Sources/AtomicGraph/GraphContext.swift` | 49 |
+| `bindings/swift/Sources/AtomicGraph/IndirectAndOffset.swift` | 194 |
+| `bindings/swift/Sources/AtomicGraph/Rule.swift` | 324 |
+| `bindings/swift/Sources/AtomicGraph/RuleContext.swift` | 88 |
+| `bindings/swift/Sources/AtomicGraph/Subgraph.swift` | 166 |
+| `bindings/swift/Sources/AtomicGraph/Trace.swift` | 58 |
+| `bindings/swift/Sources/AtomicGraph/TypeBridge.swift` | 115 |
+| `bindings/swift/Sources/CAtomicGraph/include/CAtomicGraph.h` | 6 |
+| `bindings/swift/Sources/CAtomicGraph/module.modulemap` | 4 |
+| `bindings/swift/Tests/AtomicGraphTests/Block1AdapterTests.swift` | 118 |
+| `bindings/swift/Tests/AtomicGraphTests/Block2AdapterTests.swift` | 100 |
+| `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
+| `include/atomicgraph/atg_c.h` | 1017 |
+| `src/attributes/any_attribute.h` | 110 |
+| `src/attributes/attribute.h` | 145 |
+| `src/attributes/edges.cpp` | 42 |
+| `src/attributes/node.h` | 57 |
+| `src/c_abi/atg_c_attr.cpp` | 400 |
+| `src/c_abi/atg_c_eval.cpp` | 211 |
+| `src/c_abi/atg_c_graph.cpp` | 224 |
+| `src/c_abi/atg_c_internal.h` | 277 |
+| `src/c_abi/atg_c_subgraph.cpp` | 170 |
+| `src/c_abi/atg_c_trace.cpp` | 337 |
+| `src/cache/access.h` | 37 |
+| `src/cache/collection.cpp` | 62 |
+| `src/cache/node_cache.h` | 136 |
+| `src/debug/description.cpp` | 155 |
+| `src/debug/description.h` | 24 |
+| `src/debug/server.cpp` | 215 |
+| `src/debug/server.h` | 36 |
+| `src/debug/verify.cpp` | 90 |
+| `src/evaluation/update.cpp` | 254 |
+| `src/identity/id.h` | 46 |
+| `src/invalidation/invalidate.cpp` | 140 |
+| `src/invalidation/values.cpp` | 31 |
+| `src/offsets/access.h` | 67 |
+| `src/offsets/changes.cpp` | 23 |
+| `src/offsets/detach.cpp` | 28 |
+| `src/offsets/views.cpp` | 87 |
+| `src/pages/pool.h` | 30 |
+| `src/pages/zone.h` | 126 |
+| `src/rules/combinators.h` | 85 |
+| `src/rules/context.h` | 128 |
+| `src/rules/task.h` | 72 |
+| `src/storage/node_table.h` | 116 |
+| `src/subgraphs/context.cpp` | 62 |
+| `src/subgraphs/context.h` | 72 |
+| `src/subgraphs/flags.cpp` | 46 |
+| `src/subgraphs/graph.cpp` | 296 |
+| `src/subgraphs/graph.h` | 715 |
+| `src/subgraphs/scope.h` | 62 |
+| `src/subgraphs/subgraph.cpp` | 159 |
+| `src/subgraphs/subgraph.h` | 53 |
+| `src/subgraphs/traversal.cpp` | 64 |
+| `src/tracing/trace.cpp` | 190 |
+| `src/tracing/trace.h` | 154 |
+| `src/tree/tree.cpp` | 80 |
+| `src/tree/tree.h` | 47 |
+| `tests/base.cpp` | 7 |
+| `tests/bench.cpp` | 191 |
+| `tests/c_abi_block1.c` | 603 |
+| `tests/c_abi_block2.c` | 283 |
+| `tests/c_abi_block3.c` | 175 |
+| `tests/c_abi_parity_fixes.c` | 191 |
+| `tests/cancellation.cpp` | 32 |
+| `tests/check.h` | 12 |
+| `tests/contexts_scopes_combinators.cpp` | 213 |
+| `tests/counters_state_handles.cpp` | 216 |
+| `tests/dependencies.cpp` | 131 |
+| `tests/evaluation.cpp` | 165 |
+| `tests/hito5_core_extras.cpp` | 172 |
+| `tests/hito6_subgraph_indirect.cpp` | 126 |
+| `tests/hito7_trace_profile_archive.cpp` | 129 |
+| `tests/hito8_debug_server.cpp` | 53 |
+| `tests/identity.cpp` | 17 |
+| `tests/invalidation_cache.cpp` | 160 |
+| `tests/lifecycle.cpp` | 68 |
+| `tests/offsets.cpp` | 117 |
+| `tests/pages.cpp` | 48 |
+| `tests/parity_7934bf0.cpp` | 133 |
+| `tests/ranges.cpp` | 40 |
+| `tests/reservations.cpp` | 36 |
+| `tests/subgraphs.cpp` | 44 |
+| `tests/tracing_tree_debug.cpp` | 145 |
+| `tests/updates.cpp` | 111 |
+| `tests/verify.py` | 25 |
 
-## Árbol de carpetas
+## Folder tree
 
 ```text
 AtomicGraph/
@@ -242,9 +336,9 @@ AtomicGraph/
 └── probes/
 ```
 
-## Límites de lo verificado
+## Limits of what was verified
 
-Se verificó en macOS arm64, Apple Clang, en configuraciones Debug, ASan, UBSan y Release (`-O3`),
-con 25/25 suites pasando en cada configuración y 10/10 pruebas Swift.
-La ABI en C está en `include/atomicgraph/atg_c.h`. Multihilo y
-`Comparison`/reflexión Swift siguen fuera del alcance actual.
+Verified on macOS arm64, Apple Clang, in Debug, ASan, UBSan and Release (`-O3`) configurations,
+with 25/25 suites passing in each configuration and 10/10 Swift tests.
+The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift
+`Comparison`/reflection remain outside the current scope.
