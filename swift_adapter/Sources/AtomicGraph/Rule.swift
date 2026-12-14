@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  Rule.swift
+//  Created by erhusoft on 2026-12-13.
+
 import CAtomicGraph
 import Foundation
 
@@ -40,31 +44,43 @@ final class ActiveEvalContext {
 
 /// Synchronous pure rule whose `value` is recomputed when its dependencies change.
 public protocol Rule {
+    /// The value type produced by this rule.
     associatedtype Value
+    /// Computes the rule output; attribute reads inside it register dependencies.
     var value: Value { get }
 }
 
 /// Synchronous stateful rule that updates its own output via `RuleContext`.
 public protocol StatefulRule {
+    /// The value type produced by this rule.
     associatedtype Value
+    /// Updates the stateful rule output during graph evaluation.
     mutating func updateValue()
 }
 
 /// Result of polling a dependency inside a `ResumableRule`.
 public enum ReadResult<Value> {
+    /// The dependency is not ready; resume the rule after it is evaluated.
     case pending
+    /// The dependency has a value that can be consumed now.
     case ready(Value)
 }
 
 /// Step returned by `ResumableRule.resume(_:)`.
 public enum RuleStep {
+    /// The resumable rule has completed its current evaluation.
     case finished
+    /// The rule must wait for the identified dependency before resuming.
     case needsInput(AnyAttribute)
 }
 
 /// Iterative rule that yields `.needsInput` instead of recursing on the native stack.
 public protocol ResumableRule {
+    /// The value type produced by this rule.
     associatedtype Value
+    /// Advances evaluation until it finishes or requests a dependency.
+    /// - Parameter context: The context used to poll inputs and write the output.
+    /// - Returns: The next step for the graph scheduler.
     mutating func resume(_ context: inout ResumableRuleContext<Value>) -> RuleStep
 }
 
@@ -80,6 +96,9 @@ public struct ResumableRuleContext<Value> {
         self.tid = tid
     }
 
+    /// Polls an attribute and records it as a dependency when available.
+    /// - Parameter attribute: The dependency to read.
+    /// - Returns: The value when ready, or `.pending` when evaluation must yield.
     public func poll<T>(_ attribute: Attribute<T>) -> ReadResult<T> {
         let depTid = graph.typeID(for: T.self)
         let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
@@ -94,6 +113,7 @@ public struct ResumableRuleContext<Value> {
         return .pending
     }
 
+    /// Sets the rule output; reading this property is unsupported.
     public var value: Value {
         get {
             preconditionFailure("ResumableRuleContext.value getter requires a previously set value")
@@ -150,11 +170,19 @@ private final class AnyResumableThunk {
 }
 
 extension Graph {
+    /// Creates a lazy rule from a closure in the current subgraph or graph root.
+    /// - Parameter body: The closure that computes the output and reads dependencies.
+    /// - Parameter policy: The output comparison policy used for propagation cuts.
+    /// - Returns: An attribute representing the rule output.
     public func makeRule<Value>(_ body: @escaping () -> Value,
                                 policy: ValuePolicy = .viewValue) -> Attribute<Value> {
         makeRule(ClosureRule(body: body), policy: policy)
     }
 
+    /// Creates a lazy rule from a `Rule` value in the current subgraph or graph root.
+    /// - Parameter rule: The rule whose `value` computes the output.
+    /// - Parameter policy: The output comparison policy used for propagation cuts.
+    /// - Returns: An attribute representing the rule output.
     public func makeRule<R: Rule>(_ rule: R,
                                   policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
         let sg = Subgraph.current ?? rootSubgraph
@@ -189,6 +217,10 @@ extension Graph {
         return Attribute(graph: self, id: outId)
     }
 
+    /// Creates a rule that can yield while waiting for dependencies.
+    /// - Parameter rule: The resumable rule value retained by the graph until its node dies.
+    /// - Parameter policy: The output comparison policy used for propagation cuts.
+    /// - Returns: An attribute representing the resumable rule output.
     public func makeResumableRule<R: ResumableRule>(_ rule: R,
                                                     policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
         let sg = Subgraph.current ?? rootSubgraph
@@ -237,6 +269,8 @@ private struct ClosureRule<Value>: Rule {
 }
 
 extension Attribute {
+    /// Creates a rule attribute in `Subgraph.current`.
+    /// - Parameter rule: The rule whose output type matches `Value`. A current subgraph is required.
     public init<R: Rule>(_ rule: R) where R.Value == Value {
         guard let sg = Subgraph.current else {
             preconditionFailure("attempting to create attribute with no subgraph")
