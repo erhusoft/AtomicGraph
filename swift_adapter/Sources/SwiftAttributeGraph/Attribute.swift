@@ -2,6 +2,7 @@ import CAtomicGraph
 
 /// Type-erased handle to an attribute in a `Graph`.
 public struct AnyAttribute: Hashable, Sendable {
+    public static let `nil` = AnyAttribute(rawValue: 0)
     public let rawValue: UInt64
 
     public init(rawValue: UInt64) {
@@ -61,6 +62,10 @@ public struct Attribute<Value>: Hashable {
     public var wrappedValue: Value {
         get { value }
         nonmutating set { value = newValue }
+    }
+
+    public var subgraph: Subgraph {
+        Subgraph.current ?? graph.rootSubgraph
     }
 
     public static func == (lhs: Attribute<Value>, rhs: Attribute<Value>) -> Bool {

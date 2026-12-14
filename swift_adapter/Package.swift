@@ -1,5 +1,12 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+let libAtgPath = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .appendingPathComponent("../build-release/libatg.a")
+    .standardized
+    .path
 
 let package = Package(
     name: "SwiftAttributeGraph",
@@ -16,7 +23,7 @@ let package = Package(
             name: "SwiftAttributeGraph",
             dependencies: ["CAtomicGraph"],
             linkerSettings: [
-                .unsafeFlags(["../build-release/libatg.a"]),
+                .unsafeFlags([libAtgPath]),
                 .linkedLibrary("c++"),
             ]
         ),
