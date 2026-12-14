@@ -18,9 +18,9 @@ if(ATG_SANITIZER)
   endif()
 endif()
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
-add_library(atg STATIC src/subgraphs/graph.cpp src/subgraphs/context.cpp src/attributes/edges.cpp src/evaluation/update.cpp
+add_library(atg STATIC src/subgraphs/graph.cpp src/subgraphs/subgraph.cpp src/subgraphs/context.cpp src/attributes/edges.cpp src/evaluation/update.cpp
   src/invalidation/invalidate.cpp src/invalidation/values.cpp src/cache/collection.cpp src/offsets/views.cpp src/offsets/changes.cpp src/offsets/detach.cpp
-  src/subgraphs/flags.cpp src/subgraphs/traversal.cpp src/tracing/trace.cpp src/tree/tree.cpp src/debug/description.cpp src/debug/verify.cpp src/debug/server.cpp src/c_abi/atg_c.cpp)
+  src/subgraphs/flags.cpp src/subgraphs/traversal.cpp src/tracing/trace.cpp src/tree/tree.cpp src/debug/description.cpp src/debug/verify.cpp src/debug/server.cpp src/c_abi/atg_c_graph.cpp src/c_abi/atg_c_subgraph.cpp src/c_abi/atg_c_attr.cpp src/c_abi/atg_c_eval.cpp src/c_abi/atg_c_trace.cpp)
 target_include_directories(atg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 enable_testing()
 function(atg_test name)

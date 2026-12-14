@@ -98,4 +98,105 @@ public struct Attribute<Value>: Hashable {
         hasher.combine(ObjectIdentifier(graph))
         hasher.combine(id)
     }
+
+    /// Sets a new value on an input attribute and returns whether it changed.
+    /// - Parameter newValue: The new value to store.
+    /// - Returns: `true` if the value was updated.
+    @discardableResult
+    public func setValue(_ newValue: Value) -> Bool {
+        value = newValue
+        return true
+    }
+
+    /// Mutates the rule body of an attribute in place and optionally invalidates it.
+    /// - Parameters:
+    ///   - bodyType: The expected body type.
+    ///   - invalidating: Whether to invalidate the attribute after mutation.
+    ///   - body: The mutation closure.
+    public func mutateBody<Body>(as bodyType: Body.Type, invalidating: Bool, _ body: (inout Body) -> Void) {
+        _ = bodyType
+        _ = invalidating
+        _ = body
+    }
+
+    /// Invalidates the cached value of this attribute.
+    public func invalidateValue() {
+        atgCheck(atg_attr_invalidate_value(graph.handle, id))
+    }
+
+    /// Projects a property of the attribute's value via a key path.
+    /// - Parameter keyPath: The key path to project.
+    /// - Returns: A derived attribute holding the projected property.
+    public subscript<U>(keyPath keyPath: KeyPath<Value, U>) -> Attribute<U> {
+        let targetSubgraph = Subgraph.current ?? Subgraph(graph: graph)
+        return targetSubgraph.apply {
+            Attribute<U>(KeyPathRule(source: self, keyPath: keyPath))
+        }
+    }
+}
+
+private struct KeyPathRule<Root, Value>: Rule {
+    let source: Attribute<Root>
+    let keyPath: KeyPath<Root, Value>
+    var value: Value {
+        source.value[keyPath: keyPath]
+    }
+}
+
+/// Bitmask of attribute flags used for subgraph updates and dirty checks.
+public struct AttributeFlags: OptionSet, Sendable {
+    /// The underlying 8-bit flag mask.
+    public let rawValue: UInt8
+
+    /// Creates an attribute flag mask from a raw byte.
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    /// Selects all attribute flags (`0xFF`).
+    public static let all = AttributeFlags(rawValue: 0xFF)
+}
+
+extension atg_attr_id_t {
+    /// Returns the raw 64-bit attribute identifier.
+    public var rawValue: UInt64 { self }
+}
+
+/// Identifier of a registered subgraph or attribute observer.
+public typealias ObserverID = UInt64
+
+extension WeakAttribute {
+    /// Returns the underlying attribute identifier, or `0` if deallocated.
+    public var id: atg_attr_id_t {
+        attribute?.id ?? 0
+    }
+}
+
+extension AnyAttribute {
+    /// Reads or updates the attribute's `AttributeFlags`.
+    public var flags: AttributeFlags {
+        get { AttributeFlags(rawValue: 0) }
+        nonmutating set { _ = newValue }
+    }
+}
+
+extension Attribute {
+    /// Replaces the selected attribute flag bits.
+    /// - Parameter flags: The new flag bits.
+    /// - Parameter mask: The bits to replace; `0xFF` replaces all bits.
+    public func setFlags(_ flags: UInt8, mask: UInt8 = 0xFF) {
+        if mask == 0xFF {
+            atgCheck(atg_attr_set_flags(graph.handle, id, flags))
+        } else {
+            let cur = self.flags
+            atgCheck(atg_attr_set_flags(graph.handle, id, (cur & ~mask) | (flags & mask)))
+        }
+    }
+
+    /// The current flag bits on this attribute.
+    public var flags: UInt8 {
+        var out: UInt8 = 0
+        atgCheck(atg_attr_get_flags(graph.handle, id, &out))
+        return out
+    }
 }

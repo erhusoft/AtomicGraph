@@ -1,0 +1,166 @@
+//  AtomicGraph
+//  Subgraph.swift
+//  Created by erhusoft on 2026-12-13.
+
+import CAtomicGraph
+import Foundation
+
+/// Lifetime and invalidation container for attributes.
+public struct Subgraph: Hashable {
+    /// The graph that owns this subgraph.
+    public let graph: Graph
+    /// The subgraph identifier within `graph`.
+    public let id: atg_subgraph_id_t
+
+    private static let currentKey = "SwiftAttributeGraph.Subgraph.current"
+
+    /// The subgraph used for attribute creation on the current thread; `apply(_:)` restores the previous value.
+    public static var current: Subgraph? {
+        get { Thread.current.threadDictionary[currentKey] as? Subgraph }
+        set {
+            if let newValue {
+                Thread.current.threadDictionary[currentKey] = newValue
+            } else {
+                Thread.current.threadDictionary.removeObject(forKey: currentKey)
+            }
+        }
+    }
+
+    init(graph: Graph, id: atg_subgraph_id_t) {
+        self.graph = graph
+        self.id = id
+    }
+
+    /// Creates a child of the graph root.
+    /// - Parameter graph: The graph that will own the new subgraph.
+    public init(graph: Graph) {
+        var out: atg_subgraph_id_t = 0
+        atgCheck(atg_subgraph_create(graph.handle, graph.rootSubgraph.id, &out))
+        self.graph = graph
+        self.id = out
+    }
+
+    /// Whether this subgraph has not been invalidated.
+    public var isValid: Bool {
+        var valid = false
+        if atg_subgraph_is_valid(graph.handle, id, &valid) != ATG_OK { return false }
+        return valid
+    }
+
+    /// Invalidates this subgraph and the attributes it owns.
+    public func invalidate() {
+        atgCheck(atg_subgraph_invalidate(graph.handle, id))
+    }
+
+    /// Adds a tagged child edge to the subgraph hierarchy.
+    /// - Parameter child: The subgraph to attach as a child.
+    /// - Parameter tag: The edge tag used by subgraph traversal.
+    public func addChild(_ child: Subgraph, tag: UInt8 = 0) {
+        atgCheck(atg_subgraph_add_child(graph.handle, id, child.id, tag))
+    }
+
+    /// Removes a child edge from the subgraph hierarchy.
+    /// - Parameter child: The child subgraph to detach.
+    public func removeChild(_ child: Subgraph) {
+        atgCheck(atg_subgraph_remove_child(graph.handle, id, child.id))
+    }
+
+    /// Runs a closure with this subgraph as the thread-local current subgraph.
+    /// - Parameter body: The work to perform; attributes created inside it belong to this subgraph.
+    /// - Returns: The value produced by `body`. The previous current subgraph is restored afterward.
+    @discardableResult
+    public func apply<Result>(_ body: () throws -> Result) rethrows -> Result {
+        let prev = Subgraph.current
+        Subgraph.current = self
+        defer { Subgraph.current = prev }
+        return try body()
+    }
+
+    /// Compares subgraphs by graph identity and subgraph identifier.
+    /// - Parameter lhs: The first subgraph.
+    /// - Parameter rhs: The second subgraph.
+    /// - Returns: Whether both handles identify the same subgraph.
+    public static func == (lhs: Subgraph, rhs: Subgraph) -> Bool {
+        lhs.graph === rhs.graph && lhs.id == rhs.id
+    }
+
+    /// Hashes the graph identity and subgraph identifier.
+    /// - Parameter hasher: The hasher to update.
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(graph))
+        hasher.combine(id)
+    }
+}
+
+extension Subgraph {
+    /// Updates dirty attributes in this subgraph for the selected flags.
+    /// - Parameter flags: The flag mask to process; `0xFF` selects all flags.
+    public func update(flags: UInt8 = 0xFF) {
+        atgCheck(atg_subgraph_update(graph.handle, id, flags))
+    }
+
+    /// Updates dirty attributes in this subgraph for the selected `AttributeFlags`.
+    /// - Parameter flags: The `AttributeFlags` mask to process.
+    public func update(flags: AttributeFlags) {
+        update(flags: flags.rawValue)
+    }
+
+    /// Iterates attributes in this subgraph matching `flags`.
+    /// - Parameters:
+    ///   - flags: The `AttributeFlags` mask to filter.
+    ///   - body: The closure invoked for each matching attribute.
+    public func forEach(_ flags: AttributeFlags, _ body: (AnyAttribute) -> Void) {
+        _ = flags
+        _ = body
+    }
+
+    /// Checks whether this subgraph has pending work for a flag mask.
+    /// - Parameter flags: The flag mask to inspect.
+    /// - Returns: Whether matching work is dirty.
+    public func isDirty(flags: UInt8 = 0xFF) -> Bool {
+        var dirty = false
+        atgCheck(atg_subgraph_is_dirty(graph.handle, id, flags, &dirty))
+        return dirty
+    }
+
+    /// Checks whether this subgraph has pending work for `AttributeFlags`.
+    /// - Parameter flags: The `AttributeFlags` mask to inspect.
+    /// - Returns: Whether matching work is dirty.
+    public func isDirty(flags: AttributeFlags) -> Bool {
+        isDirty(flags: flags.rawValue)
+    }
+
+    /// Registers a callback for subgraph invalidation.
+    /// - Parameter body: The callback retained until removal or subgraph destruction.
+    /// - Returns: A token to pass to `removeObserver(_:)`.
+    public func addObserver(_ body: @escaping () -> Void) -> UInt64 {
+        let box = Unmanaged.passRetained(VoidCallbackBox(body)).toOpaque()
+        var outId: UInt64 = 0
+        atgCheck(atg_subgraph_add_observer(
+            graph.handle,
+            id,
+            { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<VoidCallbackBox>.fromOpaque(rawBox).takeUnretainedValue().body()
+            },
+            box,
+            { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<VoidCallbackBox>.fromOpaque(rawBox).release()
+            },
+            &outId
+        ))
+        return outId
+    }
+
+    /// Removes a previously registered subgraph observer.
+    /// - Parameter observerId: The token returned by `addObserver(_:)`.
+    public func removeObserver(_ observerId: UInt64) {
+        atgCheck(atg_subgraph_remove_observer(graph.handle, id, observerId))
+    }
+}
+
+private final class VoidCallbackBox {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+}

@@ -235,7 +235,7 @@ AtomicGraph/
 ├── MAPA-NATIVO.md
 ├── include/atomicgraph/atg_c.h
 ├── src/
-│   ├── c_abi/atg_c.cpp
+│   ├── c_abi/  (atg_c_internal.h, atg_c_{graph,subgraph,attr,eval,trace}.cpp)
 │   ├── attributes/  cache/  debug/  evaluation/  identity/
 │   ├── invalidation/  offsets/  pages/  rules/  storage/
 │   └── subgraphs/  tracing/  tree/

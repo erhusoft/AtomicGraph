@@ -6,9 +6,9 @@
 | AG::data::zone::alloc_bytes_recycle | src/pages/zone.h — atg::Zone::recycle | portado: tamaño exacto, alineación y bloque más reciente |
 | AG::data::zone::realloc_bytes | src/pages/zone.h — atg::Zone::reallocate | portado: crecimiento en sitio o traslado y devolución del bloque |
 | AG::data::zone::_free_bytes | src/pages/zone.h — atg::Zone::give | portado: redondeo a 4 y remanente mínimo de 8 |
-| AG::Subgraph::Subgraph | src/subgraphs/graph.cpp — atg::Graph::makeSubgraph | portado: propiedad de zona y contexto heredado |
-| AG::Subgraph::add_child | src/subgraphs/graph.cpp — atg::Graph::addChild | portado: DAG, padres múltiples y tags de dos bits |
-| AG::Subgraph::remove_child | src/subgraphs/graph.cpp — atg::Graph::removeChild | portado: swap-remove |
+| AG::Subgraph::Subgraph | src/subgraphs/subgraph.cpp — atg::Graph::makeSubgraph | portado: propiedad de zona y contexto heredado |
+| AG::Subgraph::add_child | src/subgraphs/subgraph.cpp — atg::Graph::addChild | portado: DAG, padres múltiples y tags de dos bits |
+| AG::Subgraph::remove_child | src/subgraphs/subgraph.cpp — atg::Graph::removeChild | portado: swap-remove |
 | AG::Graph::add_input | src/attributes/edges.cpp — atg::Graph::recordRead | portado: entradas ordenadas por reserva y salidas en el origen |
 | AG::vector<InputEdge>::reserve_slow | src/attributes/edges.cpp — atg::Graph::recordRead | portado: capacidad inicial 2, doble, 5 bytes por entrada |
 | AG::vector<OutputEdge>::reserve_slow | src/attributes/edges.cpp — atg::Graph::recordRead | portado: capacidad inicial 2, doble, 4 bytes por salida |
@@ -44,7 +44,7 @@
 | AGTrace / Profiling | src/tracing/trace.h — atg::TraceRecorder / ProfileSnapshot; src/tracing/trace.cpp | portado: trazas con fast-path cero costo y perfilado de evaluaciones por atributo |
 | AGTreeElement / AGTreeValue | src/tree/tree.h, src/tree/tree.cpp — atg::TreeElement / TreeValue | portado: pila de elementos por subgrafo, valores con clave y limpieza en invalidación |
 | Graph+Description / SearchOptions | src/debug/description.h, src/debug/description.cpp — atg::Graph::findAttributes / description / dotDescription / jsonDescription / archiveJSON | portado: búsqueda filtrada, exportación en texto/DOT/JSON y archivo a disco |
-| AGSubgraphIsAncestor / Parent / Child / Create2 | src/subgraphs/graph.cpp — atg::Graph::isAncestor / parentCount / parent / childCount / child / makeSubgraphWithTreeOwner | portado: inspección iterativa de DAG, tags de hijos y treeOwner por subgrafo |
+| AGSubgraphIsAncestor / Parent / Child / Create2 | src/subgraphs/subgraph.cpp — atg::Graph::isAncestor / parentCount / parent / childCount / child / makeSubgraphWithTreeOwner | portado: inspección iterativa de DAG, tags de hijos y treeOwner por subgrafo |
 | AGAttributeValidate / AGGraphMutateAttribute | src/subgraphs/graph.cpp — atg::Graph::validate / mutateBody | portado: validación de handles vivos y mutación de cuerpo con propagación y traza |
 | AGGraphPrepareTrace / NamedEvent / .ag-trace / Global Profiling | src/tracing/trace.h, src/tracing/trace.cpp — atg::Graph::prepareTrace / registerNamedEvent / writeTraceFile / startGlobalProfiling / markProfile | portado: replay de snapshot, máscaras de eventos, registro por subsistema, archivo `.ag-trace`, perfilado global y marcas |
 | AGDebugServerStart / Stop / CopyURL / Run | src/debug/server.h, src/debug/server.cpp — atg::DebugServer::start / stop / url / poll | portado: servidor TCP no-bloqueante multiplataforma (POSIX / WinSock) |
