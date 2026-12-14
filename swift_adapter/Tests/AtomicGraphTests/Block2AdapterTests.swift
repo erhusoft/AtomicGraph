@@ -1,4 +1,4 @@
-import SwiftAttributeGraph
+import AtomicGraph
 import Testing
 
 @Suite("SwiftAdapter Block 2 (Indirect, Weak, Offset, Context, Subgraph)")
