@@ -89,6 +89,23 @@ extension Graph {
         atgCheck(atg_profile_reset(handle))
     }
 
+    public enum CounterQueryType: UInt32, Sendable {
+        case nodes = 0
+        case createdNodes = 1
+        case subgraphs = 2
+        case createdSubgraphs = 3
+        case updates = 4
+        case changes = 5
+        case transactions = 6
+        case mainThreadUpdates = 7
+    }
+
+    public func counter(for query: CounterQueryType) -> UInt64 {
+        var out: UInt64 = 0
+        atgCheck(atg_graph_get_counter(handle, atg_counter_query_t(rawValue: query.rawValue), &out))
+        return out
+    }
+
     public var description: String {
         var s = atg_string_t(data: nil, len: 0)
         atgCheck(atg_graph_copy_description(handle, ATG_DESC_TEXT, &s))

@@ -99,6 +99,8 @@ public struct WeakAttribute<Value>: Hashable {
         return nil
     }
 
+    public var value: Value? { wrappedValue }
+
     public var attribute: Attribute<Value>? {
         var resolved: atg_attr_id_t = 0
         atgCheck(atg_weak_resolve(graph.handle, weakId, &resolved))
