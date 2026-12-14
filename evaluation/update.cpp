@@ -46,6 +46,7 @@ void Graph::propagate(Id id) {
         n.dirty = true;
         markUnprefetched(next);
         if (!wasDirty) {
+            ++invalidationCount_;
             markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
             if (!n.outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);

@@ -23,6 +23,7 @@ void Graph::removeObserver(Id id, ObserverId observerId) {
 void Graph::invalidate(Id id) {
     if (id == root_) throw std::logic_error("Cannot invalidate root subgraph");
     if (!isLive(id) || subgraph(id).falling) return;
+    ++invalidationCount_;
     auto parents = subgraph(id).parents;
     for (auto parent : parents) {
         if (isLive(parent)) {

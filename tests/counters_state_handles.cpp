@@ -18,6 +18,8 @@ int main() {
         CHECK(g1.counter(CounterQueryType::transactions) == 0);
         CHECK(g1.counter(CounterQueryType::updates) == 0);
         CHECK(g1.counter(CounterQueryType::changes) == 0);
+        CHECK(g1.counter(CounterQueryType::edges) == 0);
+        CHECK(g1.counter(CounterQueryType::invalidations) == 0);
         CHECK(g1.counter(CounterQueryType::threadUpdating) == 0);
         CHECK(g1.counter(CounterQueryType::needsUpdate) == 0);
     }
@@ -60,6 +62,7 @@ int main() {
         CHECK(g.counter(CounterQueryType::updates) == 2); // top-level indirect + cold doubled
         CHECK(g.counter(CounterQueryType::mainThreadUpdates) == g.counter(CounterQueryType::updates));
         CHECK(g.counter(CounterQueryType::changes) == 2); // input init + doubled first value
+        CHECK(g.counter(CounterQueryType::edges) >= 1);
 
         // Writing same value does not bump changes
         g.set(input, 10);
@@ -72,7 +75,11 @@ int main() {
         CHECK(g.counter(CounterQueryType::transactions) == 2);
         CHECK(g.counter(CounterQueryType::changes) == 4);
 
+        auto invalidations = g.counter(CounterQueryType::invalidations);
+        CHECK(invalidations > 0); // changing the input dirtied its dependents
         g.invalidate(sg);
+        CHECK(g.counter(CounterQueryType::invalidations) == invalidations + 1);
+        CHECK(g.counter(CounterQueryType::edges) == 0);
         CHECK(g.counter(CounterQueryType::nodes) == 0);
         CHECK(g.counter(CounterQueryType::createdNodes) == 2);
         CHECK(g.counter(CounterQueryType::subgraphs) == 0);

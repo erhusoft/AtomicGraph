@@ -625,6 +625,8 @@ static atg::CounterQueryType toCounterQuery(atg_counter_query_t q) noexcept {
     case ATG_COUNTER_MAIN_THREAD_UPDATES: return atg::CounterQueryType::mainThreadUpdates;
     case ATG_COUNTER_CREATED_NODES: return atg::CounterQueryType::createdNodes;
     case ATG_COUNTER_NEEDS_UPDATE: return atg::CounterQueryType::needsUpdate;
+    case ATG_COUNTER_EDGES: return atg::CounterQueryType::edges;
+    case ATG_COUNTER_INVALIDATIONS: return atg::CounterQueryType::invalidations;
     }
     return atg::CounterQueryType::nodes;
 }

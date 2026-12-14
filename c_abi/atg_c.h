@@ -251,7 +251,9 @@ typedef enum atg_counter_query_t {
     ATG_COUNTER_CREATED_SUBGRAPHS = 10,
     ATG_COUNTER_MAIN_THREAD_UPDATES = 11,
     ATG_COUNTER_CREATED_NODES = 12,
-    ATG_COUNTER_NEEDS_UPDATE = 13
+    ATG_COUNTER_NEEDS_UPDATE = 13,
+    ATG_COUNTER_EDGES = 14,
+    ATG_COUNTER_INVALIDATIONS = 15
 } atg_counter_query_t;
 
 /* Indirect attributes & field offsets. */
