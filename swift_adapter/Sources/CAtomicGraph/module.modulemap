@@ -1,0 +1,4 @@
+module CAtomicGraph {
+    header "include/CAtomicGraph.h"
+    export *
+}

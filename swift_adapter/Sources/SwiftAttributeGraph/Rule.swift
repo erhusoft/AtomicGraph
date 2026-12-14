@@ -1,0 +1,246 @@
+import CAtomicGraph
+import Foundation
+
+final class ActiveEvalContext {
+    private static let threadKey = "SwiftAttributeGraph.ActiveEvalContext"
+
+    let graph: Graph
+    let cCtx: OpaquePointer
+
+    init(graph: Graph, cCtx: OpaquePointer) {
+        self.graph = graph
+        self.cCtx = cCtx
+    }
+
+    static var current: ActiveEvalContext? {
+        Thread.current.threadDictionary[threadKey] as? ActiveEvalContext
+    }
+
+    static func with<R>(graph: Graph, cCtx: OpaquePointer, _ body: () -> R) -> R {
+        let prev = Thread.current.threadDictionary[threadKey]
+        Thread.current.threadDictionary[threadKey] = ActiveEvalContext(graph: graph, cCtx: cCtx)
+        defer {
+            if let prev {
+                Thread.current.threadDictionary[threadKey] = prev
+            } else {
+                Thread.current.threadDictionary.removeObject(forKey: threadKey)
+            }
+        }
+        return body()
+    }
+
+    func read<T>(_ attr: Attribute<T>) -> T {
+        let tid = graph.typeID(for: T.self)
+        let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
+        defer { buf.deallocate() }
+        atgCheck(atg_eval_read(cCtx, attr.id, tid, buf))
+        return buf.move()
+    }
+}
+
+/// Synchronous pure rule whose `value` is recomputed when its dependencies change.
+public protocol Rule {
+    associatedtype Value
+    var value: Value { get }
+}
+
+/// Synchronous stateful rule that updates its own output via `RuleContext`.
+public protocol StatefulRule {
+    associatedtype Value
+    mutating func updateValue()
+}
+
+/// Result of polling a dependency inside a `ResumableRule`.
+public enum ReadResult<Value> {
+    case pending
+    case ready(Value)
+}
+
+/// Step returned by `ResumableRule.resume(_:)`.
+public enum RuleStep {
+    case finished
+    case needsInput(AnyAttribute)
+}
+
+/// Iterative rule that yields `.needsInput` instead of recursing on the native stack.
+public protocol ResumableRule {
+    associatedtype Value
+    mutating func resume(_ context: inout ResumableRuleContext<Value>) -> RuleStep
+}
+
+/// Execution context passed to `ResumableRule.resume(_:)`.
+public struct ResumableRuleContext<Value> {
+    private let graph: Graph
+    private let cCtx: OpaquePointer
+    private let tid: atg_type_id_t
+
+    init(graph: Graph, cCtx: OpaquePointer, tid: atg_type_id_t) {
+        self.graph = graph
+        self.cCtx = cCtx
+        self.tid = tid
+    }
+
+    public func poll<T>(_ attribute: Attribute<T>) -> ReadResult<T> {
+        let depTid = graph.typeID(for: T.self)
+        let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
+        var ready = false
+        atgCheck(atg_eval_poll(cCtx, attribute.id, depTid, buf, &ready))
+        if ready {
+            let val = buf.move()
+            buf.deallocate()
+            return .ready(val)
+        }
+        buf.deallocate()
+        return .pending
+    }
+
+    public var value: Value {
+        get {
+            preconditionFailure("ResumableRuleContext.value getter requires a previously set value")
+        }
+        nonmutating set {
+            withUnsafePointer(to: newValue) { ptr in
+                atgCheck(atg_eval_set_output(cCtx, ptr))
+            }
+        }
+    }
+}
+
+private final class RuleBox<R: Rule> {
+    let graph: Graph
+    let rule: R
+    let tid: atg_type_id_t
+    init(graph: Graph, rule: R, tid: atg_type_id_t) {
+        self.graph = graph
+        self.rule = rule
+        self.tid = tid
+    }
+}
+
+private final class StatefulRuleBox<R: StatefulRule> {
+    let graph: Graph
+    var rule: R
+    let tid: atg_type_id_t
+    init(graph: Graph, rule: R, tid: atg_type_id_t) {
+        self.graph = graph
+        self.rule = rule
+        self.tid = tid
+    }
+}
+
+private final class ResumableRuleBox<R: ResumableRule> {
+    let graph: Graph
+    var rule: R
+    let tid: atg_type_id_t
+    init(graph: Graph, rule: R, tid: atg_type_id_t) {
+        self.graph = graph
+        self.rule = rule
+        self.tid = tid
+    }
+}
+
+private final class AnyRuleThunk {
+    let run: (OpaquePointer) -> Void
+    init(_ run: @escaping (OpaquePointer) -> Void) { self.run = run }
+}
+
+private final class AnyResumableThunk {
+    let resume: (OpaquePointer) -> atg_rule_step_t
+    init(_ resume: @escaping (OpaquePointer) -> atg_rule_step_t) { self.resume = resume }
+}
+
+extension Graph {
+    public func makeRule<Value>(_ body: @escaping () -> Value,
+                                policy: ValuePolicy = .viewValue) -> Attribute<Value> {
+        makeRule(ClosureRule(body: body), policy: policy)
+    }
+
+    public func makeRule<R: Rule>(_ rule: R,
+                                  policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
+        let sg = Subgraph.current ?? rootSubgraph
+        let tid = typeID(for: R.Value.self)
+        let thunk = AnyRuleThunk { [weak self] cCtx in
+            guard let self else { return }
+            let out = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
+                rule.value
+            }
+            withUnsafePointer(to: out) { ptr in
+                atgCheck(atg_eval_set_output(cCtx, ptr))
+            }
+        }
+        let box = Unmanaged.passRetained(thunk).toOpaque()
+        var desc = atg_rule_desc_t(
+            struct_size: UInt32(MemoryLayout<atg_rule_desc_t>.size),
+            value_type: tid,
+            compare_mode: policy.cMode,
+            eval: { cCtx, rawBox in
+                guard let cCtx, let rawBox else { return }
+                Unmanaged<AnyRuleThunk>.fromOpaque(rawBox).takeUnretainedValue().run(cCtx)
+            },
+            rule_ctx: box,
+            destroy_ctx: { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<AnyRuleThunk>.fromOpaque(rawBox).release()
+            },
+            initial_value: nil
+        )
+        var outId: atg_attr_id_t = 0
+        atgCheck(atg_attr_create_rule(handle, sg.id, &desc, &outId))
+        return Attribute(graph: self, id: outId)
+    }
+
+    public func makeResumableRule<R: ResumableRule>(_ rule: R,
+                                                    policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
+        let sg = Subgraph.current ?? rootSubgraph
+        let tid = typeID(for: R.Value.self)
+        var mutableRule = rule
+        let thunk = AnyResumableThunk { [weak self] cCtx in
+            guard let self else { return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0) }
+            var rctx = ResumableRuleContext<R.Value>(graph: self, cCtx: cCtx, tid: tid)
+            let step = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
+                mutableRule.resume(&rctx)
+            }
+            switch step {
+            case .finished:
+                return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0)
+            case .needsInput(let attr):
+                return atg_rule_step_t(kind: ATG_RULE_STEP_NEEDS_INPUT, input: attr.rawValue)
+            }
+        }
+        let box = Unmanaged.passRetained(thunk).toOpaque()
+        var desc = atg_resumable_rule_desc_t(
+            struct_size: UInt32(MemoryLayout<atg_resumable_rule_desc_t>.size),
+            value_type: tid,
+            compare_mode: policy.cMode,
+            resume: { cCtx, rawBox in
+                guard let cCtx, let rawBox else {
+                    return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0)
+                }
+                return Unmanaged<AnyResumableThunk>.fromOpaque(rawBox).takeUnretainedValue().resume(cCtx)
+            },
+            rule_ctx: box,
+            destroy_ctx: { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<AnyResumableThunk>.fromOpaque(rawBox).release()
+            },
+            initial_value: nil
+        )
+        var outId: atg_attr_id_t = 0
+        atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &outId))
+        return Attribute(graph: self, id: outId)
+    }
+}
+
+private struct ClosureRule<Value>: Rule {
+    let body: () -> Value
+    var value: Value { body() }
+}
+
+extension Attribute {
+    public init<R: Rule>(_ rule: R) where R.Value == Value {
+        guard let sg = Subgraph.current else {
+            preconditionFailure("attempting to create attribute with no subgraph")
+        }
+        self = sg.graph.makeRule(rule)
+    }
+}
