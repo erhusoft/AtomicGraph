@@ -167,4 +167,22 @@ atg_status_t atg_subgraph_update(atg_graph_t* graph, atg_subgraph_id_t subgraph,
     }
 }
 
+atg_status_t atg_subgraph_for_each(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    uint8_t flags,
+    atg_attr_callback_fn cb,
+    void* user_ctx) {
+    if (!graph || !cb) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        graph->graph.forEach(toId(subgraph), flags, [cb, user_ctx](atg::Id attrId) {
+            cb(attrId.raw(), user_ctx);
+        });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 } // extern "C"

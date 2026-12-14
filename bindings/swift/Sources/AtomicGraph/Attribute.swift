@@ -114,9 +114,12 @@ public struct Attribute<Value>: Hashable {
     ///   - invalidating: Whether to invalidate the attribute after mutation.
     ///   - body: The mutation closure.
     public func mutateBody<Body>(as bodyType: Body.Type, invalidating: Bool, _ body: (inout Body) -> Void) {
-        _ = bodyType
-        _ = invalidating
-        _ = body
+        if let box = graph.ruleBoxes[id] as? MutableRuleBoxProtocol {
+            box.mutate(as: bodyType, body)
+        }
+        if invalidating {
+            invalidateValue()
+        }
     }
 
     /// Invalidates the cached value of this attribute.
@@ -175,8 +178,18 @@ extension WeakAttribute {
 extension AnyAttribute {
     /// Reads or updates the attribute's `AttributeFlags`.
     public var flags: AttributeFlags {
-        get { AttributeFlags(rawValue: 0) }
-        nonmutating set { _ = newValue }
+        get {
+            guard let handle = Graph.handle(forAttrId: rawValue) else {
+                return AttributeFlags(rawValue: 0)
+            }
+            var out: UInt8 = 0
+            atgCheck(atg_attr_get_flags(handle, rawValue, &out))
+            return AttributeFlags(rawValue: out)
+        }
+        nonmutating set {
+            guard let handle = Graph.handle(forAttrId: rawValue) else { return }
+            atgCheck(atg_attr_set_flags(handle, rawValue, newValue.rawValue))
+        }
     }
 }
 

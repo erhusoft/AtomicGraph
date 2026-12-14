@@ -10,14 +10,28 @@ final class ActiveEvalContext {
 
     let graph: Graph
     let cCtx: OpaquePointer
+    let selfId: atg_attr_id_t
+    var pendingOutput: Any?
+    var hasPendingOutput: Bool = false
 
     init(graph: Graph, cCtx: OpaquePointer) {
         self.graph = graph
         self.cCtx = cCtx
+        var id: atg_attr_id_t = 0
+        atgCheck(atg_eval_self(cCtx, &id))
+        self.selfId = id
     }
 
     static var current: ActiveEvalContext? {
         Thread.current.threadDictionary[threadKey] as? ActiveEvalContext
+    }
+
+    static func clearCurrent() {
+        Thread.current.threadDictionary.removeObject(forKey: threadKey)
+    }
+
+    static func restoreCurrent(_ ctx: ActiveEvalContext) {
+        Thread.current.threadDictionary[threadKey] = ctx
     }
 
     static func with<R>(graph: Graph, cCtx: OpaquePointer, _ body: () -> R) -> R {
@@ -66,6 +80,23 @@ extension Attribute {
     }
 }
 
+protocol MutableRuleBoxProtocol: AnyObject {
+    func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void)
+}
+
+private final class MutableRuleBox<R: Rule>: MutableRuleBoxProtocol {
+    var rule: R
+    init(_ rule: R) { self.rule = rule }
+    func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
+        if var typed = rule as? Body {
+            body(&typed)
+            if let updated = typed as? R {
+                rule = updated
+            }
+        }
+    }
+}
+
 private final class StatefulRuleWrapper<R: StatefulRule>: Rule {
     var rule: R
     init(rule: R) {
@@ -85,14 +116,19 @@ extension StatefulRule {
         }
         return RuleContext<Value>(
             graph: active.graph,
-            attribute: Attribute<Value>(graph: active.graph, id: 0),
+            attribute: Attribute<Value>(graph: active.graph, id: active.selfId),
             cCtx: active.cCtx
         )
     }
 
     /// Whether the stateful rule currently has a stored output value.
     public var hasValue: Bool {
-        false
+        guard let active = ActiveEvalContext.current else { return false }
+        if active.hasPendingOutput { return true }
+        guard active.selfId != 0 else { return false }
+        var hasVal = false
+        atgCheck(atg_attr_has_value(active.graph.handle, active.selfId, &hasVal))
+        return hasVal
     }
 
     /// Gets or sets the stateful rule output value during `updateValue()`.
@@ -231,10 +267,11 @@ extension Graph {
                                   policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
         let sg = Subgraph.current ?? rootSubgraph
         let tid = typeID(for: R.Value.self)
+        let ruleBox = MutableRuleBox(rule)
         let thunk = AnyRuleThunk { [weak self] cCtx in
             guard let self else { return }
             let out = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
-                rule.value
+                ruleBox.rule.value
             }
             withUnsafePointer(to: out) { ptr in
                 atgCheck(atg_eval_set_output(cCtx, ptr))
@@ -258,6 +295,7 @@ extension Graph {
         )
         var outId: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, sg.id, &desc, &outId))
+        ruleBoxes[outId] = ruleBox
         return Attribute(graph: self, id: outId)
     }
 

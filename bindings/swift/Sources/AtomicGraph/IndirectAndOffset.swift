@@ -120,6 +120,10 @@ public struct WeakAttribute<Value>: Hashable {
 
     /// Returns a copied value, or `nil` after the target or terminal source is invalidated.
     public var wrappedValue: Value? {
+        if let ctx = ActiveEvalContext.current {
+            guard let attr = attribute else { return nil }
+            return ctx.read(attr)
+        }
         let tid = graph.typeID(for: Value.self)
         let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
         var hasVal = false

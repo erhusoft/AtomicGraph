@@ -373,6 +373,24 @@ atg_status_t atg_eval_set_output(
     atg_eval_ctx_t* ctx,
     const void* value);
 
+/// Gets the attribute currently being evaluated in `ctx`.
+/// - Parameter ctx: The evaluation context, valid only during its callback.
+/// - Parameter out_attr: Receives the evaluating attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_self(const atg_eval_ctx_t* ctx, atg_attr_id_t* out_attr);
+/// Copies the previously stored output value of the currently evaluating attribute without recording a dependency.
+/// Destroy the copied value only when `out_has_value` is true.
+/// - Parameter ctx: The evaluation context, valid only during its callback.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value.
+/// - Parameter out_has_value: Receives whether a previous value was stored.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_get_previous(
+    const atg_eval_ctx_t* ctx,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value);
+
 /* =========================================================================
  * Block 2 Functions (ABI 1.1): Indirect, Offset, Weak, Contexts, Observers,
  * Deferral, Flags, Counters, and Subgraph DAG Queries
@@ -647,6 +665,36 @@ atg_status_t atg_subgraph_is_dirty(const atg_graph_t* graph, atg_subgraph_id_t s
 /// - Parameter flags: The flags used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_update(atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags);
+/// Iterates over attributes in a subgraph matching `flags`.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter flags: The flag mask to filter attributes.
+/// - Parameter cb: Callback invoked for each matching attribute.
+/// - Parameter user_ctx: Caller-provided state passed to `cb`.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_subgraph_for_each(
+    atg_graph_t* graph,
+    atg_subgraph_id_t subgraph,
+    uint8_t flags,
+    atg_attr_callback_fn cb,
+    void* user_ctx);
+
+/// Saved active update state returned by `atg_graph_clear_update`.
+typedef struct atg_update_token_t {
+    bool updating;
+    atg_attr_id_t evaluating;
+} atg_update_token_t;
+
+/// Suspends the active update state of a graph and returns the previous token.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_token: Receives the suspended update token.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_graph_clear_update(atg_graph_t* graph, atg_update_token_t* out_token);
+/// Restores a previously suspended update token on a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter token: The token returned by `atg_graph_clear_update`.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_graph_set_update(atg_graph_t* graph, atg_update_token_t token);
 
 /* Attribute flags, state, invalidation & validation. */
 /// Gets an attribute's flag bits.

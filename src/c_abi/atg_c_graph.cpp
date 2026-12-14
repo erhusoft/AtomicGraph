@@ -221,4 +221,21 @@ atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph) {
     }
 }
 
+atg_status_t atg_graph_clear_update(atg_graph_t* graph, atg_update_token_t* out_token) {
+    if (!graph || !out_token) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    auto tok = graph->graph.clearUpdate();
+    out_token->updating = tok.updating;
+    out_token->evaluating = tok.evaluating.raw();
+    return ATG_OK;
+}
+
+atg_status_t atg_graph_set_update(atg_graph_t* graph, atg_update_token_t token) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    atg::Graph::UpdateToken tok;
+    tok.updating = token.updating;
+    tok.evaluating = toId(token.evaluating);
+    graph->graph.setUpdate(tok);
+    return ATG_OK;
+}
+
 } // extern "C"

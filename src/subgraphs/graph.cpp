@@ -233,6 +233,30 @@ void Graph::prefetchValue(Id id) {
     if (n.dirty || n.pendingView || !n.value.has_value()) update(id);
 }
 
+void Graph::prepareExternalRead(Id id) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    const auto& n = node(id);
+    if (n.kind == NodeKind::direct) {
+        if (n.evaluate) {
+            ++transactionCount_;
+            if (needsUpdate_) {
+                needsUpdate_ = false;
+                clearContextNeedsUpdate();
+                drainUpdateCallbacks();
+            }
+        }
+    } else if (isRuleBacked(id)) {
+        ++transactionCount_;
+        if (needsUpdate_) {
+            needsUpdate_ = false;
+            clearContextNeedsUpdate();
+            drainUpdateCallbacks();
+        }
+    }
+    prefetchValue(id);
+}
+
 ObserverId Graph::onValueChanged(Id id, std::function<void()> callback) {
     auto& n = node(id);
     auto obsId = nextObserverId_++;
