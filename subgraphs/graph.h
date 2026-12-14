@@ -534,16 +534,21 @@ public:
         if (n.kind == NodeKind::direct) {
             if (n.evaluate) {
                 ++transactionCount_;
+                bool refreshed = needsUpdate_;
                 if (needsUpdate_) {
                     needsUpdate_ = false;
                     clearContextNeedsUpdate();
                     drainUpdateCallbacks();
                 }
-                if (n.dirty || !n.value.has_value()) update(a.id);
+                if (n.dirty || !n.value.has_value()) {
+                    update(a.id);
+                    refreshed = true;
+                }
+                if (refreshed) return stored(a);
             } else if (!n.value.has_value()) {
                 throw std::logic_error("External attribute has no value");
             }
-            return stored(a);
+            return std::any_cast<const T&>(n.value);
         }
         if (isRuleBacked(a.id)) {
             ++transactionCount_;
