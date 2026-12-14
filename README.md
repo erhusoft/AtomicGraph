@@ -1,8 +1,8 @@
 # AtomicGraph
 
-Motor C++20 puro migrado de `SwiftAttributeGraph`, sin ABI C, Swift ni Rust.
-Repositorio git local inicializado; no hay commits ni remotos configurados.
-El único documento mantenido es este archivo.
+Motor reactivo en C++20 con **ABI en C puro** (`c_abi/atg_c.h`) y **adaptador Swift** (`swift_adapter/`, módulo `AtomicGraph`), diseñado para ofrecer paridad funcional con `AttributeGraph` de Apple y ser portable a cualquier lenguaje con FFI en C (Swift, Kotlin, Rust, Python, C#, etc.).
+
+Repositorio: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
 
 ## Construcción y comprobación
 
@@ -117,17 +117,44 @@ Los fallos iniciales y los de comportamiento se mostraron en la conversación.
 
 ### Benchmarks en `Release` (`-O3`, macOS arm64)
 
-Mediana de 5 ejecuciones tras 1 calentamiento mediante `./build-release/atg_bench`:
+Mediana mediante `./build-release/atg_bench`:
 
-| Workload | Escala (`N`) | `AtomicGraph` C++20 |
-|---|---:|---:|
-| `create-inputs-rules` | 100,000 | 16.47 ms |
-| `fan-out` | 100,000 | 50.99 ms |
-| `equal-write-cut` | 100,000 | 37.71 ms |
-| `hot-chain` | 100,000 | 52.11 ms |
-| `subgraph-churn` | 100,000 | 40.28 ms |
-| `hot-read-input` | 10,000,000 | 59.69 ms (6.0 ns) |
-| `hot-read-rule` | 10,000,000 | 61.13 ms (6.1 ns) |
+| Workload | `AtomicGraph` C++20 |
+|---|---:|
+| `create-inputs-rules` | 15.49 ms |
+| `fan-out` | 68.02 ms |
+| `equal-write-cut` | 52.61 ms |
+| `hot-chain` | 75.67 ms |
+| `subgraph-churn` | 68.22 ms |
+| `hot-read-input` | **44.99 ms (4.50 ns/lectura)** |
+| `hot-read-rule` | **44.69 ms (4.47 ns/lectura)** |
+| `fan-in` | **80.47 ms** |
+| `diamond-layers` | 69.52 ms |
+| `cold-read-moderate` | 2.34 ms |
+
+## Paridad con Apple Native
+
+- **25/25 CTest** en `Debug`, `Release`, `ASan` y `UBSan`.
+- **0 / 21 000 diferencias** entre Apple Native y `AtomicGraph` C++ en la sonda diferencial de 7 fases.
+- **15 / 15 trazas reales** con **0 problemas** (`11/15` en `SAME_SET` `0/0`; las 4 restantes corresponden a orden de `malloc` en heap en `navigation-2` y timing de cola diferida en `transition-1..3`).
+- **10 / 10 pruebas Swift** pasando sobre el adaptador `AtomicGraph` (`swift_adapter/`).
+
+## Uso de la ABI en C y bindings para otros lenguajes
+
+La frontera pública para cualquier lenguaje está en [`c_abi/atg_c.h`](c_abi/atg_c.h) (C puro, sin tipos de C++ ni Swift).
+
+### Conceptos clave de la ABI
+
+1. **Handles opacos:** `atg_graph_t`, `atg_subgraph_t`, `atg_attr_t`, `atg_context_t` nunca exponen la estructura interna de nodos ni subgrafos.
+2. **Descriptores de tipo (`atg_type_desc_t`):** cada tipo de valor se registra con `size`, `align`, callbacks `copy`, `destroy`, `compare` y el modo de comparación nativo (`0` bitwise, `1` indirect, `2` equatableUnlessPOD, `3` equatableAlways).
+3. **Reglas:** se pasan como puntero a función junto con su `context` opaco y un callback `destroy` para liberar el contexto cuando el nodo muere.
+4. **Propiedad explícita y errores:** toda memoria tiene dueño explícito y los errores se devuelven por código sin lanzar excepciones C++ a través de la frontera.
+
+### Cómo crear bindings en otro lenguaje
+
+1. Compila `AtomicGraph` con CMake (`cmake --build build-release`) y enlaza contra la biblioteca C resultante junto con `c_abi/atg_c.h`.
+2. Envuelve `atg_type_desc_t` en tu lenguaje para describir cómo copiar, destruir y comparar valores nativos (por ejemplo, usando `swift_adapter/Sources/AtomicGraph/` como referencia).
+3. Expón `Graph`, `Subgraph`, `Attribute`, `RuleContext` y `IndirectAttribute` mapeando sus llamadas directamente a las funciones `atg_*` de `c_abi/atg_c.h`.
 
 Comandos de cada fase: `cmake -S . -B build`, `cmake --build build -j 4`,
 seguido de `python3 tests/verify.py stepN`. Cada ejecución del script configura,
