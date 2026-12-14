@@ -1,4 +1,4 @@
-#include "c_abi/atg_c.h"
+#include "atomicgraph/atg_c.h"
 #include "debug/server.h"
 #include "rules/context.h"
 #include "subgraphs/context.h"

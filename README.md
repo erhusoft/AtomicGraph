@@ -1,6 +1,6 @@
 # AtomicGraph
 
-Motor reactivo en C++20 con **ABI en C puro** (`c_abi/atg_c.h`) y **adaptador Swift** (`swift_adapter/`, módulo `AtomicGraph`), diseñado para ofrecer paridad funcional con `AttributeGraph` de Apple y ser portable a cualquier lenguaje con FFI en C (Swift, Kotlin, Rust, Python, C#, etc.).
+Motor reactivo en C++20 con **ABI en C puro** (`include/atomicgraph/atg_c.h`) y **adaptador Swift** (`bindings/swift/`, módulo `AtomicGraph`), diseñado para ofrecer paridad funcional con `AttributeGraph` de Apple y ser portable a cualquier lenguaje con FFI en C (Swift, Kotlin, Rust, Python, C#, etc.).
 
 Repositorio: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
 
@@ -31,7 +31,7 @@ CMake no estaba instalado; se instaló con `brew install cmake`.
 ## Uso y propiedad
 
 ```cpp
-#include "rules/context.h"
+#include "src/engine/rules/context.h"
 
 atg::Graph graph;
 auto source = graph.input<int>(graph.root(), 2);
@@ -137,11 +137,11 @@ Mediana mediante `./build-release/atg_bench`:
 - **25/25 CTest** en `Debug`, `Release`, `ASan` y `UBSan`.
 - **0 / 21 000 diferencias** entre Apple Native y `AtomicGraph` C++ en la sonda diferencial de 7 fases.
 - **15 / 15 trazas reales** con **0 problemas** (`11/15` en `SAME_SET` `0/0`; las 4 restantes corresponden a orden de `malloc` en heap en `navigation-2` y timing de cola diferida en `transition-1..3`).
-- **10 / 10 pruebas Swift** pasando sobre el adaptador `AtomicGraph` (`swift_adapter/`).
+- **10 / 10 pruebas Swift** pasando sobre el adaptador `AtomicGraph` (`bindings/swift/`).
 
 ## Uso de la ABI en C y bindings para otros lenguajes
 
-La frontera pública para cualquier lenguaje está en [`c_abi/atg_c.h`](c_abi/atg_c.h) (C puro, sin tipos de C++ ni Swift).
+La frontera pública para cualquier lenguaje está en [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (C puro, sin tipos de C++ ni Swift).
 
 ### Conceptos clave de la ABI
 
@@ -152,9 +152,9 @@ La frontera pública para cualquier lenguaje está en [`c_abi/atg_c.h`](c_abi/at
 
 ### Cómo crear bindings en otro lenguaje
 
-1. Compila `AtomicGraph` con CMake (`cmake --build build-release`) y enlaza contra la biblioteca C resultante junto con `c_abi/atg_c.h`.
-2. Envuelve `atg_type_desc_t` en tu lenguaje para describir cómo copiar, destruir y comparar valores nativos (por ejemplo, usando `swift_adapter/Sources/AtomicGraph/` como referencia).
-3. Expón `Graph`, `Subgraph`, `Attribute`, `RuleContext` y `IndirectAttribute` mapeando sus llamadas directamente a las funciones `atg_*` de `c_abi/atg_c.h`.
+1. Compila `AtomicGraph` con CMake (`cmake --build build-release`) y enlaza contra la biblioteca C resultante junto con `include/atomicgraph/atg_c.h`.
+2. Envuelve `atg_type_desc_t` en tu lenguaje para describir cómo copiar, destruir y comparar valores nativos (por ejemplo, usando `bindings/swift/Sources/AtomicGraph/` como referencia).
+3. Expón `Graph`, `Subgraph`, `Attribute`, `RuleContext` y `IndirectAttribute` mapeando sus llamadas directamente a las funciones `atg_*` de `include/atomicgraph/atg_c.h`.
 
 Comandos de cada fase: `cmake -S . -B build`, `cmake --build build -j 4`,
 seguido de `python3 tests/verify.py stepN`. Cada ejecución del script configura,
@@ -186,29 +186,29 @@ compilación están ignorados por git y no forman parte de los archivos mantenid
 | `.gitignore` | 1 | 2 |
 | `CMakeLists.txt` | 1 | 40 |
 | `README.md` | 1 | 210 |
-| `attributes/attribute.h` | 4 | 12 |
-| `attributes/edges.cpp` | 4 | 28 |
-| `attributes/node.h` | 4 | 40 |
-| `cache/access.h` | 6 | 31 |
-| `cache/collection.cpp` | 6 | 44 |
-| `cache/node_cache.h` | 6 | 72 |
-| `evaluation/update.cpp` | 5 | 121 |
-| `identity/id.h` | 2 | 29 |
-| `invalidation/invalidate.cpp` | 6 | 69 |
-| `invalidation/values.cpp` | 6 | 12 |
-| `offsets/access.h` | 7 | 57 |
-| `offsets/changes.cpp` | 7 | 19 |
-| `offsets/detach.cpp` | 7 | 22 |
-| `offsets/views.cpp` | 7 | 69 |
-| `pages/pool.h` | 3 | 21 |
-| `pages/zone.h` | 3 | 85 |
-| `rules/context.h` | 5 | 43 |
-| `rules/task.h` | 5 | 46 |
-| `subgraphs/flags.cpp` | 4 | 38 |
-| `subgraphs/graph.cpp` | 4 | 107 |
-| `subgraphs/graph.h` | 4 | 157 |
-| `subgraphs/subgraph.h` | 4 | 18 |
-| `subgraphs/traversal.cpp` | 4 | 55 |
+| `src/engine/attributes/attribute.h` | 4 | 12 |
+| `src/engine/attributes/edges.cpp` | 4 | 28 |
+| `src/engine/attributes/node.h` | 4 | 40 |
+| `src/engine/cache/access.h` | 6 | 31 |
+| `src/engine/cache/collection.cpp` | 6 | 44 |
+| `src/engine/cache/node_cache.h` | 6 | 72 |
+| `src/engine/evaluation/update.cpp` | 5 | 121 |
+| `src/engine/identity/id.h` | 2 | 29 |
+| `src/engine/invalidation/invalidate.cpp` | 6 | 69 |
+| `src/engine/invalidation/values.cpp` | 6 | 12 |
+| `src/engine/offsets/access.h` | 7 | 57 |
+| `src/engine/offsets/changes.cpp` | 7 | 19 |
+| `src/engine/offsets/detach.cpp` | 7 | 22 |
+| `src/engine/offsets/views.cpp` | 7 | 69 |
+| `src/engine/pages/pool.h` | 3 | 21 |
+| `src/engine/pages/zone.h` | 3 | 85 |
+| `src/engine/rules/context.h` | 5 | 43 |
+| `src/engine/rules/task.h` | 5 | 46 |
+| `src/engine/subgraphs/flags.cpp` | 4 | 38 |
+| `src/engine/subgraphs/graph.cpp` | 4 | 107 |
+| `src/engine/subgraphs/graph.h` | 4 | 157 |
+| `src/engine/subgraphs/subgraph.h` | 4 | 18 |
+| `src/engine/subgraphs/traversal.cpp` | 4 | 55 |
 | `tests/base.cpp` | 1 | 7 |
 | `tests/cancellation.cpp` | 5 | 32 |
 | `tests/check.h` | 2 | 12 |
@@ -229,29 +229,23 @@ compilación están ignorados por git y no forman parte de los archivos mantenid
 
 ```text
 AtomicGraph/
-├── .git/
 ├── CMakeLists.txt
 ├── README.md
-├── identity/
-├── pages/
-├── storage/
-├── subgraphs/
-├── attributes/
-├── rules/
-├── evaluation/
-├── invalidation/
-├── offsets/
-├── cache/
-├── tracing/
-├── tree/
-├── debug/
-└── tests/
+├── include/atomicgraph/atg_c.h
+├── src/
+│   ├── c_abi/atg_c.cpp
+│   └── engine/
+│       ├── attributes/  cache/  debug/  evaluation/  identity/
+│       ├── invalidation/  offsets/  pages/  rules/  storage/
+│       └── subgraphs/  tracing/  tree/
+├── bindings/swift/
+├── tests/
+└── probes/
 ```
 
 ## Límites de lo verificado
 
 Se verificó en macOS arm64, Apple Clang, en configuraciones Debug, ASan, UBSan y Release (`-O3`),
-con 16/16 suites pasando y documentación `///` en todos los encabezados públicos.
-La frontera C ABI (para Swift, Kotlin u otros lenguajes) se mantiene intencionalmente fuera del
-núcleo hasta definir el contrato externo. Multihilo, `Comparison`/reflexión Swift, `DebugServer`
-y Windows siguen fuera del alcance actual.
+con 25/25 suites pasando en cada configuración y 10/10 pruebas Swift.
+La ABI en C está en `include/atomicgraph/atg_c.h`. Multihilo y
+`Comparison`/reflexión Swift siguen fuera del alcance actual.
