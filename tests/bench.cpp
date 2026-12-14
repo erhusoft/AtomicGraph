@@ -138,5 +138,54 @@ int main() {
         }));
     }
 
+    // 8. fan-in (100,000)
+    print("fan-in", 100000, medianMs(5, [&] {
+        Graph g;
+        auto sg = g.makeSubgraph();
+        std::vector<Attribute<int>> inputs;
+        inputs.reserve(100000);
+        for (int i = 0; i < 100000; ++i) inputs.push_back(g.input<int>(sg, i));
+        auto sum = g.rule<int>(sg, [inputs](Context& c) -> RuleTask {
+            int acc = 0;
+            for (const auto& a : inputs) acc += co_await c.read(a);
+            co_return acc;
+        });
+        sink += g.value(sum);
+        g.set(inputs[0], 99);
+        sink += g.value(sum);
+    }));
+
+    // 9. diamond-layers (100,000)
+    print("diamond-layers", 100000, medianMs(5, [&] {
+        Graph g;
+        auto sg = g.makeSubgraph();
+        auto a = g.input<int>(sg, 1);
+        auto b = g.input<int>(sg, 2);
+        for (int i = 0; i < 50000; ++i) {
+            auto prevA = a, prevB = b;
+            a = g.rule<int>(sg, [prevA, prevB](Context& c) -> RuleTask {
+                co_return (co_await c.read(prevA)) + (co_await c.read(prevB));
+            });
+            b = g.rule<int>(sg, [prevA, prevB](Context& c) -> RuleTask {
+                co_return (co_await c.read(prevA)) - (co_await c.read(prevB));
+            });
+        }
+        sink += g.value(a) + g.value(b);
+    }));
+
+    // 10. cold-read-moderate (5,000)
+    print("cold-read-moderate", 5000, medianMs(5, [&] {
+        Graph g;
+        auto sg = g.makeSubgraph();
+        auto cur = g.input<int>(sg, 0);
+        for (int i = 0; i < 5000; ++i) {
+            auto prev = cur;
+            cur = g.rule<int>(sg, [prev](Context& c) -> RuleTask {
+                co_return (co_await c.read(prev)) + 1;
+            });
+        }
+        sink += g.value(cur);
+    }));
+
     return sink == 0 ? 0 : 0;
 }
