@@ -39,11 +39,53 @@ public final class GraphContext {
     /// Registers an update callback on this context.
     /// - Parameter callback: Closure invoked when the context updates.
     public func setUpdateCallback(_ callback: @escaping () -> Void) {
-        _ = callback
+        let box = Unmanaged.passRetained(UpdateCallbackBox(callback)).toOpaque()
+        atgCheck(atg_context_set_update_callback(
+            cCtx,
+            { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<UpdateCallbackBox>.fromOpaque(rawBox).takeUnretainedValue().body()
+            },
+            box,
+            { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<UpdateCallbackBox>.fromOpaque(rawBox).release()
+            }
+        ))
+    }
+
+    /// Registers an invalidation callback on this context for cross-context dirty propagation.
+    /// - Parameter callback: Closure invoked with the invalidated attribute handle.
+    public func setInvalidationCallback(_ callback: @escaping (AnyAttribute) -> Void) {
+        let box = Unmanaged.passRetained(InvalidationCallbackBox(callback)).toOpaque()
+        atgCheck(atg_context_set_invalidation_callback(
+            cCtx,
+            { attrId, rawBox in
+                guard let rawBox else { return }
+                Unmanaged<InvalidationCallbackBox>.fromOpaque(rawBox)
+                    .takeUnretainedValue()
+                    .body(AnyAttribute(rawValue: attrId))
+            },
+            box,
+            { rawBox in
+                guard let rawBox else { return }
+                Unmanaged<InvalidationCallbackBox>.fromOpaque(rawBox).release()
+            }
+        ))
     }
 
     /// Invalidates this context and its associated work.
     public func invalidate() {
         atgCheck(atg_context_invalidate(cCtx))
     }
+}
+
+private final class UpdateCallbackBox {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+}
+
+private final class InvalidationCallbackBox {
+    let body: (AnyAttribute) -> Void
+    init(_ body: @escaping (AnyAttribute) -> Void) { self.body = body }
 }

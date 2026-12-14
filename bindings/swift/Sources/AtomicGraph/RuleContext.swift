@@ -42,8 +42,31 @@ public struct RuleContext<Value> {
 
     /// Gets or sets the rule output; a setter inside evaluation writes through the active C context.
     public var value: Value {
-        get { attribute.value }
+        get {
+            if let active = ActiveEvalContext.current {
+                if active.hasPendingOutput, let pending = active.pendingOutput as? Value {
+                    return pending
+                }
+                if attribute.id == active.selfId, let cCtx {
+                    let tid = graph.typeID(for: Value.self)
+                    let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
+                    var hasVal = false
+                    atgCheck(atg_eval_get_previous(cCtx, tid, buf, &hasVal))
+                    if hasVal {
+                        let val = buf.move()
+                        buf.deallocate()
+                        return val
+                    }
+                    buf.deallocate()
+                }
+            }
+            return attribute.value
+        }
         nonmutating set {
+            if let active = ActiveEvalContext.current {
+                active.pendingOutput = newValue
+                active.hasPendingOutput = true
+            }
             if let cCtx {
                 withUnsafePointer(to: newValue) { ptr in
                     atgCheck(atg_eval_set_output(cCtx, ptr))

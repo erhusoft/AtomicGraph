@@ -50,7 +50,7 @@ atg_status_t atg_attr_get_value(
     if (type->size > 0 && !out_value)
         return setError(ATG_ERR_INVALID_ARG, "out_value is null");
     try {
-        graph->graph.prefetchValue(toId(attr));
+        graph->graph.prepareExternalRead(toId(attr));
         const auto& stored = graph->graph.stored(atg::Attribute<CValue>{toId(attr)});
         type->copyInit(out_value, stored.ptr);
         return ATG_OK;

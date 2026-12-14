@@ -35,7 +35,11 @@ public struct Subgraph: Hashable {
     /// - Parameter graph: The graph that will own the new subgraph.
     public init(graph: Graph) {
         var out: atg_subgraph_id_t = 0
-        atgCheck(atg_subgraph_create(graph.handle, graph.rootSubgraph.id, &out))
+        if graph.isSharedView {
+            atgCheck(atg_context_create_subgraph(graph.currentContext.cCtx, graph.rootSubgraph.id, &out))
+        } else {
+            atgCheck(atg_subgraph_create(graph.handle, graph.rootSubgraph.id, &out))
+        }
         self.graph = graph
         self.id = out
     }
@@ -110,8 +114,24 @@ extension Subgraph {
     ///   - flags: The `AttributeFlags` mask to filter.
     ///   - body: The closure invoked for each matching attribute.
     public func forEach(_ flags: AttributeFlags, _ body: (AnyAttribute) -> Void) {
-        _ = flags
-        _ = body
+        withoutActuallyEscaping(body) { escapableBody in
+            let box = ForEachBox(escapableBody)
+            withExtendedLifetime(box) {
+                let raw = Unmanaged.passUnretained(box).toOpaque()
+                atgCheck(atg_subgraph_for_each(
+                    graph.handle,
+                    id,
+                    flags.rawValue,
+                    { attrId, userCtx in
+                        guard let userCtx else { return }
+                        Unmanaged<ForEachBox>.fromOpaque(userCtx)
+                            .takeUnretainedValue()
+                            .body(AnyAttribute(rawValue: attrId))
+                    },
+                    raw
+                ))
+            }
+        }
     }
 
     /// Checks whether this subgraph has pending work for a flag mask.
@@ -163,4 +183,9 @@ extension Subgraph {
 private final class VoidCallbackBox {
     let body: () -> Void
     init(_ body: @escaping () -> Void) { self.body = body }
+}
+
+private final class ForEachBox {
+    let body: (AnyAttribute) -> Void
+    init(_ body: @escaping (AnyAttribute) -> Void) { self.body = body }
 }

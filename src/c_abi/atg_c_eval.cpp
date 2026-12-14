@@ -208,4 +208,40 @@ atg_status_t atg_eval_was_cancelled(const atg_eval_ctx_t* ctx, bool* out_cancell
     }
 }
 
+atg_status_t atg_eval_self(const atg_eval_ctx_t* ctx, atg_attr_id_t* out_attr) {
+    if (!ctx || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_attr = ctx->selfId.raw();
+    return ATG_OK;
+}
+
+atg_status_t atg_eval_get_previous(
+    const atg_eval_ctx_t* ctx,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value) {
+    if (!ctx || !ctx->owner || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    auto* g = ctx->owner;
+    auto it = g->attrTypes.find(ctx->selfId.raw());
+    if (it == g->attrTypes.end() || !g->graph.contains(ctx->selfId))
+        return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
+    if (it->second != expected_type)
+        return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+    auto type = g->findType(expected_type);
+    if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
+    if (type->size > 0 && !out_value)
+        return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    try {
+        if (!g->graph.hasValue(ctx->selfId)) {
+            *out_has_value = false;
+            return ATG_OK;
+        }
+        const auto& stored = g->graph.stored(atg::Attribute<CValue>{ctx->selfId});
+        type->copyInit(out_value, stored.ptr);
+        *out_has_value = true;
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 } // extern "C"

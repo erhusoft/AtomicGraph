@@ -5,20 +5,75 @@
 import CAtomicGraph
 import Foundation
 
+private enum GraphRegistry {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var handlesByTag: [UInt16: OpaquePointer] = [:]
+
+    static func register(tag: UInt16, handle: OpaquePointer) {
+        lock.lock()
+        handlesByTag[tag] = handle
+        lock.unlock()
+    }
+
+    static func unregister(tag: UInt16) {
+        lock.lock()
+        handlesByTag.removeValue(forKey: tag)
+        lock.unlock()
+    }
+
+    static func handle(forAttrId id: atg_attr_id_t) -> OpaquePointer? {
+        let tag = UInt16(truncatingIfNeeded: id >> 32)
+        guard tag != 0 else { return nil }
+        lock.lock()
+        let h = handlesByTag[tag]
+        lock.unlock()
+        return h
+    }
+}
+
 /// Reactive attribute graph backed by `AtomicGraph` (C11 ABI).
 public final class Graph {
     let handle: OpaquePointer
-    let types = TypeRegistry()
+    let types: TypeRegistry
+    private let sharedParent: Graph?
+    private let graphTag: UInt16
+    var ruleBoxes: [atg_attr_id_t: AnyObject] = [:]
+
+    var isSharedView: Bool { sharedParent != nil }
 
     /// Creates an empty graph and takes ownership of its C ABI handle.
     public init() {
         var ptr: OpaquePointer?
         atgCheck(atg_graph_create(&ptr))
-        self.handle = ptr!
+        let h = ptr!
+        self.handle = h
+        self.types = TypeRegistry()
+        self.sharedParent = nil
+        var rootId: atg_subgraph_id_t = 0
+        atgCheck(atg_graph_root_subgraph(h, &rootId))
+        let tag = UInt16(truncatingIfNeeded: rootId >> 32)
+        self.graphTag = tag
+        GraphRegistry.register(tag: tag, handle: h)
+    }
+
+    /// Creates a graph sharing storage with `shared`.
+    /// - Parameter shared: The existing graph to share with.
+    public init(shared: Graph) {
+        self.sharedParent = shared
+        self.handle = shared.handle
+        self.types = shared.types
+        self.graphTag = shared.graphTag
     }
 
     deinit {
-        atg_graph_destroy(handle)
+        if sharedParent == nil {
+            GraphRegistry.unregister(tag: graphTag)
+            atg_graph_destroy(handle)
+        }
+    }
+
+    static func handle(forAttrId id: atg_attr_id_t) -> OpaquePointer? {
+        GraphRegistry.handle(forAttrId: id)
     }
 
     /// Returns the root subgraph, whose lifetime is managed by the graph.
@@ -28,9 +83,16 @@ public final class Graph {
         return Subgraph(graph: self, id: id)
     }
 
+    /// Returns the `GraphContext` associated with this graph.
+    public private(set) lazy var currentContext: GraphContext = GraphContext(graph: self)
+
     /// Invalidates the graph and all of its attributes and subgraphs.
     public func invalidate() {
-        atgCheck(atg_graph_invalidate(handle))
+        if sharedParent != nil {
+            currentContext.invalidate()
+        } else {
+            atgCheck(atg_graph_invalidate(handle))
+        }
     }
 
     func typeID<T>(for type: T.Type) -> atg_type_id_t {
@@ -38,28 +100,38 @@ public final class Graph {
     }
 }
 
+private final class SavedUpdateToken {
+    let activeEval: ActiveEvalContext?
+    let cToken: atg_update_token_t?
+
+    init(activeEval: ActiveEvalContext?, cToken: atg_update_token_t?) {
+        self.activeEval = activeEval
+        self.cToken = cToken
+    }
+}
+
 extension Graph {
     /// Suspends the current thread-local graph update token and returns it.
     public static func clearUpdate() -> UnsafeMutableRawPointer? {
-        nil
-    }
-
-    /// Creates a graph sharing storage with `shared`.
-    /// - Parameter shared: The existing graph to share with.
-    public convenience init(shared: Graph) {
-        _ = shared
-        self.init()
-    }
-
-    /// Returns a `GraphContext` associated with this graph.
-    public var currentContext: GraphContext {
-        GraphContext(graph: self)
+        guard let active = ActiveEvalContext.current else { return nil }
+        var cTok = atg_update_token_t(updating: false, evaluating: 0)
+        atgCheck(atg_graph_clear_update(active.graph.handle, &cTok))
+        ActiveEvalContext.clearCurrent()
+        let saved = SavedUpdateToken(activeEval: active, cToken: cTok)
+        return Unmanaged.passRetained(saved).toOpaque()
     }
 
     /// Restores a previously cleared thread-local graph update token.
     /// - Parameter token: The token returned by `clearUpdate()`.
     public static func setUpdate(_ token: UnsafeMutableRawPointer?) {
-        _ = token
+        guard let token else { return }
+        let saved = Unmanaged<SavedUpdateToken>.fromOpaque(token).takeRetainedValue()
+        if let active = saved.activeEval {
+            if let cTok = saved.cToken {
+                atgCheck(atg_graph_set_update(active.graph.handle, cTok))
+            }
+            ActiveEvalContext.restoreCurrent(active)
+        }
     }
 
     /// Reads the current value of `attribute` on behalf of `reader`.
@@ -113,12 +185,14 @@ extension Graph {
         return cancelled
     }
 
-    /// Runs a closure through the compatibility API without changing graph update state.
+    /// Runs a closure without an active graph update context.
     /// - Parameter body: The work to execute.
     /// - Returns: The value produced by `body`.
     @discardableResult
     public static func withoutUpdate<R>(_ body: () throws -> R) rethrows -> R {
-        try body()
+        let token = clearUpdate()
+        defer { setUpdate(token) }
+        return try body()
     }
 
     /// Starts collecting profile data for this graph.

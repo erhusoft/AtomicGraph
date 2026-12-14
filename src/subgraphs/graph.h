@@ -451,6 +451,8 @@ public:
     }
     /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
     void prefetchValue(Id id);
+    /// Drains pending context update callbacks if `id` is rule-backed and then prefetches `id`.
+    void prepareExternalRead(Id id);
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
     ObserverId onValueChanged(Id id, std::function<void()> callback);
     /// Removes a previously registered value-change observer from attribute `id`.
