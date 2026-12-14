@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  attribute.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "identity/id.h"
 #include <cstddef>

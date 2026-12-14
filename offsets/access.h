@@ -1,6 +1,11 @@
+//  AtomicGraph
+//  access.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include <cstring>
 namespace atg {
+/// Creates a mutable indirect attribute that initially follows `source`.
 template<class T> Attribute<T> Graph::indirect(Id owner, Attribute<T> source) {
     auto& original = node(source.id);
     if (original.type != typeid(T)) throw std::invalid_argument("Invalid source type");
@@ -13,6 +18,7 @@ template<class T> Attribute<T> Graph::indirect(Id owner, Attribute<T> source) {
     n.equal = original.equal; n.pendingView = true;
     rebuildView(id); return {id};
 }
+/// Creates an attribute projecting a typed field at a byte offset.
 template<class S, class T>
 Attribute<T> Graph::offset(Id owner, Attribute<S> source, std::size_t offset) {
     static_assert(std::is_trivially_copyable_v<S> && std::is_trivially_copyable_v<T>);
@@ -37,6 +43,7 @@ Attribute<T> Graph::offset(Id owner, Attribute<S> source, std::size_t offset) {
     };
     rebuildView(id); return {id};
 }
+/// Creates a projected attribute whose equality uses the selected byte range.
 template<class T>
 Attribute<T> Graph::slice(Id owner, Attribute<T> source, std::size_t offset, std::size_t size) {
     static_assert(std::is_trivially_copyable_v<T>);

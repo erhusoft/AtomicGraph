@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  graph.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "attributes/any_attribute.h"
 #include "attributes/node.h"
@@ -95,6 +99,7 @@ class Graph {
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;
+    /// Keeps a callback and its event mask for graph tracing.
     struct TraceListener {
         TraceId id = 0;
         TraceEventMask mask = kTraceEventMaskAll;
@@ -108,35 +113,65 @@ class Graph {
     bool shouldRecordTree_ = false;
     TreeElementId nextTreeElementId_ = 1;
     std::unordered_map<TreeElementId, TreeElement> treeElements_;
+    /// Notifies trace listeners subscribed to a graph event.
     void emitTrace(TraceEventKind kind, Id primary = {}, Id secondary = {}, bool changed = false, std::string name = {});
+    /// Accumulates the execution time of an attribute evaluation.
     void recordProfile(Id id, std::uint64_t durationNs);
+    /// Removes recorded tree elements owned by a subgraph.
     void clearSubgraphTree(Id sg);
+    /// Checks whether an attribute ultimately depends on a rule.
     bool isRuleBacked(Id id) const;
+    /// Checks whether a subgraph context is currently evaluating a rule.
     bool isContextUpdating(std::uint32_t sgContext) const;
+    /// Marks a subgraph context as invalidated.
     void invalidateContext(std::uint32_t sgContext);
+    /// Notifies a consumer context of a source invalidation.
     void notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext);
+    /// Clears pending update flags on graph contexts.
     void clearContextNeedsUpdate();
+    /// Returns the current subgraph or rejects a missing scope.
     Id requireCurrentSubgraph() const;
+    /// Returns the live node for an attribute identifier.
     Node& node(Id id);
+    /// Returns the live node for an attribute identifier.
     const Node& node(Id id) const;
+    /// Returns the live subgraph for an identifier.
     Subgraph& subgraph(Id id);
+    /// Returns the live subgraph for an identifier.
     const Subgraph& subgraph(Id id) const;
+    /// Allocates an attribute node in its owning subgraph.
     Id createNode(Id owner, Layout body, Layout value, bool allocateValue, std::size_t header = 28);
+    /// Records a dependency edge and its read options.
     void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
+    /// Resolves the terminal producer for an attribute output.
     Id outputTarget(Id source) const;
+    /// Reserves an output reference on a source attribute.
     void reserveOutput(Id source);
+    /// Releases the output reference held by an input edge.
     void releaseOutput(const InputEdge& edge);
+    /// Rebuilds the source view of an indirect or offset attribute.
     void rebuildView(Id id);
+    /// Refreshes a view after its source or dependency changes.
     void refreshView(Id id);
+    /// Records changes produced while refreshing a view.
     void recordViewChanges(Id id);
+    /// Detaches readers of an offset attribute.
     void detachOffsetReaders(Id id);
+    /// Marks user flags dirty within a subgraph.
     void markDirtyFlags(Id subgraph, std::uint8_t flags);
+    /// Adds flags to a subgraph summary.
     void addSummary(Id subgraph, std::uint8_t flags);
+    /// Destroys an attribute node and releases its storage.
     void freeNode(Id id);
+    /// Removes all dependency inputs of an attribute.
     void removeAllInputs(Id id);
+    /// Parks a cached attribute when it has no readers.
     void parkIfUnreferenced(Id id);
+    /// Evaluates a dirty attribute by its identifier.
     void update(Id id);
+    /// Propagates dirtiness from a changed attribute.
     void propagate(Id id);
+    /// Commits a value and reports whether it changed.
     bool commitValue(Id id, std::any value, bool selfCommit = false);
 public:
     /// Marks all frames on the active update stack as cancelled.
@@ -360,6 +395,7 @@ public:
         outsideRunNode_ = id;
         return std::forward<F>(fn)();
     }
+    /// Runs `fn` with the active update context temporarily cleared.
     template<class F> decltype(auto) withoutUpdate(F&& fn) {
         struct Guard {
             bool& updating;
@@ -442,6 +478,7 @@ public:
     std::optional<Attribute<T>> cachedIfExists(Id owner, K key, std::type_index type = typeid(T));
     /// Creates a new graph with its default context and root subgraph.
     Graph();
+    /// Destroys the graph and its owned contexts, subgraphs, and attributes.
     ~Graph();
     Graph(const Graph&) = delete;
     Graph& operator=(const Graph&) = delete;
@@ -566,15 +603,18 @@ public:
         if (n.dirty || n.pendingView || !n.value.has_value()) update(a.id);
         return stored(a);
     }
+    /// Reads a live weak attribute, or returns no value if it has expired.
     template<class T> std::optional<T> value(WeakAttribute<T> weak) {
         auto resolved = resolve(weak);
         if (!resolved) return std::nullopt;
         return value(*resolved);
     }
+    /// Reads a present optional attribute, or returns no value.
     template<class T> std::optional<T> value(OptionalAttribute<T> opt) {
         if (!opt.attribute) return std::nullopt;
         return value(*opt.attribute);
     }
+    /// Reads an attribute and reports whether that read recomputed its value.
     template<class T> ChangedValue<T> changedValue(Attribute<T> a, ValueOptions options = ValueOptions::none) {
         (void)options;
         auto before = node(a.id).version;
@@ -582,11 +622,13 @@ public:
         bool ch = node(a.id).version != before;
         return {std::move(v), ch, ch ? ChangedValueFlags::changed : ChangedValueFlags::none};
     }
+    /// Reads a live weak attribute and reports whether its value changed.
     template<class T> std::optional<ChangedValue<T>> changedValue(WeakAttribute<T> weak, ValueOptions options = ValueOptions::none) {
         auto resolved = resolve(weak);
         if (!resolved) return std::nullopt;
         return changedValue(*resolved, options);
     }
+    /// Reads a present optional attribute and reports whether its value changed.
     template<class T> std::optional<ChangedValue<T>> changedValue(OptionalAttribute<T> opt, ValueOptions options = ValueOptions::none) {
         if (!opt.attribute) return std::nullopt;
         return changedValue(*opt.attribute, options);

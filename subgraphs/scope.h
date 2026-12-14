@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  scope.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "identity/id.h"
 #include <utility>
@@ -37,9 +41,12 @@ public:
     }
     SubgraphLease(const SubgraphLease&) = delete;
     SubgraphLease& operator=(const SubgraphLease&) = delete;
+    /// Transfers subgraph ownership from another lease.
     SubgraphLease(SubgraphLease&& other) noexcept
         : graph_(std::exchange(other.graph_, nullptr)), id_(std::exchange(other.id_, {})) {}
+    /// Replaces this lease with ownership transferred from another lease.
     SubgraphLease& operator=(SubgraphLease&& other) noexcept;
+    /// Invalidates the owned subgraph when the lease goes out of scope.
     ~SubgraphLease();
 
     /// Returns the owned subgraph's identifier.

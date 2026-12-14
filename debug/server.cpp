@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  server.cpp
+//  Created by erhusoft on 2026-12-13.
+
 #include "debug/server.h"
 #include <algorithm>
 #include <array>

@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  task.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "identity/id.h"
 #include <any>
@@ -26,27 +30,37 @@ public:
         std::exception_ptr error;
         Id requested;
         bool dependency = true;
+/// Returns the task owning this coroutine frame.
         RuleTask get_return_object() {
             return RuleTask{std::coroutine_handle<promise_type>::from_promise(*this)};
         }
+/// Starts the rule suspended until graph evaluation resumes it.
         std::suspend_always initial_suspend() noexcept { return {}; }
+/// Keeps the completed frame alive until the task is destroyed.
         std::suspend_always final_suspend() noexcept { return {}; }
         template<class T> requires (!std::is_same_v<std::remove_cvref_t<T>, KeepValue>)
+/// Stores the rule result in the coroutine promise.
         void return_value(T&& value) { result = std::any(std::forward<T>(value)); }
+/// Preserves the attribute value without producing a new result.
         void return_value(KeepValue) {}
+/// Captures a rule exception for graph evaluation to rethrow.
         void unhandled_exception() { error = std::current_exception(); }
     };
     using Handle = std::coroutine_handle<promise_type>;
 private:
     Handle handle_;
 public:
+/// Takes ownership of a coroutine handle.
     explicit RuleTask(Handle handle) : handle_(handle) {}
+/// Transfers ownership of another task's coroutine frame.
     RuleTask(RuleTask&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+/// Replaces this task with another coroutine frame.
     RuleTask& operator=(RuleTask&& other) noexcept {
         if (this != &other) { if (handle_) handle_.destroy(); handle_ = std::exchange(other.handle_, {}); }
         return *this;
     }
     RuleTask(const RuleTask&) = delete;
+/// Destroys the owned coroutine frame.
     ~RuleTask() { if (handle_) handle_.destroy(); }
     /// Resumes the coroutine until its next read suspension or completion.
     void resume() { handle_.resume(); }

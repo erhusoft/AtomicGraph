@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  context.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "subgraphs/graph.h"
 #include <algorithm>
@@ -15,11 +19,14 @@ public:
         Graph& graph;
         Attribute<T> attribute;
         bool dependency;
+        /// Always suspends so the graph can update the requested dependency.
         bool await_ready() const noexcept { return false; }
+        /// Records the requested dependency on the suspended rule.
         void await_suspend(RuleTask::Handle h) const noexcept {
             h.promise().requested = attribute.id;
             h.promise().dependency = dependency;
         }
+        /// Returns the updated value after graph evaluation resumes.
         T await_resume() const { return graph.stored(attribute); }
     };
     /// Reads `attribute` inside a rule; set `dependency = false` to suppress edge registration.
@@ -40,6 +47,7 @@ public:
             h.promise().requested = attribute.id;
             h.promise().dependency = dependency;
         }
+        /// Returns the value together with its change state.
         ChangedValue<T> await_resume() const {
             bool ch = dependency ? context.hasChanged(attribute.id) : false;
             return {context.graph_.stored(attribute), ch,
@@ -60,6 +68,7 @@ public:
             h.promise().requested = resolved->id;
             h.promise().dependency = dependency;
         }
+        /// Returns the resolved value when the attribute is present.
         std::optional<T> await_resume() const {
             if (!resolved) return std::nullopt;
             return graph.stored(*resolved);

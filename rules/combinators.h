@@ -1,7 +1,12 @@
+//  AtomicGraph
+//  combinators.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "rules/context.h"
 #include <type_traits>
 namespace atg {
+/// Creates an external input without an initial value in `owner`.
 template<class T>
 Attribute<T> Graph::external(Id owner, Layout body, Layout valueLayout) {
     auto id = createNode(owner, body, valueLayout, false);
@@ -18,11 +23,13 @@ Attribute<T> Graph::external(Id owner, Layout body, Layout valueLayout) {
     return {id};
 }
 
+/// Creates an external input in the current subgraph.
 template<class T>
 Attribute<T> Graph::external(Layout body, Layout valueLayout) {
     return external<T>(requireCurrentSubgraph(), body, valueLayout);
 }
 
+/// Creates a rule projecting a member of `root` into `owner`.
 template<class Root, class Member>
 Attribute<Member> Graph::focus(Id owner, Attribute<Root> root, Member Root::* member) {
     node(root.id);
@@ -32,11 +39,13 @@ Attribute<Member> Graph::focus(Id owner, Attribute<Root> root, Member Root::* me
     });
 }
 
+/// Creates a member projection in the current subgraph.
 template<class Root, class Member>
 Attribute<Member> Graph::focus(Attribute<Root> root, Member Root::* member) {
     return focus<Root, Member>(requireCurrentSubgraph(), root, member);
 }
 
+/// Creates a rule applying `projection` to the current value of `root`.
 template<class Root, class F>
 auto Graph::focus(Id owner, Attribute<Root> root, F projection)
     -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Root&>>> {
@@ -48,12 +57,14 @@ auto Graph::focus(Id owner, Attribute<Root> root, F projection)
     });
 }
 
+/// Creates a projected rule in the current subgraph.
 template<class Root, class F>
 auto Graph::focus(Attribute<Root> root, F projection)
     -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Root&>>> {
     return focus<Root>(requireCurrentSubgraph(), root, std::move(projection));
 }
 
+/// Creates a rule transforming the current value of `arg` in `owner`.
 template<class Source, class F>
 auto Graph::map(Id owner, Attribute<Source> arg, F transform)
     -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Source&>>> {
@@ -65,6 +76,7 @@ auto Graph::map(Id owner, Attribute<Source> arg, F transform)
     });
 }
 
+/// Creates a transformed rule in the current subgraph.
 template<class Source, class F>
 auto Graph::map(Attribute<Source> arg, F transform)
     -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Source&>>> {

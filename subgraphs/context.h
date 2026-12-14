@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  context.h
+//  Created by erhusoft on 2026-12-13.
+
 #pragma once
 #include "identity/id.h"
 #include <cstdint>
@@ -31,6 +35,7 @@ class GraphContext {
         : graph_(&graph), contextID_(contextID), graphID_(graphID), subgraphContext_(subgraphContext) {}
 
 public:
+    /// Releases this context and its callback registrations.
     ~GraphContext();
     GraphContext(const GraphContext&) = delete;
     GraphContext& operator=(const GraphContext&) = delete;
