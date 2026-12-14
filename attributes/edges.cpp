@@ -5,13 +5,21 @@ void Graph::recordRead(Id consumer, Id source, bool read, bool always, bool rese
     auto& n = node(consumer); auto& s = node(source);
     if (n.kind != NodeKind::direct && !always) throw std::logic_error("Non-direct reader");
     if (consumer == source) throw std::logic_error("Cyclic edge");
-    auto found = std::find_if(n.inputs.begin(), n.inputs.end(),
-                              [&](auto& e) { return e.source == source; });
+    auto srcOffset = s.reservation.offset();
     bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || consumer == outsideRunNode_));
-    if (found != n.inputs.end()) {
-        found->read |= read; found->always |= always; found->prefetches |= prefetches;
-        if (externalAdd) found->keepForNextRun = true;
-        return;
+    auto position = n.inputs.end();
+    if (!n.inputs.empty() && node(n.inputs.back().source).reservation.offset() < srcOffset) {
+        position = n.inputs.end();
+    } else {
+        position = std::lower_bound(n.inputs.begin(), n.inputs.end(), srcOffset,
+            [&](auto& e, auto offset) { return node(e.source).reservation.offset() < offset; });
+        for (auto it = position; it != n.inputs.end() && node(it->source).reservation.offset() == srcOffset; ++it) {
+            if (it->source == source) {
+                it->read |= read; it->always |= always; it->prefetches |= prefetches;
+                if (externalAdd) it->keepForNextRun = true;
+                return;
+            }
+        }
     }
     if (n.kind == NodeKind::direct && n.inputs.size() == n.inputCapacity) {
         n.inputCapacity = n.inputCapacity ? n.inputCapacity * 2 : 2;
@@ -19,8 +27,6 @@ void Graph::recordRead(Id consumer, Id source, bool read, bool always, bool rese
     }
     if (reserveOutput) this->reserveOutput(source);
     InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, reserveOutput ? outputTarget(source) : Id{}};
-    auto position = std::lower_bound(n.inputs.begin(), n.inputs.end(), s.reservation.offset(),
-        [&](auto& e, auto offset) { return node(e.source).reservation.offset() < offset; });
     n.inputs.insert(position, edge); s.outputs.push_back(consumer);
     if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::addEdge, consumer, source);
 }
