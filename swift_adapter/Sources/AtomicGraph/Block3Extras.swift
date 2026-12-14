@@ -91,13 +91,15 @@ extension Graph {
 
     public enum CounterQueryType: UInt32, Sendable {
         case nodes = 0
-        case createdNodes = 1
-        case subgraphs = 2
-        case createdSubgraphs = 3
-        case updates = 4
-        case changes = 5
-        case transactions = 6
-        case mainThreadUpdates = 7
+        case transactions = 1
+        case updates = 2
+        case changes = 3
+        case subgraphs = 9
+        case createdSubgraphs = 10
+        case mainThreadUpdates = 11
+        case createdNodes = 12
+        case edges = 14
+        case invalidations = 15
     }
 
     public func counter(for query: CounterQueryType) -> UInt64 {

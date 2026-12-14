@@ -43,6 +43,10 @@ enum class CounterQueryType {
     needsUpdate,
     /// Total main-thread updates started.
     mainThreadUpdates,
+    /// Live dependency edges between attributes.
+    edges,
+    /// Values dirtied by propagation, explicit value invalidations, and subgraphs invalidated.
+    invalidations,
 };
 
 /// Single-threaded reactive attribute graph owning all nodes, subgraphs, and contexts.
@@ -86,6 +90,7 @@ class Graph {
     std::uint64_t updateCount_ = 0;
     std::uint64_t mainHandlerPasses_ = 0;
     std::uint64_t changeCount_ = 0;
+    std::uint64_t invalidationCount_ = 0;
     std::uint64_t propagationEpoch_ = 0;
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;

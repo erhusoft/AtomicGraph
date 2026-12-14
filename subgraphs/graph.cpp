@@ -318,6 +318,13 @@ std::uint64_t Graph::counter(CounterQueryType query) const {
     case CounterQueryType::contextNeedsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::needsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::mainThreadUpdates: return updateCount_ + mainHandlerPasses_;
+    case CounterQueryType::edges: {
+        std::uint64_t count = 0;
+        for (std::uint32_t i = 0; i < nodes_.size(); ++i)
+            if (nodes_.isLiveIndex(i)) count += nodes_.at(i).inputs.size();
+        return count;
+    }
+    case CounterQueryType::invalidations: return invalidationCount_;
     }
     return 0;
 }
