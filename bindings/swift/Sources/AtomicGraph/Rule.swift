@@ -58,6 +58,50 @@ public protocol StatefulRule {
     mutating func updateValue()
 }
 
+extension Attribute {
+    /// Creates a stateful rule attribute in `Subgraph.current`.
+    /// - Parameter rule: The stateful rule whose output type matches `Value`.
+    public init<R: StatefulRule>(_ rule: R) where R.Value == Value {
+        self.init(StatefulRuleWrapper(rule: rule))
+    }
+}
+
+private final class StatefulRuleWrapper<R: StatefulRule>: Rule {
+    var rule: R
+    init(rule: R) {
+        self.rule = rule
+    }
+    var value: R.Value {
+        rule.updateValue()
+        return rule.value
+    }
+}
+
+extension StatefulRule {
+    /// The active rule evaluation context during `updateValue()`.
+    public var context: RuleContext<Value> {
+        guard let active = ActiveEvalContext.current else {
+            fatalError("StatefulRule.context accessed outside active evaluation")
+        }
+        return RuleContext<Value>(
+            graph: active.graph,
+            attribute: Attribute<Value>(graph: active.graph, id: 0),
+            cCtx: active.cCtx
+        )
+    }
+
+    /// Whether the stateful rule currently has a stored output value.
+    public var hasValue: Bool {
+        false
+    }
+
+    /// Gets or sets the stateful rule output value during `updateValue()`.
+    public var value: Value {
+        get { context.value }
+        nonmutating set { context.value = newValue }
+    }
+}
+
 /// Result of polling a dependency inside a `ResumableRule`.
 public enum ReadResult<Value> {
     /// The dependency is not ready; resume the rule after it is evaluated.

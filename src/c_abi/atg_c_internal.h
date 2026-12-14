@@ -1,0 +1,277 @@
+//  AtomicGraph
+//  atg_c_internal.h
+//  Created by erhusoft on 2026-12-13.
+
+#pragma once
+#include "atomicgraph/atg_c.h"
+#include "rules/context.h"
+#include "subgraphs/context.h"
+#include "subgraphs/graph.h"
+#include <cstdlib>
+#include <cstddef>
+#include <cstring>
+#include <exception>
+#include <memory>
+#include <new>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace atg_c_abi {
+
+inline thread_local std::string gLastError;
+
+inline atg_status_t setError(atg_status_t status, const char* msg) noexcept {
+    try {
+        gLastError = msg ? msg : "";
+    } catch (...) {
+    }
+    return status;
+}
+
+inline atg_status_t setError(atg_status_t status, const std::string& msg) noexcept {
+    try {
+        gLastError = msg;
+    } catch (...) {
+    }
+    return status;
+}
+
+inline atg_status_t translateException(const std::exception& ex) noexcept {
+    const std::string msg = ex.what();
+    if (msg.find("Graph invalidated") != std::string::npos)
+        return setError(ATG_ERR_GRAPH_INVALIDATED, msg);
+    if (msg.find("cycle") != std::string::npos || msg.find("Cycle") != std::string::npos)
+        return setError(ATG_ERR_CYCLE, msg);
+    if (msg.find("Cannot write a value with readers during evaluation") != std::string::npos)
+        return setError(ATG_ERR_WRITE_DURING_UPDATE, msg);
+    if (msg.find("has no value") != std::string::npos)
+        return setError(ATG_ERR_NO_VALUE, msg);
+    if (msg.find("out of range") != std::string::npos)
+        return setError(ATG_ERR_OUT_OF_RANGE, msg);
+    if (msg.find("type") != std::string::npos || msg.find("Type") != std::string::npos)
+        return setError(ATG_ERR_TYPE_MISMATCH, msg);
+    if (msg.find("Invalid") != std::string::npos || msg.find("Stale") != std::string::npos ||
+        msg.find("dead") != std::string::npos || msg.find("Cannot invalidate root") != std::string::npos)
+        return setError(ATG_ERR_INVALID_HANDLE, msg);
+    return setError(ATG_ERR_INTERNAL, msg);
+}
+
+struct TypeRecord {
+    atg_type_id_t id = ATG_TYPE_NIL;
+    std::size_t size = 0;
+    std::size_t align = 1;
+    std::uint32_t flags = ATG_TYPE_FLAG_NONE;
+    std::string name;
+    atg_copy_init_fn copy_init = nullptr;
+    atg_destroy_value_fn destroy = nullptr;
+    atg_equal_fn equal = nullptr;
+    void* type_ctx = nullptr;
+    atg_destroy_ctx_fn destroy_ctx = nullptr;
+
+    ~TypeRecord() {
+        if (destroy_ctx && type_ctx) destroy_ctx(type_ctx);
+    }
+
+    bool isPOD() const noexcept { return (flags & ATG_TYPE_FLAG_POD) != 0; }
+
+    void copyInit(void* dst, const void* src) const {
+        if (size == 0) return;
+        if (copy_init) copy_init(dst, src, type_ctx);
+        else std::memcpy(dst, src, size);
+    }
+
+    void destroyValue(void* ptr) const noexcept {
+        if (size == 0 || !ptr) return;
+        if (destroy) destroy(ptr, type_ctx);
+    }
+
+    bool valuesEqual(const void* lhs, const void* rhs, atg_compare_mode_t mode) const {
+        if (size == 0) return true;
+        switch (mode) {
+        case ATG_COMPARE_BITWISE:
+            return std::memcmp(lhs, rhs, size) == 0;
+        case ATG_COMPARE_INDIRECT:
+            if (!isPOD() && equal) return equal(lhs, rhs, type_ctx);
+            return std::memcmp(lhs, rhs, size) == 0;
+        case ATG_COMPARE_EQUATABLE_UNLESS_POD:
+            if (isPOD()) return std::memcmp(lhs, rhs, size) == 0;
+            if (equal) return equal(lhs, rhs, type_ctx);
+            return std::memcmp(lhs, rhs, size) == 0;
+        case ATG_COMPARE_EQUATABLE_ALWAYS:
+            if (equal) return equal(lhs, rhs, type_ctx);
+            return std::memcmp(lhs, rhs, size) == 0;
+        }
+        return std::memcmp(lhs, rhs, size) == 0;
+    }
+};
+
+struct CValue {
+    std::shared_ptr<TypeRecord> type;
+    atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
+    void* ptr = nullptr;
+    alignas(std::max_align_t) std::byte inlineBuffer[32];
+
+    bool canStoreInline() const noexcept {
+        return type && type->size <= sizeof(inlineBuffer) &&
+               type->align <= alignof(std::max_align_t) &&
+               type->align != 0 && (type->align & (type->align - 1)) == 0;
+    }
+
+    bool isInline() const noexcept { return ptr == inlineBuffer; }
+
+    void copyFrom(const void* source) {
+        if (!type || type->size == 0 || !source) return;
+        if (canStoreInline()) {
+            type->copyInit(inlineBuffer, source);
+            ptr = inlineBuffer;
+            return;
+        }
+        void* allocation = ::operator new(type->size, std::align_val_t{type->align});
+        try {
+            type->copyInit(allocation, source);
+        } catch (...) {
+            ::operator delete(allocation, std::align_val_t{type->align});
+            throw;
+        }
+        ptr = allocation;
+    }
+
+    CValue() = default;
+
+    CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, const void* src)
+        : type(std::move(t)), mode(m) {
+        copyFrom(src);
+    }
+
+    CValue(const CValue& other) : type(other.type), mode(other.mode) {
+        copyFrom(other.ptr);
+    }
+
+    CValue(CValue&& other) : type(other.type), mode(other.mode) {
+        if (other.isInline()) {
+            copyFrom(other.ptr);
+            other.reset();
+            other.type.reset();
+        } else {
+            type = std::move(other.type);
+            ptr = std::exchange(other.ptr, nullptr);
+        }
+    }
+
+    CValue& operator=(const CValue& other) {
+        if (this == &other) return *this;
+        CValue copy(other);
+        *this = std::move(copy);
+        return *this;
+    }
+
+    CValue& operator=(CValue&& other) {
+        if (this == &other) return *this;
+        reset();
+        mode = other.mode;
+        if (other.isInline()) {
+            type = other.type;
+            copyFrom(other.ptr);
+            other.reset();
+            other.type.reset();
+        } else {
+            type = std::move(other.type);
+            ptr = std::exchange(other.ptr, nullptr);
+        }
+        return *this;
+    }
+
+    ~CValue() { reset(); }
+
+    void reset() noexcept {
+        if (ptr && type) {
+            type->destroyValue(ptr);
+            if (!isInline()) ::operator delete(ptr, std::align_val_t{type->align});
+            ptr = nullptr;
+        }
+    }
+
+    bool operator==(const CValue& other) const {
+        if (!type || !other.type || type->id != other.type->id) return false;
+        if (!ptr || !other.ptr) return ptr == other.ptr;
+        return type->valuesEqual(ptr, other.ptr, mode);
+    }
+};
+
+struct RuleCtxHolder {
+    void* ctx = nullptr;
+    atg_destroy_ctx_fn destroy = nullptr;
+    ~RuleCtxHolder() {
+        if (destroy && ctx) destroy(ctx);
+    }
+};
+
+inline atg::Id toId(uint64_t raw) noexcept { return atg::Id::fromRaw(raw); }
+
+inline atg::CounterQueryType toCounterQuery(atg_counter_query_t q) noexcept {
+    switch (q) {
+    case ATG_COUNTER_NODES: return atg::CounterQueryType::nodes;
+    case ATG_COUNTER_TRANSACTIONS: return atg::CounterQueryType::transactions;
+    case ATG_COUNTER_UPDATES: return atg::CounterQueryType::updates;
+    case ATG_COUNTER_CHANGES: return atg::CounterQueryType::changes;
+    case ATG_COUNTER_CONTEXT_ID: return atg::CounterQueryType::contextID;
+    case ATG_COUNTER_GRAPH_ID: return atg::CounterQueryType::graphID;
+    case ATG_COUNTER_CONTEXT_THREAD_UPDATING: return atg::CounterQueryType::contextThreadUpdating;
+    case ATG_COUNTER_THREAD_UPDATING: return atg::CounterQueryType::threadUpdating;
+    case ATG_COUNTER_CONTEXT_NEEDS_UPDATE: return atg::CounterQueryType::contextNeedsUpdate;
+    case ATG_COUNTER_SUBGRAPHS: return atg::CounterQueryType::subgraphs;
+    case ATG_COUNTER_CREATED_SUBGRAPHS: return atg::CounterQueryType::createdSubgraphs;
+    case ATG_COUNTER_MAIN_THREAD_UPDATES: return atg::CounterQueryType::mainThreadUpdates;
+    case ATG_COUNTER_CREATED_NODES: return atg::CounterQueryType::createdNodes;
+    case ATG_COUNTER_NEEDS_UPDATE: return atg::CounterQueryType::needsUpdate;
+    case ATG_COUNTER_EDGES: return atg::CounterQueryType::edges;
+    case ATG_COUNTER_INVALIDATIONS: return atg::CounterQueryType::invalidations;
+    }
+    return atg::CounterQueryType::nodes;
+}
+
+inline atg_string_t makeOwnedString(const std::string& s) {
+    char* buf = static_cast<char*>(std::malloc(s.size() + 1));
+    if (!buf) throw std::bad_alloc();
+    std::memcpy(buf, s.data(), s.size());
+    buf[s.size()] = '\0';
+    return atg_string_t{buf, s.size()};
+}
+
+} // namespace atg_c_abi
+
+using namespace atg_c_abi;
+
+struct atg_graph {
+    // Declared before `graph` so TypeRecord lifetimes outlive all CValue instances in `graph`.
+    std::vector<std::shared_ptr<atg_c_abi::TypeRecord>> types;
+    std::unordered_map<std::uint64_t, atg_type_id_t> attrTypes;
+    std::unordered_map<std::uint64_t, atg_compare_mode_t> attrModes;
+    std::unordered_set<std::uint64_t> readOnlyAttrs;
+    atg::Graph graph;
+
+    std::shared_ptr<atg_c_abi::TypeRecord> findType(atg_type_id_t tid) const noexcept {
+        if (tid == ATG_TYPE_NIL || tid > types.size()) return nullptr;
+        return types[tid - 1];
+    }
+};
+
+struct atg_context {
+    atg_graph_t* owner = nullptr;
+    std::shared_ptr<atg::GraphContext> ctx;
+};
+
+struct atg_eval_ctx {
+    atg_graph_t* owner = nullptr;
+    atg::Id selfId;
+    std::shared_ptr<atg_c_abi::TypeRecord> outputType;
+    atg_compare_mode_t outputMode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
+    std::optional<CValue> output;
+    std::unordered_map<std::uint64_t, CValue> polled;
+    bool isResumable = false;
+};
