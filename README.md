@@ -31,7 +31,7 @@ CMake no estaba instalado; se instaló con `brew install cmake`.
 ## Uso y propiedad
 
 ```cpp
-#include "src/engine/rules/context.h"
+#include "src/rules/context.h"
 
 atg::Graph graph;
 auto source = graph.input<int>(graph.root(), 2);
@@ -187,29 +187,29 @@ compilación están ignorados por git y no forman parte de los archivos mantenid
 | `CMakeLists.txt` | 1 | 40 |
 | `MAPA-NATIVO.md` | 1 | 36 |
 | `README.md` | 1 | 210 |
-| `src/engine/attributes/attribute.h` | 4 | 12 |
-| `src/engine/attributes/edges.cpp` | 4 | 28 |
-| `src/engine/attributes/node.h` | 4 | 40 |
-| `src/engine/cache/access.h` | 6 | 31 |
-| `src/engine/cache/collection.cpp` | 6 | 44 |
-| `src/engine/cache/node_cache.h` | 6 | 72 |
-| `src/engine/evaluation/update.cpp` | 5 | 121 |
-| `src/engine/identity/id.h` | 2 | 29 |
-| `src/engine/invalidation/invalidate.cpp` | 6 | 69 |
-| `src/engine/invalidation/values.cpp` | 6 | 12 |
-| `src/engine/offsets/access.h` | 7 | 57 |
-| `src/engine/offsets/changes.cpp` | 7 | 19 |
-| `src/engine/offsets/detach.cpp` | 7 | 22 |
-| `src/engine/offsets/views.cpp` | 7 | 69 |
-| `src/engine/pages/pool.h` | 3 | 21 |
-| `src/engine/pages/zone.h` | 3 | 85 |
-| `src/engine/rules/context.h` | 5 | 43 |
-| `src/engine/rules/task.h` | 5 | 46 |
-| `src/engine/subgraphs/flags.cpp` | 4 | 38 |
-| `src/engine/subgraphs/graph.cpp` | 4 | 107 |
-| `src/engine/subgraphs/graph.h` | 4 | 157 |
-| `src/engine/subgraphs/subgraph.h` | 4 | 18 |
-| `src/engine/subgraphs/traversal.cpp` | 4 | 55 |
+| `src/attributes/attribute.h` | 4 | 12 |
+| `src/attributes/edges.cpp` | 4 | 28 |
+| `src/attributes/node.h` | 4 | 40 |
+| `src/cache/access.h` | 6 | 31 |
+| `src/cache/collection.cpp` | 6 | 44 |
+| `src/cache/node_cache.h` | 6 | 72 |
+| `src/evaluation/update.cpp` | 5 | 121 |
+| `src/identity/id.h` | 2 | 29 |
+| `src/invalidation/invalidate.cpp` | 6 | 69 |
+| `src/invalidation/values.cpp` | 6 | 12 |
+| `src/offsets/access.h` | 7 | 57 |
+| `src/offsets/changes.cpp` | 7 | 19 |
+| `src/offsets/detach.cpp` | 7 | 22 |
+| `src/offsets/views.cpp` | 7 | 69 |
+| `src/pages/pool.h` | 3 | 21 |
+| `src/pages/zone.h` | 3 | 85 |
+| `src/rules/context.h` | 5 | 43 |
+| `src/rules/task.h` | 5 | 46 |
+| `src/subgraphs/flags.cpp` | 4 | 38 |
+| `src/subgraphs/graph.cpp` | 4 | 107 |
+| `src/subgraphs/graph.h` | 4 | 157 |
+| `src/subgraphs/subgraph.h` | 4 | 18 |
+| `src/subgraphs/traversal.cpp` | 4 | 55 |
 | `tests/base.cpp` | 1 | 7 |
 | `tests/cancellation.cpp` | 5 | 32 |
 | `tests/check.h` | 2 | 12 |
@@ -236,10 +236,9 @@ AtomicGraph/
 ├── include/atomicgraph/atg_c.h
 ├── src/
 │   ├── c_abi/atg_c.cpp
-│   └── engine/
-│       ├── attributes/  cache/  debug/  evaluation/  identity/
-│       ├── invalidation/  offsets/  pages/  rules/  storage/
-│       └── subgraphs/  tracing/  tree/
+│   ├── attributes/  cache/  debug/  evaluation/  identity/
+│   ├── invalidation/  offsets/  pages/  rules/  storage/
+│   └── subgraphs/  tracing/  tree/
 ├── bindings/swift/
 ├── tests/
 └── probes/
