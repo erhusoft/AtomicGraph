@@ -9,10 +9,10 @@ let libAtgPath = URL(fileURLWithPath: #filePath)
     .path
 
 let package = Package(
-    name: "SwiftAttributeGraph",
+    name: "AtomicGraph",
     platforms: [.macOS(.v13)],
     products: [
-        .library(name: "SwiftAttributeGraph", targets: ["SwiftAttributeGraph"]),
+        .library(name: "AtomicGraph", targets: ["AtomicGraph"]),
     ],
     targets: [
         .systemLibrary(
@@ -20,7 +20,7 @@ let package = Package(
             path: "Sources/CAtomicGraph"
         ),
         .target(
-            name: "SwiftAttributeGraph",
+            name: "AtomicGraph",
             dependencies: ["CAtomicGraph"],
             linkerSettings: [
                 .unsafeFlags([libAtgPath]),
@@ -28,8 +28,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "SwiftAttributeGraphTests",
-            dependencies: ["SwiftAttributeGraph"]
+            name: "AtomicGraphTests",
+            dependencies: ["AtomicGraph"]
         ),
     ]
 )

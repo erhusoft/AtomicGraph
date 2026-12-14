@@ -1,4 +1,4 @@
-import SwiftAttributeGraph
+import AtomicGraph
 import Testing
 
 @Suite("SwiftAdapter Block 1 (C11 ABI)")

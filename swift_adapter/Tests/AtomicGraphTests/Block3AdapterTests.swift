@@ -1,4 +1,4 @@
-import SwiftAttributeGraph
+import AtomicGraph
 import Testing
 
 @Suite("SwiftAdapter Block 3 (Cancel, Profiling, Description/JSON)")
