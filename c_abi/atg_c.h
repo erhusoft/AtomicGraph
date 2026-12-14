@@ -1,3 +1,7 @@
+//  AtomicGraph
+//  atg_c.h
+//  Created by erhusoft on 2026-12-13.
+
 #ifndef ATOMICGRAPH_ATG_C_H
 #define ATOMICGRAPH_ATG_C_H
 
@@ -16,20 +20,31 @@ extern "C" {
 #define ATG_ABI_VERSION_MAJOR 1u
 #define ATG_ABI_VERSION_MINOR 3u
 
+/// Writes the supported C ABI major and minor versions.
+/// - Parameter out_major: Receives the ABI major version.
+/// - Parameter out_minor: Receives the ABI minor version.
 void atg_abi_version(uint32_t* out_major, uint32_t* out_minor);
 
 /* =========================================================================
  * Opaque Handles & Identifiers
  * ========================================================================= */
 
+/// Opaque graph handle; release it with `atg_graph_destroy`.
 typedef struct atg_graph atg_graph_t;
+/// Opaque shared context handle; release it with `atg_context_destroy`.
 typedef struct atg_context atg_context_t;
+/// Borrowed rule evaluation context valid only during its callback.
 typedef struct atg_eval_ctx atg_eval_ctx_t;
 
+/// Identifier of a subgraph within a graph.
 typedef uint64_t atg_subgraph_id_t;
+/// Identifier of an attribute within a graph.
 typedef uint64_t atg_attr_id_t;
+/// Identifier of a weak attribute reference.
 typedef uint64_t atg_weak_attr_id_t;
+/// Identifier of a registered value type.
 typedef uint64_t atg_type_id_t;
+/// Token identifying an observer or trace registration.
 typedef uint64_t atg_unique_id_t;
 
 #define ATG_SUBGRAPH_NIL  ((atg_subgraph_id_t)0u)
@@ -62,6 +77,7 @@ typedef uint64_t atg_unique_id_t;
  *                               Swift adapter: fatalError.
  * ========================================================================= */
 
+/// Status code returned by C ABI operations; no C++ exception crosses the ABI.
 typedef enum atg_status_t {
     ATG_OK = 0,
     ATG_ERR_INVALID_ARG = 1,
@@ -76,12 +92,16 @@ typedef enum atg_status_t {
 } atg_status_t;
 
 /* Returns a thread-local diagnostic message for the last error (never NULL; borrowed). */
+/// Returns the last error message for the calling thread.
+/// The returned pointer is borrowed and remains valid until the next error on this thread.
+/// - Returns: A borrowed thread-local UTF-8 message.
 const char* atg_last_error_message(void);
 
 /* =========================================================================
  * Comparison Modes (exact values matching native AttributeGraph & SwiftAttributeGraph)
  * ========================================================================= */
 
+/// Policy for comparing values and cutting propagation after equal writes.
 typedef enum atg_compare_mode_t {
     ATG_COMPARE_BITWISE = 0,
     ATG_COMPARE_INDIRECT = 1,
@@ -93,16 +113,32 @@ typedef enum atg_compare_mode_t {
  * Type Descriptors
  * ========================================================================= */
 
+/// Flags describing how a registered type stores and compares values.
 enum {
     ATG_TYPE_FLAG_NONE = 0u,
     ATG_TYPE_FLAG_POD  = 1u << 0
 };
 
+/// Callback that constructs one value in uninitialized destination storage.
+/// - Parameter dst: Destination storage aligned for the registered type.
+/// - Parameter src: The live source value to copy.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
 typedef void (*atg_copy_init_fn)(void* dst, const void* src, void* type_ctx);
+/// Callback that destroys one live value in place.
+/// - Parameter ptr: The live value to destroy, without freeing its storage.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
 typedef void (*atg_destroy_value_fn)(void* ptr, void* type_ctx);
+/// Callback that tests language-level equality of two live values.
+/// - Parameter lhs: The first value.
+/// - Parameter rhs: The second value.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
+/// - Returns: Whether the values compare equal.
 typedef bool (*atg_equal_fn)(const void* lhs, const void* rhs, void* type_ctx);
+/// Callback that releases a retained callback or type context.
+/// - Parameter ctx: The context to release exactly once.
 typedef void (*atg_destroy_ctx_fn)(void* ctx);
 
+/// Value layout and lifetime callbacks copied during type registration.
 typedef struct atg_type_desc_t {
     uint32_t struct_size; /* Must be sizeof(atg_type_desc_t). */
     size_t size;
@@ -120,8 +156,12 @@ typedef struct atg_type_desc_t {
  * Rule & ResumableRule Descriptors
  * ========================================================================= */
 
+/// Callback that evaluates a rule and sets its output through the borrowed context.
+/// - Parameter ctx: The evaluation context, valid only for this callback.
+/// - Parameter rule_ctx: The context retained by the graph for this rule.
 typedef void (*atg_rule_eval_fn)(atg_eval_ctx_t* ctx, void* rule_ctx);
 
+/// Descriptor for a lazy rule; the graph owns `rule_ctx` after creation.
 typedef struct atg_rule_desc_t {
     uint32_t struct_size; /* Must be sizeof(atg_rule_desc_t). */
     atg_type_id_t value_type;
@@ -132,18 +172,25 @@ typedef struct atg_rule_desc_t {
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
 } atg_rule_desc_t;
 
+/// Result kind returned by a resumable rule step.
 typedef enum atg_rule_step_kind_t {
     ATG_RULE_STEP_FINISHED = 0,
     ATG_RULE_STEP_NEEDS_INPUT = 1
 } atg_rule_step_kind_t;
 
+/// Result of one resumable rule step, including a requested input when needed.
 typedef struct atg_rule_step_t {
     atg_rule_step_kind_t kind;
     atg_attr_id_t input;
 } atg_rule_step_t;
 
+/// Callback that advances a resumable rule by one step.
+/// - Parameter ctx: The evaluation context, valid only for this callback.
+/// - Parameter rule_ctx: The context retained by the graph for this rule.
+/// - Returns: A finished step or the next required input.
 typedef atg_rule_step_t (*atg_resumable_rule_fn)(atg_eval_ctx_t* ctx, void* rule_ctx);
 
+/// Descriptor for a resumable rule; the graph owns `rule_ctx` after creation.
 typedef struct atg_resumable_rule_desc_t {
     uint32_t struct_size; /* Must be sizeof(atg_resumable_rule_desc_t). */
     atg_type_id_t value_type;
@@ -159,22 +206,74 @@ typedef struct atg_resumable_rule_desc_t {
  * ========================================================================= */
 
 /* Graph lifecycle (caller owns atg_graph_t* and releases it via atg_graph_destroy). */
+/// Creates an empty graph and transfers its handle to the caller.
+/// - Parameter out_graph: Receives the caller-owned graph handle.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_create(atg_graph_t** out_graph);
+/// Destroys a graph and all of its owned nodes, subgraphs, and contexts.
+/// The handle must not be used after this call.
+/// - Parameter graph: The graph used by this operation.
 void atg_graph_destroy(atg_graph_t* graph);
+/// Invalidates a graph so its existing handles can no longer be used.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_invalidate(atg_graph_t* graph);
+/// Gets the permanent root subgraph of a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_root: Receives the root subgraph identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_root_subgraph(const atg_graph_t* graph, atg_subgraph_id_t* out_root);
 
 /* Type registration. */
+/// Registers a value layout and its copy, destruction, and equality callbacks.
+/// On success, the graph owns `type_ctx` and calls `destroy_ctx` when the type is released.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter desc: The descriptor defining the value or rule.
+/// - Parameter out_type: Receives the registered type identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, atg_type_id_t* out_type);
 
 /* Subgraphs. */
+/// Creates a child subgraph in the given graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter parent: The parent subgraph identifier.
+/// - Parameter out_subgraph: Receives the new subgraph identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_create(atg_graph_t* graph, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph);
+/// Invalidates a subgraph and the attributes it owns.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgraph);
+/// Checks whether a subgraph is still valid.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter out_valid: Receives whether the handle is valid.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t subgraph, bool* out_valid);
+/// Adds a tagged child edge between subgraphs.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter parent: The parent subgraph identifier.
+/// - Parameter child: The child subgraph identifier.
+/// - Parameter tag: The edge tag.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_add_child(atg_graph_t* graph, atg_subgraph_id_t parent, atg_subgraph_id_t child, uint8_t tag);
+/// Removes a child edge between subgraphs.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter parent: The parent subgraph identifier.
+/// - Parameter child: The child subgraph identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_remove_child(atg_graph_t* graph, atg_subgraph_id_t parent, atg_subgraph_id_t child);
 
 /* Attributes: input, rule, resumable rule. */
+/// Creates a mutable input attribute with a copied initial value.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter value_type: The registered value type.
+/// - Parameter compare_mode: The policy for comparing old and new values.
+/// - Parameter initial_value: The initial value, copied into graph-owned storage.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_input(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -183,12 +282,24 @@ atg_status_t atg_attr_create_input(
     const void* initial_value,
     atg_attr_id_t* out_attr);
 
+/// Creates a lazily evaluated rule attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter desc: The descriptor defining the value or rule.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_rule(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
     const atg_rule_desc_t* desc,
     atg_attr_id_t* out_attr);
 
+/// Creates a rule that can yield while waiting for an input.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter desc: The descriptor defining the value or rule.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_resumable_rule(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -198,12 +309,26 @@ atg_status_t atg_attr_create_resumable_rule(
 /* External read & write.
  * atg_attr_get_value copies the value into uninitialized caller memory `out_value`
  * via the type's copy_init; the caller owns `out_value` and must destroy it. */
+/// Evaluates and copies an attribute value into caller-owned storage.
+/// The caller owns the copied value and must invoke its registered destructor when needed.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_get_value(
     atg_graph_t* graph,
     atg_attr_id_t attr,
     atg_type_id_t expected_type,
     void* out_value);
 
+/// Writes a new input value and applies its equality policy.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter new_value: The new value, copied into graph-owned storage.
+/// - Parameter out_changed: Receives whether the stored value changed.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_set_value(
     atg_graph_t* graph,
     atg_attr_id_t attr,
@@ -212,12 +337,27 @@ atg_status_t atg_attr_set_value(
     bool* out_changed);
 
 /* Evaluation context operations (valid only inside rule/resumable callbacks). */
+/// Reads an attribute while recording a rule dependency.
+/// The copied result belongs to the caller and must be destroyed when needed.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_read(
     atg_eval_ctx_t* ctx,
     atg_attr_id_t attr,
     atg_type_id_t expected_type,
     void* out_value);
 
+/// Polls a dependency during resumable rule evaluation.
+/// Destroy the copied value only when `out_ready` is true.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Parameter out_ready: Receives whether a polled value was written to `out_value`.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_poll(
     atg_eval_ctx_t* ctx,
     atg_attr_id_t attr,
@@ -225,6 +365,10 @@ atg_status_t atg_eval_poll(
     void* out_value,
     bool* out_ready);
 
+/// Copies a rule output into the current evaluation.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter value: The value to copy as the current output.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_set_output(
     atg_eval_ctx_t* ctx,
     const void* value);
@@ -234,9 +378,15 @@ atg_status_t atg_eval_set_output(
  * Deferral, Flags, Counters, and Subgraph DAG Queries
  * ========================================================================= */
 
+/// Callback receiving a caller-provided context pointer.
+/// - Parameter user_ctx: The state supplied during callback registration.
 typedef void (*atg_callback_fn)(void* user_ctx);
+/// Callback receiving an attribute identifier and caller context.
+/// - Parameter attr: The attribute associated with the event.
+/// - Parameter user_ctx: The state supplied during callback registration.
 typedef void (*atg_attr_callback_fn)(atg_attr_id_t attr, void* user_ctx);
 
+/// Diagnostic counters available for graph and context queries.
 typedef enum atg_counter_query_t {
     ATG_COUNTER_NODES = 0,
     ATG_COUNTER_TRANSACTIONS = 1,
@@ -257,6 +407,13 @@ typedef enum atg_counter_query_t {
 } atg_counter_query_t;
 
 /* Indirect attributes & field offsets. */
+/// Creates an attribute that forwards reads to another attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter source: The source attribute identifier.
+/// - Parameter logical_size: The logical size of the indirect value in bytes.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_indirect(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -264,12 +421,45 @@ atg_status_t atg_attr_create_indirect(
     size_t logical_size,
     atg_attr_id_t* out_attr);
 
+/// Gets the current source of an indirect attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter indirect: The indirect attribute identifier.
+/// - Parameter out_source: Receives the current source identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_source);
+/// Redirects an indirect attribute to a new source.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter indirect: The indirect attribute identifier.
+/// - Parameter new_source: The new source attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source);
+/// Clears the source of an indirect attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter indirect: The indirect attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_reset_source(atg_graph_t* graph, atg_attr_id_t indirect);
+/// Gets the optional extra dependency of an indirect attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter indirect: The indirect attribute identifier.
+/// - Parameter out_dep: Receives the optional dependency identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_get_dependency(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_dep);
+/// Sets or clears an indirect attribute's extra dependency.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter indirect: The indirect attribute identifier.
+/// - Parameter dep: The dependency identifier, or zero to clear it.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_set_dependency(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t dep);
 
+/// Creates a typed projection into a source value at a byte offset.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter source: The source attribute identifier.
+/// - Parameter field_type: The registered type of the projected field.
+/// - Parameter byte_offset: The byte offset of the field within the source value.
+/// - Parameter compare_mode: The policy for comparing old and new values.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_offset(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -280,8 +470,26 @@ atg_status_t atg_attr_create_offset(
     atg_attr_id_t* out_attr);
 
 /* Weak attributes. */
+/// Creates a weak handle that does not retain an attribute's subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter out_weak: Receives the weak handle identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_weak_create(const atg_graph_t* graph, atg_attr_id_t attr, atg_weak_attr_id_t* out_weak);
+/// Resolves a weak handle to a live attribute identifier.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter weak: The weak handle identifier.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_weak_resolve(const atg_graph_t* graph, atg_weak_attr_id_t weak, atg_attr_id_t* out_attr);
+/// Copies a weak attribute's value when its target remains alive.
+/// Destroy the copied value only when `out_has_value` is true.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter weak: The weak handle identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Parameter out_has_value: Receives whether a live value was copied.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_weak_get_value(
     atg_graph_t* graph,
     atg_weak_attr_id_t weak,
@@ -290,20 +498,74 @@ atg_status_t atg_weak_get_value(
     bool* out_has_value);
 
 /* Shared contexts & callbacks (caller owns atg_context_t* and releases it via atg_context_destroy). */
+/// Creates a shared graph context owned by the caller.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_ctx: Receives the caller-owned shared context.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_create_shared(atg_graph_t* graph, atg_context_t** out_ctx);
+/// Releases a shared graph context.
+/// The context handle must not be used afterward.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 void atg_context_destroy(atg_context_t* ctx);
+/// Invalidates a shared graph context.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_invalidate(atg_context_t* ctx);
+/// Creates a subgraph associated with a shared context.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter parent: The parent subgraph identifier.
+/// - Parameter out_subgraph: Receives the new subgraph identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_create_subgraph(atg_context_t* ctx, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph);
+/// Installs a callback for updates requested by a context.
+/// The context owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter cb: The callback invoked for matching events.
+/// - Parameter user_ctx: Caller-provided state retained until the callback registration is removed.
+/// - Parameter destroy_ctx: Optional callback that releases `user_ctx` when its registration ends.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_set_update_callback(
     atg_context_t* ctx, atg_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
+/// Installs a callback for attribute invalidation in a context.
+/// The context owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter cb: The callback invoked for matching events.
+/// - Parameter user_ctx: Caller-provided state retained until the callback registration is removed.
+/// - Parameter destroy_ctx: Optional callback that releases `user_ctx` when its registration ends.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_set_invalidation_callback(
     atg_context_t* ctx, atg_attr_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
+/// Marks a context as needing an update.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_set_needs_update(atg_context_t* ctx);
+/// Marks a graph as needing an update.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_set_needs_update(atg_graph_t* graph);
+/// Reads a diagnostic counter from a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter query: The counter to read.
+/// - Parameter out_value: Receives the requested counter value.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_get_counter(const atg_graph_t* graph, atg_counter_query_t query, uint64_t* out_value);
+/// Reads a diagnostic counter from a shared context.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter query: The counter to read.
+/// - Parameter out_value: Receives the requested counter value.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_get_counter(const atg_context_t* ctx, atg_counter_query_t query, uint64_t* out_value);
 
 /* Subgraph observers, deferred invalidation, DAG queries & flag updates. */
+/// Registers an observer for subgraph invalidation.
+/// The graph owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter cb: The callback invoked for matching events.
+/// - Parameter user_ctx: Caller-provided state retained until the callback registration is removed.
+/// - Parameter destroy_ctx: Optional callback that releases `user_ctx` when its registration ends.
+/// - Parameter out_token: Receives a token used to remove the registration.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_add_observer(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -311,29 +573,119 @@ atg_status_t atg_subgraph_add_observer(
     void* user_ctx,
     atg_destroy_ctx_fn destroy_ctx,
     atg_unique_id_t* out_token);
+/// Removes a registered subgraph observer.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter token: The registration token.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_remove_observer(atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_unique_id_t token);
+/// Begins a scope that defers physical subgraph invalidation.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_was_deferring: Receives the previous invalidation deferral state.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_begin_deferring_invalidation(atg_graph_t* graph, bool* out_was_deferring);
+/// Ends a deferral scope and restores its previous state.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter was_deferring: The previous state returned by `atg_graph_begin_deferring_invalidation`.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_end_deferring_invalidation(atg_graph_t* graph, bool was_deferring);
 
+/// Checks whether one subgraph is an ancestor of another.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter ancestor: The possible ancestor subgraph.
+/// - Parameter descendant: The possible descendant subgraph.
+/// - Parameter out_result: Receives the Boolean query result.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_ancestor(
     const atg_graph_t* graph, atg_subgraph_id_t ancestor, atg_subgraph_id_t descendant, bool* out_result);
+/// Counts the parents of a subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter out_count: Receives the number of matching elements.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_parent_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count);
+/// Gets a parent subgraph by index.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter index: The zero-based element index.
+/// - Parameter out_parent: Receives the parent identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_get_parent(
     const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_parent);
+/// Counts the children of a subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter out_count: Receives the number of matching elements.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_child_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count);
+/// Gets a child subgraph and its tag by index.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter index: The zero-based element index.
+/// - Parameter out_child: Receives the child identifier.
+/// - Parameter out_tag: Receives the child edge tag.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_get_child(
     const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t index, atg_subgraph_id_t* out_child, uint8_t* out_tag);
+/// Checks whether a subgraph intersects a flag mask.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter flags: The flags used by this operation.
+/// - Parameter out_result: Receives the Boolean query result.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_intersects(const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result);
+/// Checks whether a subgraph has dirty work for a flag mask.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter flags: The flags used by this operation.
+/// - Parameter out_result: Receives the Boolean query result.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_dirty(const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags, bool* out_result);
+/// Evaluates dirty work in a subgraph for selected flags.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter flags: The flags used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_update(atg_graph_t* graph, atg_subgraph_id_t subgraph, uint8_t flags);
 
 /* Attribute flags, state, invalidation & validation. */
+/// Gets an attribute's flag bits.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter out_flags: Receives the attribute flag bits.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_get_flags(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_flags);
+/// Replaces an attribute's flag bits.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter flags: The flags used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_set_flags(atg_graph_t* graph, atg_attr_id_t attr, uint8_t flags);
+/// Checks whether an attribute currently stores a value.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter out_has_value: Receives whether a live value was copied.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_has_value(const atg_graph_t* graph, atg_attr_id_t attr, bool* out_has_value);
+/// Gets the encoded value state of an attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter out_state: Receives the encoded value state.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state);
+/// Invalidates an attribute's cached value so it can be recomputed.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
+/// Invalidates cached values across the graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph);
+/// Checks whether an attribute handle remains valid.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr);
 
 /* =========================================================================
@@ -341,21 +693,28 @@ atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr);
  * Description/Search/ArchiveJSON, and TCP DebugServer
  * ========================================================================= */
 
+/// Identifier of a recorded tree element.
 typedef uint64_t atg_tree_elem_id_t;
+/// Identifier of a registered named trace event.
 typedef uint32_t atg_named_event_id_t;
+/// Bit mask selecting trace event kinds.
 typedef uint32_t atg_trace_mask_t;
 
 #define ATG_TRACE_MASK_ALL (~(atg_trace_mask_t)0u)
 
 /* Heap-allocated UTF-8 string owned by the caller; release via atg_string_free. */
+/// Caller-owned UTF-8 string returned by the ABI; release it with `atg_string_free`.
 typedef struct atg_string_t {
     char* data;
     size_t len;
 } atg_string_t;
 
+/// Releases a string allocated by the C ABI.
+/// - Parameter str: The caller-owned string returned by the C ABI.
 void atg_string_free(atg_string_t str);
 
 /* Tracing. */
+/// Kinds of events emitted to graph trace callbacks.
 typedef enum atg_trace_event_kind_t {
     ATG_TRACE_BEGIN_UPDATE = 0,
     ATG_TRACE_END_UPDATE = 1,
@@ -379,6 +738,7 @@ typedef enum atg_trace_event_kind_t {
     ATG_TRACE_BEGIN_UPDATE_SUBGRAPH = 19
 } atg_trace_event_kind_t;
 
+/// Borrowed event record valid only while its trace callback runs.
 typedef struct atg_trace_event_t {
     uint64_t timestamp_ns;
     atg_trace_event_kind_t kind;
@@ -389,8 +749,20 @@ typedef struct atg_trace_event_t {
     const char* name; /* Borrowed UTF-8 string valid only during the callback. */
 } atg_trace_event_t;
 
+/// Callback that receives a borrowed trace event and caller context.
+/// - Parameter event: An event record valid only during this call.
+/// - Parameter user_ctx: The state supplied during trace registration.
 typedef void (*atg_trace_cb_fn)(const atg_trace_event_t* event, void* user_ctx);
 
+/// Registers a trace callback for selected graph events.
+/// The graph owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter cb: The callback invoked for matching events.
+/// - Parameter user_ctx: Caller-provided state retained until the callback registration is removed.
+/// - Parameter destroy_ctx: Optional callback that releases `user_ctx` when its registration ends.
+/// - Parameter mask: The trace event mask.
+/// - Parameter out_token: Receives a token used to remove the registration.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_add(
     atg_graph_t* graph,
     atg_trace_cb_fn cb,
@@ -398,30 +770,96 @@ atg_status_t atg_trace_add(
     atg_destroy_ctx_fn destroy_ctx,
     atg_trace_mask_t mask,
     atg_unique_id_t* out_token);
+/// Removes a trace callback registration.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter token: The registration token.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_remove(atg_graph_t* graph, atg_unique_id_t token);
+/// Prepares a registered trace for event delivery.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter token: The registration token.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_prepare(atg_graph_t* graph, atg_unique_id_t token);
+/// Registers an event name for later trace records.
+/// - Parameter subsystem: The event subsystem name.
+/// - Parameter name: The event name or output path.
+/// - Parameter out_event_id: Receives the registered event identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_register_named_event(
     const char* subsystem, const char* name, atg_named_event_id_t* out_event_id);
+/// Records an occurrence of a registered named event.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter event_id: The registered event identifier.
+/// - Parameter subject: The identifier associated with the event.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_record_named_event(
     atg_graph_t* graph, atg_named_event_id_t event_id, uint64_t subject);
+/// Records a custom named event on a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter name: The event name or output path.
+/// - Parameter subject: The identifier associated with the event.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_record_custom_event(
     atg_graph_t* graph, const char* name, uint64_t subject);
 
 /* Profiling. */
+/// Starts profiling a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_start(atg_graph_t* graph);
+/// Stops profiling a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_stop(atg_graph_t* graph);
+/// Checks whether profiling is active for a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_enabled: Receives whether the feature is enabled.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_is_enabled(const atg_graph_t* graph, bool* out_enabled);
+/// Clears profile measurements for a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_reset(atg_graph_t* graph);
+/// Starts process-wide graph profiling.
 void atg_profile_start_global(void);
+/// Stops process-wide graph profiling.
 void atg_profile_stop_global(void);
+/// Checks whether process-wide profiling is active.
+/// - Returns: Whether the queried condition is true.
 bool atg_profile_is_global_enabled(void);
+/// Clears process-wide profile measurements.
 void atg_profile_reset_global(void);
+/// Adds a named mark to a graph profile.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter label: The mark label.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_mark(atg_graph_t* graph, const char* label);
+/// Gets the numbers of profiled attributes and marks.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_attr_count: Receives the number of profiled attributes.
+/// - Parameter out_mark_count: Receives the number of profile marks.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_get_counts(const atg_graph_t* graph, size_t* out_attr_count, size_t* out_mark_count);
 
 /* Subgraph tree recording. */
+/// Enables or disables tree recording for a graph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter enabled: Whether to enable the feature.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_set_should_record_tree(atg_graph_t* graph, bool enabled);
+/// Checks whether tree recording is enabled.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_enabled: Receives whether the feature is enabled.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_should_record_tree(const atg_graph_t* graph, bool* out_enabled);
+/// Begins a recorded tree element in a subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter value_attr: The attribute represented by the tree element.
+/// - Parameter type_name: The value type name.
+/// - Parameter flags: The flags used by this operation.
+/// - Parameter out_elem: Receives the tree element identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_tree_begin_element(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -429,7 +867,19 @@ atg_status_t atg_tree_begin_element(
     const char* type_name,
     uint32_t flags,
     atg_tree_elem_id_t* out_elem);
+/// Ends the current recorded tree element in a subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_tree_end_element(atg_graph_t* graph, atg_subgraph_id_t subgraph);
+/// Attaches an attribute value to the current tree element.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter key: The key for the recorded value.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter type_name: The value type name.
+/// - Parameter flags: The flags used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_tree_add_value(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -437,18 +887,43 @@ atg_status_t atg_tree_add_value(
     atg_attr_id_t attr,
     const char* type_name,
     uint32_t flags);
+/// Gets the recorded root tree element for a subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter out_elem: Receives the tree element identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_tree_get_root(const atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_tree_elem_id_t* out_elem);
 
 /* Description, search & JSON archive. */
+/// Available graph description output formats.
 typedef enum atg_description_format_t {
     ATG_DESC_TEXT = 0,
     ATG_DESC_DOT = 1,
     ATG_DESC_JSON = 2
 } atg_description_format_t;
 
+/// Copies a graph description in text, DOT, or JSON format.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter format: The requested description format.
+/// - Parameter out_str: Receives a caller-owned UTF-8 string; release it with `atg_string_free`.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_copy_description(
     const atg_graph_t* graph, atg_description_format_t format, atg_string_t* out_str);
+/// Writes a graph archive to a JSON file.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter path: The destination file path.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_archive_json(const atg_graph_t* graph, const char* path);
+/// Searches graph attributes matching the supplied filters.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph_filter: The subgraph to search, or zero for all subgraphs.
+/// - Parameter flags_mask: The attribute flag mask to match.
+/// - Parameter only_dirty: Whether to include only dirty attributes.
+/// - Parameter only_with_value: Whether to include only attributes with values.
+/// - Parameter out_attrs: Caller storage for up to `capacity` matching attribute identifiers.
+/// - Parameter capacity: The number of entries available in `out_attrs`.
+/// - Parameter out_total_count: Receives the total number of matches, even when `capacity` is smaller.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_search(
     const atg_graph_t* graph,
     atg_subgraph_id_t subgraph_filter,
@@ -460,26 +935,59 @@ atg_status_t atg_graph_search(
     size_t* out_total_count);
 
 /* Cross-platform TCP DebugServer. */
+/// Access mode for the process-wide TCP debug server.
 typedef enum atg_debug_server_mode_t {
     ATG_DEBUG_SERVER_NONE = 0,
     ATG_DEBUG_SERVER_LOCAL = 1,
     ATG_DEBUG_SERVER_NETWORK = 2
 } atg_debug_server_mode_t;
 
+/// Starts the process-wide TCP debug server.
+/// - Parameter mode: The debug server access mode.
+/// - Parameter port: The requested port; zero lets the system choose one.
+/// - Parameter out_started: Receives whether a server was started.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_debug_server_start(atg_debug_server_mode_t mode, uint16_t port, bool* out_started);
+/// Stops the process-wide TCP debug server.
 void atg_debug_server_stop(void);
+/// Checks whether the TCP debug server is running.
+/// - Returns: Whether the queried condition is true.
 bool atg_debug_server_is_running(void);
+/// Gets the port used by the TCP debug server.
+/// - Returns: The active TCP port, or zero when unavailable.
 uint16_t atg_debug_server_port(void);
+/// Copies the debug server URL into caller-owned storage.
+/// - Parameter out_url: Receives a caller-owned URL string; release it with `atg_string_free`.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_debug_server_copy_url(atg_string_t* out_url);
+/// Handles pending debug server requests for a bounded interval.
+/// - Parameter timeout_ms: The maximum polling time in milliseconds.
+/// - Parameter out_handled: Receives the number of handled requests.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled);
 
 /* =========================================================================
  * Block 4 Functions (ABI 1.3): Cooperative Cancellation & Cached Attributes
  * ========================================================================= */
 
+/// Requests cooperative cancellation of the active rule evaluation.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_cancel_update(atg_eval_ctx_t* ctx);
+/// Checks whether the active evaluation was cancelled.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter out_cancelled: Receives whether the current evaluation was cancelled.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_was_cancelled(const atg_eval_ctx_t* ctx, bool* out_cancelled);
 
+/// Finds or creates a cached rule attribute for a key.
+/// The cache is owned by the graph and scoped to the supplied subgraph.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter key_hash: The stable cache key hash.
+/// - Parameter desc: The descriptor defining the value or rule.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_read_cached(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,
@@ -487,6 +995,14 @@ atg_status_t atg_attr_read_cached(
     const atg_rule_desc_t* desc,
     atg_attr_id_t* out_attr);
 
+/// Looks up a cached rule attribute without creating it.
+/// A zero result means the cache has no matching attribute.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter key_hash: The stable cache key hash.
+/// - Parameter value_type: The registered value type.
+/// - Parameter out_attr: Receives the resulting attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_read_cached_if_exists(
     atg_graph_t* graph,
     atg_subgraph_id_t subgraph,

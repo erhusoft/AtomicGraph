@@ -1,10 +1,18 @@
+//  AtomicGraph
+//  TypeBridge.swift
+//  Created by erhusoft on 2026-12-13.
+
 import CAtomicGraph
 
 /// Comparison mode matching native AttributeGraph (`0..3`).
 public enum ComparisonMode: UInt32, Sendable {
+    /// Compares the raw bytes of stored values.
     case bitwise = 0
+    /// Uses language equality for non-POD values and byte equality for POD values.
     case indirect = 1
+    /// Uses language equality except for POD values, which use byte equality.
     case equatableUnlessPOD = 2
+    /// Uses language equality when available, otherwise byte equality.
     case equatableAlways = 3
 
     var cMode: atg_compare_mode_t {
@@ -14,7 +22,9 @@ public enum ComparisonMode: UInt32, Sendable {
 
 /// Value comparison policy for attributes.
 public enum ValuePolicy: Sendable {
+    /// Uses the specified comparison mode for propagation cuts.
     case comparison(ComparisonMode)
+    /// Uses language equality for non-POD values and byte equality for POD values.
     case viewValue
 
     var cMode: atg_compare_mode_t {

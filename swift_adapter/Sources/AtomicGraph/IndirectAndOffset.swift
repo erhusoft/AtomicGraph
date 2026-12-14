@@ -1,13 +1,23 @@
+//  AtomicGraph
+//  IndirectAndOffset.swift
+//  Created by erhusoft on 2026-12-13.
+
 import CAtomicGraph
 
 /// Byte offset from `Root` to `Member` for `Attribute[offset:]`.
 public struct PointerOffset<Root, Member>: Sendable {
+    /// The byte distance from a root value to the projected member.
     public let byteOffset: Int
 
+    /// Creates an offset descriptor for a known layout.
+    /// - Parameter byteOffset: The member offset in bytes.
     public init(byteOffset: Int) {
         self.byteOffset = byteOffset
     }
 
+    /// This overload is unavailable and traps; use `init(byteOffset:)` with a known layout.
+    /// - Parameter keyPath: An unused member accessor.
+    /// - Returns: Never returns.
     public static func of(_ keyPath: (inout Root) -> Member) -> PointerOffset<Root, Member> {
         let base = UnsafeMutablePointer<Root>.allocate(capacity: 1)
         defer { base.deallocate() }
@@ -15,6 +25,10 @@ public struct PointerOffset<Root, Member>: Sendable {
         fatalError("Use MemoryLayout<Root>.offset(of:) or PointerOffset(byteOffset:)")
     }
 
+    /// Computes the byte offset of a member relative to a root address.
+    /// - Parameter member: A member stored inside the value addressed by `root`.
+    /// - Parameter root: The address of the containing root value.
+    /// - Returns: The offset descriptor for the member.
     public static func of(_ member: inout Member, in root: UnsafePointer<Root>) -> PointerOffset<Root, Member> {
         let dist = UnsafeRawPointer(bitPattern: Int(bitPattern: withUnsafePointer(to: &member) { UnsafeRawPointer($0) }))! - UnsafeRawPointer(root)
         return PointerOffset(byteOffset: dist)
@@ -23,12 +37,18 @@ public struct PointerOffset<Root, Member>: Sendable {
 
 /// Mutable indirect attribute whose source can be redirected dynamically.
 public struct IndirectAttribute<Value>: Hashable {
+    /// The graph that owns this handle.
     public let graph: Graph
+    /// The indirect attribute identifier within `graph`.
     public let id: atg_attr_id_t
 
+    /// Returns this indirect attribute as a type-erased handle.
     public var identifier: AnyAttribute { AnyAttribute(rawValue: id) }
+    /// Returns a typed handle that reads through the current indirect source.
     public var projectedValue: Attribute<Value> { Attribute(graph: graph, id: id) }
 
+    /// Creates an indirect attribute that initially forwards to a source.
+    /// - Parameter source: The initial source attribute. The new node belongs to the current subgraph or graph root.
     public init(source: Attribute<Value>) {
         let sg = Subgraph.current ?? source.graph.rootSubgraph
         var out: atg_attr_id_t = 0
@@ -37,6 +57,7 @@ public struct IndirectAttribute<Value>: Hashable {
         self.id = out
     }
 
+    /// Gets or redirects the source attribute; a new source changes future reads and dependencies.
     public var source: Attribute<Value> {
         get {
             var src: atg_attr_id_t = 0
@@ -48,10 +69,12 @@ public struct IndirectAttribute<Value>: Hashable {
         }
     }
 
+    /// Clears the current source of the indirect attribute.
     public func resetSource() {
         atgCheck(atg_indirect_reset_source(graph.handle, id))
     }
 
+    /// Gets or sets an additional dependency; `nil` removes that dependency.
     public var dependency: AnyAttribute? {
         get {
             var dep: atg_attr_id_t = 0
@@ -63,10 +86,16 @@ public struct IndirectAttribute<Value>: Hashable {
         }
     }
 
+    /// Compares indirect handles by graph identity and identifier.
+    /// - Parameter lhs: The first indirect handle.
+    /// - Parameter rhs: The second indirect handle.
+    /// - Returns: Whether both handles identify the same indirect attribute.
     public static func == (lhs: IndirectAttribute<Value>, rhs: IndirectAttribute<Value>) -> Bool {
         lhs.graph === rhs.graph && lhs.id == rhs.id
     }
 
+    /// Hashes the graph identity and handle identifier.
+    /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(ObjectIdentifier(graph))
         hasher.combine(id)
@@ -75,9 +104,13 @@ public struct IndirectAttribute<Value>: Hashable {
 
 /// Weak reference to an `Attribute<Value>` that becomes `nil` when its subgraph or terminal source dies.
 public struct WeakAttribute<Value>: Hashable {
+    /// The graph that owns this handle.
     public let graph: Graph
+    /// The weak-reference identifier within `graph`.
     public let weakId: atg_weak_attr_id_t
 
+    /// Creates a weak reference that does not keep its target subgraph alive.
+    /// - Parameter attribute: The attribute to reference weakly.
     public init(_ attribute: Attribute<Value>) {
         var out: atg_weak_attr_id_t = 0
         atgCheck(atg_weak_create(attribute.graph.handle, attribute.id, &out))
@@ -85,6 +118,7 @@ public struct WeakAttribute<Value>: Hashable {
         self.weakId = out
     }
 
+    /// Returns a copied value, or `nil` after the target or terminal source is invalidated.
     public var wrappedValue: Value? {
         let tid = graph.typeID(for: Value.self)
         let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
@@ -99,18 +133,26 @@ public struct WeakAttribute<Value>: Hashable {
         return nil
     }
 
+    /// An alias for `wrappedValue`.
     public var value: Value? { wrappedValue }
 
+    /// Resolves the weak reference to a live attribute, or returns `nil`.
     public var attribute: Attribute<Value>? {
         var resolved: atg_attr_id_t = 0
         atgCheck(atg_weak_resolve(graph.handle, weakId, &resolved))
         return resolved != 0 ? Attribute(graph: graph, id: resolved) : nil
     }
 
+    /// Compares weak handles by graph identity and weak identifier.
+    /// - Parameter lhs: The first weak handle.
+    /// - Parameter rhs: The second weak handle.
+    /// - Returns: Whether both handles identify the same weak reference.
     public static func == (lhs: WeakAttribute<Value>, rhs: WeakAttribute<Value>) -> Bool {
         lhs.graph === rhs.graph && lhs.weakId == rhs.weakId
     }
 
+    /// Hashes the graph identity and handle identifier.
+    /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(ObjectIdentifier(graph))
         hasher.combine(weakId)
@@ -118,6 +160,9 @@ public struct WeakAttribute<Value>: Hashable {
 }
 
 extension Attribute {
+    /// Creates an indirect attribute that initially points to this attribute.
+    /// - Parameter size: The logical value size used by the indirect node.
+    /// - Returns: A typed handle to the new indirect attribute.
     public func createIndirect(size: Int = MemoryLayout<Value>.size) -> Attribute<Value> {
         let sg = Subgraph.current ?? graph.rootSubgraph
         var out: atg_attr_id_t = 0
@@ -125,6 +170,11 @@ extension Attribute {
         return Attribute(graph: graph, id: out)
     }
 
+    /// Creates a field projection at a raw byte offset without checking the source layout.
+    /// - Parameter byteOffset: The byte offset of the projected member.
+    /// - Parameter as: The projected member type.
+    /// - Parameter policy: The comparison policy for projected values.
+    /// - Returns: A typed attribute for the projected field.
     public func unsafeOffset<Member>(at byteOffset: Int,
                                      as _: Member.Type = Member.self,
                                      policy: ValuePolicy = .comparison(.bitwise)) -> Attribute<Member> {
@@ -135,6 +185,9 @@ extension Attribute {
         return Attribute<Member>(graph: graph, id: out)
     }
 
+    /// Reinterprets this handle with another static value type without runtime validation.
+    /// - Parameter to: The requested value type.
+    /// - Returns: The same graph node as a differently typed handle.
     public func unsafeCast<T>(to _: T.Type) -> Attribute<T> {
         Attribute<T>(graph: graph, id: id)
     }
