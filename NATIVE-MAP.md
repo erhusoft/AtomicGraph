@@ -48,3 +48,4 @@
 | AGAttributeValidate / AGGraphMutateAttribute | src/subgraphs/graph.cpp — atg::Graph::validate / mutateBody | ported: validation of live handles and body mutation with propagation and trace |
 | AGGraphPrepareTrace / NamedEvent / .ag-trace / Global Profiling | src/tracing/trace.h, src/tracing/trace.cpp — atg::Graph::prepareTrace / registerNamedEvent / writeTraceFile / startGlobalProfiling / markProfile | ported: snapshot replay, event masks, per-subsystem registration, `.ag-trace` file, global profiling and marks |
 | AGDebugServerStart / Stop / CopyURL / Run | src/debug/server.h, src/debug/server.cpp — atg::DebugServer::start / stop / url / poll | ported: cross-platform (POSIX / WinSock) non-blocking TCP server |
+| AGGraphGetValue (C ABI external read) | src/subgraphs/graph.h, src/subgraphs/graph.cpp — atg::Graph::prepareExternalRead | C ABI helper: drains pending context `updateCallbacks` and calls `prefetchValue` on external `atg_attr_get_value` reads |
