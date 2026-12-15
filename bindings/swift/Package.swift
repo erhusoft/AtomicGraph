@@ -2,11 +2,29 @@
 import Foundation
 import PackageDescription
 
+#if os(Windows)
+let libAtgFilename = "atg.lib"
+#else
+let libAtgFilename = "libatg.a"
+#endif
+
 let libAtgPath = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
-    .appendingPathComponent("../../build-release/libatg.a")
+    .appendingPathComponent("../../build-release/\(libAtgFilename)")
     .standardized
     .path
+
+#if os(Windows)
+let platformLinkerSettings: [LinkerSetting] = [
+    .unsafeFlags([libAtgPath]),
+    .linkedLibrary("Ws2_32"),
+]
+#else
+let platformLinkerSettings: [LinkerSetting] = [
+    .unsafeFlags([libAtgPath]),
+    .linkedLibrary("c++"),
+]
+#endif
 
 let package = Package(
     name: "AtomicGraph",
@@ -22,10 +40,7 @@ let package = Package(
         .target(
             name: "AtomicGraph",
             dependencies: ["CAtomicGraph"],
-            linkerSettings: [
-                .unsafeFlags([libAtgPath]),
-                .linkedLibrary("c++"),
-            ]
+            linkerSettings: platformLinkerSettings
         ),
         .testTarget(
             name: "AtomicGraphTests",

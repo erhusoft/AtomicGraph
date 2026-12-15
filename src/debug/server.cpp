@@ -27,8 +27,14 @@ void setNonBlocking(SocketHandle fd) {
     u_long mode = 1;
     ioctlsocket(fd, FIONBIO, &mode);
 }
-int pollSockets(WSAPOLLFD* fds, unsigned long count, int timeoutMs) {
-    return WSAPoll(fds, count, timeoutMs);
+int pollSockets(WSAPOLLFD* fds, std::size_t count, int timeoutMs) {
+    return WSAPoll(fds, static_cast<unsigned long>(count), timeoutMs);
+}
+int recvBytes(SocketHandle fd, char* buf, std::size_t len) {
+    return ::recv(fd, buf, static_cast<int>(len), 0);
+}
+int sendBytes(SocketHandle fd, const char* buf, std::size_t len) {
+    return ::send(fd, buf, static_cast<int>(len), 0);
 }
 using PollFd = WSAPOLLFD;
 } // namespace
@@ -47,8 +53,14 @@ void setNonBlocking(SocketHandle fd) {
     int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
-int pollSockets(pollfd* fds, nfds_t count, int timeoutMs) {
-    return ::poll(fds, count, timeoutMs);
+int pollSockets(pollfd* fds, std::size_t count, int timeoutMs) {
+    return ::poll(fds, static_cast<nfds_t>(count), timeoutMs);
+}
+ssize_t recvBytes(SocketHandle fd, char* buf, std::size_t len) {
+    return ::recv(fd, buf, len, 0);
+}
+ssize_t sendBytes(SocketHandle fd, const char* buf, std::size_t len) {
+    return ::send(fd, buf, len, 0);
 }
 using PollFd = pollfd;
 } // namespace
@@ -174,7 +186,7 @@ std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
     fds.push_back(PollFd{s.listenFd, POLLIN, 0});
     for (auto c : s.clients) fds.push_back(PollFd{c, POLLIN, 0});
 
-    int ready = pollSockets(fds.data(), static_cast<decltype(fds.size())>(fds.size()), static_cast<int>(timeoutMs));
+    int ready = pollSockets(fds.data(), fds.size(), static_cast<int>(timeoutMs));
     if (ready <= 0) return 0;
 
     std::size_t handled = 0;
@@ -193,7 +205,7 @@ std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
     for (std::size_t i = 1; i < fds.size(); ++i) {
         if ((fds[i].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
         std::array<char, 256> buf{};
-        auto n = ::recv(fds[i].fd, buf.data(), buf.size() - 1, 0);
+        auto n = recvBytes(fds[i].fd, buf.data(), buf.size() - 1);
         if (n <= 0) {
             closed.push_back(fds[i].fd);
             ++handled;
@@ -203,7 +215,7 @@ std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
         std::string reply = "OK\n";
         if (cmd.rfind("PING", 0) == 0) reply = "PONG\n";
         else if (cmd.rfind("INFO", 0) == 0) reply = "AtomicGraph\n";
-        (void)::send(fds[i].fd, reply.data(), reply.size(), 0);
+        (void)sendBytes(fds[i].fd, reply.data(), reply.size());
         ++handled;
     }
 

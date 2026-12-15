@@ -1,6 +1,7 @@
 #include "atomicgraph/atg_c.h"
 #include <stdalign.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,11 +137,21 @@ static void tracked_destroy(void* ptr, void* raw) {
     C_CHECK(state->live >= 0);
 }
 
+#ifdef _MSC_VER
+typedef union atg_max_align_t {
+    long long ll;
+    long double ld;
+    void* p;
+} atg_max_align_t;
+#else
+typedef max_align_t atg_max_align_t;
+#endif
+
 static void test_small_and_overaligned_value_lifetimes(void) {
     const size_t sizes[] = {sizeof(small_tracked_t), sizeof(large_tracked_t)};
     const size_t aligns[] = {alignof(small_tracked_t), alignof(large_tracked_t)};
-    C_CHECK(sizes[0] <= 32 && aligns[0] <= alignof(max_align_t));
-    C_CHECK(sizes[1] > 32 && aligns[1] > alignof(max_align_t));
+    C_CHECK(sizes[0] <= 32 && aligns[0] <= alignof(atg_max_align_t));
+    C_CHECK(sizes[1] > 32 && aligns[1] > alignof(atg_max_align_t));
 
     for (int index = 0; index < 2; index++) {
         tracked_storage_t state = {.size = sizes[index], .align = aligns[index]};

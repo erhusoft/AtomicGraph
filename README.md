@@ -45,6 +45,47 @@ commands and their full output to `build/evidence/final.log`,
 UBSan is configured without recovery: any diagnostic fails the test.
 CMake was not installed; it was installed with `brew install cmake`.
 
+### Windows (ARM64 / x64: Clang, MSVC & Swift)
+
+From a Visual Studio Developer Command Prompt (e.g., `vcvarsarm64.bat` or `vcvars64.bat`) with Ninja:
+
+```bat
+:: Clang (Debug / Release / UBSan)
+cmake -S . -B build-win-clang-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build-win-clang-debug -j 4
+ctest --test-dir build-win-clang-debug --output-on-failure
+
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build-release -j 4
+ctest --test-dir build-release --output-on-failure
+build-release\atg_bench.exe
+
+cmake -S . -B build-win-clang-ubsan-mt -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DATG_SANITIZER=undefined
+cmake --build build-win-clang-ubsan-mt -j 4
+ctest --test-dir build-win-clang-ubsan-mt --output-on-failure
+
+:: MSVC (Debug / Release / ASan)
+cmake -S . -B build-win-msvc-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+cmake --build build-win-msvc-debug -j 4
+ctest --test-dir build-win-msvc-debug --output-on-failure
+
+cmake -S . -B build-win-msvc-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+cmake --build build-win-msvc-release -j 4
+ctest --test-dir build-win-msvc-release --output-on-failure
+build-win-msvc-release\atg_bench.exe
+
+cmake -S . -B build-win-msvc-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DATG_SANITIZER=address
+cmake --build build-win-msvc-asan -j 4
+ctest --test-dir build-win-msvc-asan --output-on-failure
+```
+
+For the Swift adapter on Windows (after building `build-release\atg.lib`):
+
+```bat
+cd bindings\swift
+swift test --build-system native -c release
+```
+
 ## Usage and ownership
 
 ```cpp
@@ -170,22 +211,22 @@ The initial and behavioral failures were shown in the conversation.
 | Milestone 3. SoA storage and performance | done | `NodeTable` slab+SoA, `O(1)` `NodeCache`/`Zone`, `Release` benchmarks | 15/15, 15/15, 15/15, 15/15 (`Release`) | 2 |
 | Milestone 4. Tracing, Tree, Debug and `///` docs | done | `Trace`/`ProfileSnapshot`, `TreeElement`, `description`/`dot`/`json`, `///` docs | 16/16, 16/16, 16/16, 16/16 (`Release`) | 5 |
 
-### `Release` benchmarks (`-O3`, macOS arm64)
+### `Release` benchmarks (`-O3`, macOS arm64 & Windows ARM64)
 
-Median via `./build-release/atg_bench`:
+Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` (Windows ARM64):
 
-| Workload | `AtomicGraph` C++20 |
-|---|---:|
-| `create-inputs-rules` | 15.49 ms |
-| `fan-out` | 68.02 ms |
-| `equal-write-cut` | 52.61 ms |
-| `hot-chain` | 75.67 ms |
-| `subgraph-churn` | 68.22 ms |
-| `hot-read-input` | **44.99 ms (4.50 ns/read)** |
-| `hot-read-rule` | **44.69 ms (4.47 ns/read)** |
-| `fan-in` | **80.47 ms** |
-| `diamond-layers` | 69.52 ms |
-| `cold-read-moderate` | 2.34 ms |
+| Workload | macOS arm64 (Apple Clang) | Windows ARM64 (Clang 21) | Windows ARM64 (MSVC 19.51) |
+|---|---:|---:|---:|
+| `create-inputs-rules` | 15.49 ms | 100.19 ms | 71.42 ms |
+| `fan-out` | 68.02 ms | 255.55 ms | 157.87 ms |
+| `equal-write-cut` | 52.61 ms | 188.85 ms | 132.78 ms |
+| `hot-chain` | 75.67 ms | 297.67 ms | 194.65 ms |
+| `subgraph-churn` | 68.22 ms | 160.18 ms | 173.66 ms |
+| `hot-read-input` | **44.99 ms (4.50 ns/read)** | 64.33 ms (6.43 ns/read) | 65.16 ms (6.52 ns/read) |
+| `hot-read-rule` | **44.69 ms (4.47 ns/read)** | 58.95 ms (5.90 ns/read) | 74.44 ms (7.44 ns/read) |
+| `fan-in` | **80.47 ms** | 132.70 ms | 179.84 ms |
+| `diamond-layers` | 69.52 ms | 231.82 ms | 133.76 ms |
+| `cold-read-moderate` | 2.34 ms | 5.87 ms | 5.55 ms |
 
 ## Parity with Apple Native
 
@@ -348,7 +389,8 @@ AtomicGraph/
 
 ## Limits of what was verified
 
-Verified on macOS arm64, Apple Clang, in Debug, ASan, UBSan and Release (`-O3`) configurations,
-with 25/25 suites passing in each configuration and 10/10 Swift tests.
-The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift
-`Comparison`/reflection remain outside the current scope.
+Verified on:
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan and Release (`-O3`), with **25/25 CTest** in each configuration and **10/10 Swift tests**.
+- **Windows ARM64** (Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration and **10/10 Swift tests**.
+
+The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift `Comparison`/reflection remain outside the current scope.

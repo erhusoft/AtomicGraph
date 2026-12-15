@@ -229,7 +229,7 @@ extension Graph {
     /// - Returns: The current counter value.
     public func counter(for query: CounterQueryType) -> UInt64 {
         var out: UInt64 = 0
-        atgCheck(atg_graph_get_counter(handle, atg_counter_query_t(rawValue: query.rawValue), &out))
+        atgCheck(atg_graph_get_counter(handle, atg_counter_query_t(rawValue: .init(query.rawValue)), &out))
         return out
     }
 

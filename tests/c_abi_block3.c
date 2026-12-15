@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #define C_CHECK(cond)                                                          \
     do {                                                                       \
@@ -147,7 +153,15 @@ int main(void) {
     atg_string_free(dot);
     atg_string_free(jsn);
 
-    const char* json_path = "/tmp/atg_c_abi_block3.json";
+    char json_path[512];
+#ifdef _WIN32
+    char tmp_dir[MAX_PATH];
+    DWORD tmp_len = GetTempPathA(MAX_PATH, tmp_dir);
+    C_CHECK(tmp_len > 0 && tmp_len < MAX_PATH);
+    snprintf(json_path, sizeof(json_path), "%satg_c_abi_block3.json", tmp_dir);
+#else
+    snprintf(json_path, sizeof(json_path), "/tmp/atg_c_abi_block3.json");
+#endif
     C_CHECK(atg_graph_archive_json(g, json_path) == ATG_OK);
     remove(json_path);
 

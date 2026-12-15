@@ -1,6 +1,7 @@
 #include "rules/context.h"
 #include "tests/check.h"
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -71,7 +72,8 @@ int main() {
         }
         CHECK(sawNamed);
 
-        const std::string tracePath = "/tmp/atg_hito7_test.ag-trace";
+        const auto tmpDir = std::filesystem::temp_directory_path();
+        const std::string tracePath = (tmpDir / "atg_hito7_test.ag-trace").string();
         CHECK(atg::writeTraceFile(tracePath, rec.events()));
         {
             std::ifstream in(tracePath);
@@ -81,7 +83,7 @@ int main() {
         }
         std::remove(tracePath.c_str());
 
-        const std::string jsonPath = "/tmp/atg_hito7_archive.json";
+        const std::string jsonPath = (tmpDir / "atg_hito7_archive.json").string();
         CHECK(g.archiveJSON(jsonPath));
         {
             std::ifstream in(jsonPath);

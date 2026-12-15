@@ -16,7 +16,7 @@ public enum ComparisonMode: UInt32, Sendable {
     case equatableAlways = 3
 
     var cMode: atg_compare_mode_t {
-        atg_compare_mode_t(rawValue: rawValue)
+        atg_compare_mode_t(rawValue: .init(rawValue))
     }
 }
 
