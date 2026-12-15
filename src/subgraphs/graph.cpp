@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  graph.cpp
 //  Created by erhusoft on 2026-12-13.
