@@ -211,11 +211,11 @@ The initial and behavioral failures were shown in the conversation.
 | Milestone 3. SoA storage and performance | done | `NodeTable` slab+SoA, `O(1)` `NodeCache`/`Zone`, `Release` benchmarks | 15/15, 15/15, 15/15, 15/15 (`Release`) | 2 |
 | Milestone 4. Tracing, Tree, Debug and `///` docs | done | `Trace`/`ProfileSnapshot`, `TreeElement`, `description`/`dot`/`json`, `///` docs | 16/16, 16/16, 16/16, 16/16 (`Release`) | 5 |
 
-### `Release` benchmarks (`-O3`, macOS arm64 & Windows ARM64)
+### `Release` benchmarks (`-O3`, macOS arm64 & Windows ARM64 VM)
 
-Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` (Windows ARM64):
+Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows ARM64 virtual machine running under Parallels on a Mac mini M1. The Windows results below are virtualized, not from native Windows ARM64 hardware.
 
-| Workload | macOS arm64 (Apple Clang) | Windows ARM64 (Clang 21) | Windows ARM64 (MSVC 19.51) |
+| Workload | macOS arm64 (Apple Clang) | Windows ARM64 VM (Clang 21) | Windows ARM64 VM (MSVC 19.51) |
 |---|---:|---:|---:|
 | `create-inputs-rules` | 15.49 ms | 100.19 ms | 71.42 ms |
 | `fan-out` | 68.02 ms | 255.55 ms | 157.87 ms |
@@ -393,6 +393,6 @@ AtomicGraph/
 
 Verified on:
 - **macOS arm64** (Apple Clang): Debug, ASan, UBSan and Release (`-O3`), with **25/25 CTest** in each configuration and **10/10 Swift tests**.
-- **Windows ARM64** (Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration and **10/10 Swift tests**.
+- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift `Comparison`/reflection remain outside the current scope.
