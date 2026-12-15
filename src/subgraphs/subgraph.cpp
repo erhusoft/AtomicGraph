@@ -96,7 +96,7 @@ void Graph::addChild(Id parent, Id child, std::uint8_t tag) {
     }
     if (std::find(c.parents.begin(), c.parents.end(), parent) != c.parents.end())
         throw std::logic_error("Duplicate parent");
-    p.children.emplace_back(child, tag & 3); c.parents.push_back(parent);
+    p.children.emplace_back(child, static_cast<std::uint8_t>(tag & 3)); c.parents.push_back(parent);
     if (!traces_.empty()) emitTrace(TraceEventKind::addChild, parent, child);
     addSummary(parent, c.summary);
     auto dirty = static_cast<std::uint8_t>(c.dirtyOwn | c.dirtyDescendant);
