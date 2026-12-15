@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  edges.cpp
 //  Created by erhusoft on 2026-12-13.

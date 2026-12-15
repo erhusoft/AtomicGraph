@@ -8,6 +8,8 @@
 
 # AtomicGraph
 
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Reactive engine in C++20 with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional parity with Apple's `AttributeGraph` and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
 
 Repository: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)

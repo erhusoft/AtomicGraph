@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  trace.h
 //  Created by erhusoft on 2026-12-13.
