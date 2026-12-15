@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/atomicgraph-banner-dark.jpg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/atomicgraph-banner-light.png">
+    <img alt="AtomicGraph" src="assets/atomicgraph-banner-light.png" width="600">
+  </picture>
+</p>
+
 # AtomicGraph
 
 Reactive engine in C++20 with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional parity with Apple's `AttributeGraph` and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
