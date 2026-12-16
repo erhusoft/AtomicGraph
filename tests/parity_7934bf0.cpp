@@ -49,7 +49,7 @@ int main() {
     }
 
     // 3. Removing the last subgraph observer must keep the 24 B observer slot reserved
-    //    (matching AG::Subgraph::remove_observer 0x1b1a5bcec), so re-adding an observer
+    //    (matching AG::Subgraph::remove_observer), so re-adding an observer
     //    does not allocate a second 24 B block in the subgraph zone.
     {
         atg::Graph g;
@@ -70,7 +70,7 @@ int main() {
         CHECK(r2.start - r1.start == r1.start - r0.start);
     }
 
-    // 4. GraphContext::invalidate() must defer invalidation like AG::Graph::Context::~Context (0x1b1a53084),
+    // 4. GraphContext::invalidate() must defer invalidation like AG::Graph::Context::~Context,
     //    so subgraphs are destroyed in LIFO batch order and observers see sibling subgraphs still alive.
     {
         atg::Graph g;
