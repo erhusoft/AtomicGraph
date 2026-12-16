@@ -4,6 +4,7 @@
 //  Created by erhusoft on 2026-12-13.
 
 #pragma once
+#include <atomic>
 #include "atomicgraph/atg_c.h"
 #include "rules/context.h"
 #include "subgraphs/context.h"
@@ -67,6 +68,8 @@ struct TypeRecord {
     std::size_t size = 0;
     std::size_t align = 1;
     std::uint32_t flags = ATG_TYPE_FLAG_NONE;
+    /// Set while the comparison layout is being built; the adapter clears it from another thread.
+    std::atomic<bool> layoutPending{false};
     std::string name;
     atg_copy_init_fn copy_init = nullptr;
     atg_destroy_value_fn destroy = nullptr;
@@ -93,6 +96,8 @@ struct TypeRecord {
 
     bool valuesEqual(const void* lhs, const void* rhs, atg_compare_mode_t mode) const {
         if (size == 0) return true;
+        // Native compares by bytes while the layout of the type is not ready (`TypeDescriptorCache::fetch` queues it).
+        if (layoutPending.load(std::memory_order_acquire)) return std::memcmp(lhs, rhs, size) == 0;
         switch (mode) {
         case ATG_COMPARE_BITWISE:
             return std::memcmp(lhs, rhs, size) == 0;

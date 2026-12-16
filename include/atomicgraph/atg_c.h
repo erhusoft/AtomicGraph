@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 3u
+#define ATG_ABI_VERSION_MINOR 4u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -117,7 +117,9 @@ typedef enum atg_compare_mode_t {
 /// Flags describing how a registered type stores and compares values.
 enum {
     ATG_TYPE_FLAG_NONE = 0u,
-    ATG_TYPE_FLAG_POD  = 1u << 0
+    ATG_TYPE_FLAG_POD  = 1u << 0,
+    /// The type's comparison layout is not ready yet: values compare by bytes until `atg_type_set_ready`.
+    ATG_TYPE_FLAG_LAYOUT_PENDING = 1u << 1
 };
 
 /// Callback that constructs one value in uninitialized destination storage.
@@ -233,6 +235,13 @@ atg_status_t atg_graph_root_subgraph(const atg_graph_t* graph, atg_subgraph_id_t
 /// - Parameter out_type: Receives the registered type identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, atg_type_id_t* out_type);
+
+/// Marks a type whose comparison layout is now ready, so its own equality applies from the next comparison.
+/// A type registered with `ATG_TYPE_FLAG_LAYOUT_PENDING` compares by bytes (whatever its mode) until this call.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter type: The registered type identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_type_set_ready(atg_graph_t* graph, atg_type_id_t type);
 
 /* Subgraphs. */
 /// Creates a child subgraph in the given graph.
