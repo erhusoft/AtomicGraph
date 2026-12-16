@@ -10,7 +10,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Reactive engine in C++20 with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional parity with Apple's `AttributeGraph` and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
+Independent C++20 reactive engine with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional compatibility and interoperability with software that uses AttributeGraph-like behavior, and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
 
 Repository: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
 
@@ -228,30 +228,9 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 | `diamond-layers` | 69.52 ms | 231.82 ms | 133.76 ms |
 | `cold-read-moderate` | 2.34 ms | 5.87 ms | 5.55 ms |
 
-## Parity with Apple Native
+## Functional interoperability
 
-- **29/29 CTest** in `Debug`, `Release`, `ASan` and `UBSan` on macOS arm64.
-- **0 / 21,000 differences** between Apple Native and `AtomicGraph` C++ in the 7-phase differential probe, and 0 differences again in 7,000 seeds (1,000 per phase) after the dirty-bit fix in `e955e92`. The probe runs with `AG_ASYNC_LAYOUTS=0`, so it does not measure the cold window of native layouts (see below).
-- **15 / 15 real traces** replayed with **0 problems**; **14/15** have the same set of events as Apple Native (`SAME_SET`, no missing and no extra). `transition-1..3` matched after `e955e92`: the engine used to clear the dirty bit of a node whose owner subgraph was being invalidated. `navigation-2` still differs (3 missing and 11 extra events); it also differs in `SwiftAttributeGraph` and the native recordings do not repeat each other in that scenario, so it is treated as not reproducible until a control run proves it. In every recording the number of exactly equal events is lower than the number of events in the same set; the rest differ in order.
-- **10 / 10 Swift tests** passing on the `AtomicGraph` adapter (`bindings/swift/`).
-
-### Known differences from Apple Native
-
-None of these changes a result: values, the rules that run and the writes agree with native in everything measured. They are listed so nobody has to rediscover them.
-
-| Difference | What we know |
-|---|---|
-| **Order of `dirtied` and `edges add` events** | Same set of events, different order, in all 15 replays. Native keeps that order in most runs (it differed between two native runs in 2 of 10 comparisons). The engine appends output edges and visits them from the end, as native does; the replayer evaluates a pending source before it records the read edge, which may explain part of it. Reversing that order in the replayer made the replays worse, so the cause is not closed. It is probably the same case that the Swift prototype tracked as difference #12: native reserves the room of the edge vectors inside the pages of a subgraph, and the enumeration order depends on that layout. The prototype closed part of it and never found the rest (requests larger than 51 inputs or 64 outputs were not modeled). This link is a likely cause, not a demonstrated one. |
-| **Removing an output edge** | Native moves the last output into the freed slot, so the list order changes; the engine keeps the order (`std::erase`). Changing the engine alone did not change the replay order. Not changed yet. |
-| **Counts native does not repeat** | Edges removed when several subgraphs are invalidated together differ between native recordings of the same scenario (`navigation`: 120, 123, 120). The order of `setValue` writes, update callbacks and changed-flag reads also differs between two native runs (6 of 10 comparisons). No parity is possible there. |
-| **`navigation-2`** | 3 missing and 11 extra events; `navigation-1` and `-3` match. It also differs in the Swift prototype. |
-| **Cold window of comparison layouts** | Native builds the layout of a type in the background and compares by bytes until it is ready. The differential probe runs with `AG_ASYNC_LAYOUTS=0`, so this window is not measured. The engine supports it (`ATG_TYPE_FLAG_LAYOUT_PENDING`, `atg_type_set_ready`); no adapter uses it yet. |
-
-Which of these can be matched:
-
-- **Cannot be matched.** The edge counts and the order of writes and callbacks that native does not repeat between its own runs. A number that Apple changes from one run to the next has no value to match; the control run of native against native is the evidence.
-- **Could be matched, at a cost.** The order of `dirtied` and `edges add` events. Native repeats it, so it is decided by how native lays out the edges in its pages. The prototype matched part of it and did not find the rest. It is left as a known difference because the behaviour is the same and only the order of events changes.
-- **Can be modeled.** The cold window of comparison layouts. The engine keeps the state; the adapter of each language decides when a layout is ready. It disappears with `AG_ASYNC_LAYOUTS=0`.
+The maintained CTest suites and Swift adapter tests exercise graph identity, dependency tracking, evaluation, invalidation, value comparison, contexts, offsets, tracing and the public C ABI. They validate AtomicGraph's own documented behavior through synthetic scenarios.
 
 ## Using the C ABI and bindings for other languages
 
@@ -277,27 +256,20 @@ The lifecycle extensions passed 8/8 in all three configurations;
 the current suite contains 29 CTest targets (24 C++ suites and 5 C ABI tests), each with several scenarios.
 The final output line in each configuration is `100% tests passed out of 29`.
 
-The tests adapt scenarios from IdentityTests, ReusedAttributeIdentityTests,
-EdgeVectorPageTests, CacheAndSidePageReservationTests, NativeBodyLayoutTests,
-SubgraphTests, SubgraphDAGTests, SubgraphDirtyUpdateGateTests,
-RuleTests, StatefulRuleTests, ColdChainDepthTests, ReadOptionsTests,
-CancellationTests, InvalidateAllValuesTests, DeferredInvalidationDeliveryTests,
-WriteDuringUpdateTests, NodeCacheAndUpdateCallbackTests, CacheRecyclingTests,
-IndirectTests, OffsetAttributeTests, OffsetReservationSizeTests,
-IndirectOutputEdgeReservationTests and OffsetIndirectEdgeCompareTests.
-The probes and the ABI boundary of those suites are not carried over.
+The suites use synthetic scenarios to test identity, graph updates, invalidation,
+edge tracking, cache reuse, contexts, and indirect and offset attributes.
 Cold chains of 30,000 rules, 10,000 indirects and 20,000 subgraphs are checked.
 
 ## Files and lines
 
-Counts of the current state of the maintained sources (`probes/` and generated
-build artifacts, which are ignored by git, are excluded).
+Counts exclude local probe material and generated build artifacts, which are
+ignored by git.
 
 | File | Lines |
 |---|---:|
-| `.gitignore` | 3 |
+| `.gitignore` | 12 |
 | `CMakeLists.txt` | 67 |
-| `README.md` | 346 |
+| `README.md` | 393 |
 | `bindings/swift/Package.swift` | 35 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 202 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 238 |
@@ -402,7 +374,6 @@ AtomicGraph/
 │   └── subgraphs/  tracing/  tree/
 ├── bindings/swift/
 ├── tests/
-└── probes/
 ```
 
 ## Limits of what was verified
@@ -412,3 +383,9 @@ Verified on:
 - **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 4 newer targets have not been run on Windows) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift `Comparison`/reflection remain outside the current scope.
+
+## Legal & Trademarks
+
+AtomicGraph is an independent open-source implementation designed for functional compatibility, interoperability, and cross-platform portability. It is not affiliated with, endorsed by, or sponsored by Apple Inc.
+
+"Apple" and "AttributeGraph" are trademarks of Apple Inc., registered in the U.S. and other countries.

@@ -11,8 +11,7 @@ ObserverId Graph::onInvalidate(Id id, std::function<void()> callback) {
     auto& sg = subgraph(id);
     if (sg.falling) throw std::logic_error("Falling subgraph");
     if (!sg.hasObserverSlot) {
-        // Keep the 24-byte observer slot reserved until subgraph invalidation,
-        // matching AG::Subgraph::remove_observer.
+        // Keep the observer slot reserved until subgraph invalidation.
         sg.zone.allocate(24, 8);
         sg.hasObserverSlot = true;
     }

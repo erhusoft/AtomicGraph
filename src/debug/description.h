@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <optional>
 namespace atg {
-/// Filter options for ``Graph::findAttributes`` (`SearchOptions` in SwiftAttributeGraph).
+/// Filter options for ``Graph::findAttributes``.
 struct SearchOptions {
     /// If set, only match attributes owned by this subgraph.
     Id subgraph;

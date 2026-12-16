@@ -39,7 +39,7 @@ struct CacheKeyHash {
 };
 /// Tracks a cached node's age and most recent parking order.
 struct CacheEntry { Id node; std::uint8_t age; std::uint64_t parkedAt; };
-/// Per-subgraph attribute cache with `O(1)` park/remove and FIFO aging/recycling (`AG::NodeCache`).
+/// Per-subgraph attribute cache with `O(1)` park/remove and FIFO aging/recycling.
 class NodeCache {
     std::unordered_map<CacheKey, CacheEntry, CacheKeyHash> entries_;
     std::unordered_map<std::uint64_t, CacheKey> nodeToKey_;

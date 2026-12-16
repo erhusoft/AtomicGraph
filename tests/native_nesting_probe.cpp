@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
             int first, result;
             if (mode == "recursive") {
                 // Test-only synchronous reads deliberately nest Graph::value updates.
-                // The normal native rule API uses co_await instead.
+                // The normal rule API uses co_await instead.
                 auto read = [&](atg::Attribute<int> attr) {
                     struct ReadGuard {
                         int& count;

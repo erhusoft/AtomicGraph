@@ -1,6 +1,6 @@
 #include "pages/zone.h"
 #include "tests/check.h"
-// Adapted from EdgeVectorPageTests and CacheAndSidePageReservationTests.
+// Exercises page allocation, side-page reservations, and reuse.
 int main() {
     using atg::Zone;
     std::uint32_t first;

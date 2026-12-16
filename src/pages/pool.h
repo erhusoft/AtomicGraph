@@ -10,7 +10,7 @@
 namespace atg {
 /// Process-wide page-number reservation pool shared across graphs on the engine thread.
 ///
-/// Reuses the lowest-numbered freed page first (`AG::data::zone` page table behavior).
+/// Reuses the lowest-numbered freed page first.
 class PagePool {
     std::uint32_t next_ = 1;
     std::set<std::uint32_t> free_;

@@ -26,7 +26,7 @@ struct Block {
     std::uint64_t offset() const { return std::uint64_t(page) * 512 + start; }
 };
 
-/// Subgraph-owned page reservation allocator modeling `AG::data::zone`.
+/// Subgraph-owned page reservation allocator.
 ///
 /// Uses 512-byte pages with 24-byte headers, side-page reservations for blocks `>= 257` bytes,
 /// and `O(1)` bucketed exact-size recycling.

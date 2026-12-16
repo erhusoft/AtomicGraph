@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  TypeBridge.swift
 //  Created by erhusoft on 2026-12-13.
 
 import CAtomicGraph
 
-/// Comparison mode matching native AttributeGraph (`0..3`).
+/// Comparison mode values used by the C ABI (`0..3`).
 public enum ComparisonMode: UInt32, Sendable {
     /// Compares the raw bytes of stored values.
     case bitwise = 0

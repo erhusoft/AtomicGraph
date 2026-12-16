@@ -1,6 +1,6 @@
 #include "subgraphs/graph.h"
 #include "tests/check.h"
-// Adapted from IdentityTests, SubgraphDAGTests, EdgeVectorPageTests.
+// Exercises subgraph identity, DAG edges, and child enumeration.
 int main() {
     atg::Graph g;
     auto root = g.root();

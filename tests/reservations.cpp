@@ -1,6 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from EdgeVectorPageTests and NativeBodyLayoutTests.
+// Exercises reservation sizing and edge-vector growth.
 void edgeGrowth(bool separate) {
     atg::Graph g;
     auto readerOwner = g.makeSubgraph(), sourceOwner = separate ? g.makeSubgraph() : readerOwner;

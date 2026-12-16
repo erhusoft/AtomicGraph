@@ -108,7 +108,7 @@ int main(void) {
         C_CHECK(atg_attr_set_value(g, pair_in, pair_type, &pB, NULL) == ATG_OK);
         C_CHECK(atg_attr_set_value(g, pair_in, pair_type, &pA2, NULL) == ATG_OK);
 
-        /* Consumer MUST re-evaluate (ec == 2), matching native AttributeGraph and SwiftAttributeGraph. */
+        /* Consumer must re-evaluate after its dependency changes. */
         C_CHECK(atg_attr_get_value(g, consumer, i32_type, &out) == ATG_OK && out == 9);
         C_CHECK(evals == 2);
     }

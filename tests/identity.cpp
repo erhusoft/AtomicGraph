@@ -1,6 +1,6 @@
 #include "identity/id.h"
 #include "tests/check.h"
-// Adapted from IdentityTests and ReusedAttributeIdentityTests.
+// Tests handle identity and stale-generation rejection.
 int main() {
     using atg::Id;
     static_assert(sizeof(Id) == 8);

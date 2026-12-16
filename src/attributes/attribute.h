@@ -52,17 +52,17 @@ template<class T> struct OptionalAttribute {
     constexpr auto operator<=>(const OptionalAttribute&) const = default;
 };
 
-/// State bits of an attribute's value (`AGValueState`).
+/// State bits of an attribute's value.
 enum class ValueState : std::uint8_t {
     /// No state flags set.
     none = 0,
-    /// The value may be out of date because a source changed (`AGValueStateDirty`).
+    /// The value may be out of date because a source changed.
     dirty = 1 << 0,
-    /// The rule is forced to run on its next update (`AGValueStatePending`).
+    /// The rule is forced to run on its next update.
     pending = 1 << 1,
-    /// The attribute currently holds a materialized value (`AGValueStateValueExists`).
+    /// The attribute currently holds a materialized value.
     valueExists = 1 << 3,
-    /// The value was last committed by the attribute's own rule (`AGValueStateSelfModified`).
+    /// The value was last committed by the attribute's own rule.
     selfModified = 1 << 7,
 };
 constexpr ValueState operator|(ValueState a, ValueState b) {
@@ -76,17 +76,17 @@ constexpr bool hasFlag(ValueState mask, ValueState bit) {
     return (static_cast<std::uint8_t>(mask) & static_cast<std::uint8_t>(bit)) != 0;
 }
 
-/// Options controlling attribute value reads (`AGValueOptions`).
+/// Options controlling attribute value reads.
 enum class ValueOptions : std::uint32_t {
     /// Default read behavior (records dependency inside a rule).
     none = 0,
-    /// Read without prefetching (`AGValueOptionsInputOptionsUnprefetched`).
+    /// Read without prefetching.
     inputOptionsUnprefetched = 1 << 0,
-    /// Synchronize main-thread reference (`AGValueOptionsInputOptionsSyncMainRef`).
+    /// Synchronize main-thread reference.
     inputOptionsSyncMainRef = 1 << 1,
-    /// Mask of the low two input-option bits (`AGValueOptionsInputOptionsMask`).
+    /// Mask of the low two input-option bits.
     inputOptionsMask = 0x03,
-    /// Suppresses recording a dependency edge when read inside a rule (`AGValueOptionsIncrementGraphVersion`).
+    /// Suppresses recording a dependency edge when read inside a rule.
     incrementGraphVersion = 1 << 2,
 };
 constexpr ValueOptions operator|(ValueOptions a, ValueOptions b) {
@@ -100,13 +100,13 @@ constexpr bool hasFlag(ValueOptions mask, ValueOptions bit) {
     return (static_cast<std::uint32_t>(mask) & static_cast<std::uint32_t>(bit)) != 0;
 }
 
-/// Flags returned alongside a changed-value read (`AGChangedValueFlags`).
+/// Flags returned alongside a changed-value read.
 enum class ChangedValueFlags : std::uint32_t {
     /// No flags set.
     none = 0,
-    /// The value changed since the previous read (`AGChangedValueFlagsChanged`).
+    /// The value changed since the previous read.
     changed = 1 << 0,
-    /// The value requires main-thread access (`AGChangedValueFlagsRequiresMainThread`).
+    /// The value requires main-thread access.
     requiresMainThread = 1 << 1,
 };
 constexpr ChangedValueFlags operator|(ChangedValueFlags a, ChangedValueFlags b) {

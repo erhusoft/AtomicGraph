@@ -56,26 +56,16 @@ typedef uint64_t atg_unique_id_t;
 /* =========================================================================
  * Status Codes (no C++ exceptions cross the ABI boundary)
  *
- * Native abort vs Swift adapter contract:
- *  - ATG_OK:                    Success.
- *  - ATG_ERR_INVALID_ARG:       Native: undefined/assert on null pointer or bad alignment.
- *                               Swift adapter: preconditionFailure (programmer error).
- *  - ATG_ERR_INVALID_HANDLE:    Native: aborts (precondition/trap) on dead/nil handle.
- *                               Swift adapter: fatalError / preconditionFailure.
- *  - ATG_ERR_GRAPH_INVALIDATED: Native: aborts on invalidated graph use.
- *                               Swift adapter: fatalError / preconditionFailure.
- *  - ATG_ERR_TYPE_MISMATCH:     Native: aborts on type mismatch (AGGraphVerifyType / value).
- *                               Swift adapter: preconditionFailure.
- *  - ATG_ERR_CYCLE:             Native: aborts (preconditionFailure) on attribute/indirect cycle.
- *                               Swift adapter: fatalError.
- *  - ATG_ERR_NO_VALUE:          Native: aborts (preconditionFailure) reading uninitialized external/rule.
- *                               Swift adapter: fatalError.
- *  - ATG_ERR_WRITE_DURING_UPDATE: Native: aborts writing an input with readers during update.
- *                               Swift adapter: preconditionFailure.
- *  - ATG_ERR_OUT_OF_RANGE:      Native: aborts on out-of-bounds index.
- *                               Swift adapter: preconditionFailure.
- *  - ATG_ERR_INTERNAL:          Native: aborts on unexpected internal invariant violation.
- *                               Swift adapter: fatalError.
+ *  - ATG_OK:                      Success.
+ *  - ATG_ERR_INVALID_ARG:         Invalid argument, pointer, or alignment.
+ *  - ATG_ERR_INVALID_HANDLE:      Handle is nil, stale, or belongs to another graph.
+ *  - ATG_ERR_GRAPH_INVALIDATED:   Operation attempted on an invalidated graph.
+ *  - ATG_ERR_TYPE_MISMATCH:       Value does not match the registered type.
+ *  - ATG_ERR_CYCLE:               Attribute or indirect dependency cycle.
+ *  - ATG_ERR_NO_VALUE:            Read attempted before a value was initialized.
+ *  - ATG_ERR_WRITE_DURING_UPDATE: Input with active readers was written during update.
+ *  - ATG_ERR_OUT_OF_RANGE:        Index is outside the valid range.
+ *  - ATG_ERR_INTERNAL:            Unexpected internal invariant violation.
  * ========================================================================= */
 
 /// Status code returned by C ABI operations; no C++ exception crosses the ABI.
@@ -99,7 +89,7 @@ typedef enum atg_status_t {
 const char* atg_last_error_message(void);
 
 /* =========================================================================
- * Comparison Modes (exact values matching native AttributeGraph & SwiftAttributeGraph)
+ * Comparison modes used by the registered type descriptor callbacks.
  * ========================================================================= */
 
 /// Policy for comparing values and cutting propagation after equal writes.

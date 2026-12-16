@@ -18,7 +18,7 @@
 #include <type_traits>
 #include <unordered_map>
 namespace atg {
-/// Selectors for ``Graph::counter`` and ``GraphContext::counter`` (`AGGraphCounterQueryType`).
+/// Selectors for ``Graph::counter`` and ``GraphContext::counter``.
 enum class CounterQueryType {
     /// Live non-indirect attributes.
     nodes,
@@ -185,7 +185,7 @@ public:
         if (!updating_) throw std::logic_error("No active update");
         return currentCancelled_();
     }
-    /// Creates a mutable indirect attribute forwarding reads to `source` (`AG::Graph::add_indirect_attribute`).
+    /// Creates a mutable indirect attribute forwarding reads to `source`.
     template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
     /// Creates an immutable offset attribute projecting a trivially copyable field of type `T` at byte `offset`.
     template<class S, class T> Attribute<T> offset(Id owner, Attribute<S> source, std::size_t offset);
@@ -207,11 +207,11 @@ public:
     void setDependency(Id id, Id dependency);
     /// Sets the 8-bit user flags on attribute `id` and updates subgraph flag summaries.
     void setFlags(Id id, std::uint8_t flags);
-    /// Updates the subset of user flags selected by `mask` on attribute `id` (`AGGraphSetFlags`).
+    /// Updates the subset of user flags selected by `mask` on attribute `id`.
     void setFlags(Id id, std::uint8_t flags, std::uint8_t mask);
-    /// Sets the user-assigned index on subgraph `id` (`AGSubgraphSetIndex`).
+    /// Sets the user-assigned index on subgraph `id`.
     void setSubgraphIndex(Id id, std::uint32_t index) { subgraph(id).index = index; }
-    /// Returns the user-assigned index on subgraph `id` (`AGSubgraphGetIndex`).
+    /// Returns the user-assigned index on subgraph `id`.
     std::uint32_t subgraphIndex(Id id) const { return subgraph(id).index; }
     /// Returns the 8-bit user flags of attribute `id`.
     std::uint8_t flags(Id id) const { return node(id).flags; }
@@ -219,9 +219,9 @@ public:
     bool intersects(Id subgraph, std::uint8_t flags) const;
     /// Returns `true` if `subgraph` or any descendant has dirty attributes matching `flags`.
     bool isDirtySubgraph(Id subgraph, std::uint8_t flags) const;
-    /// Iterates live attributes matching `flags` in `subgraph`'s context with deferred invalidation (`AG::Subgraph::apply`).
+    /// Iterates live attributes matching `flags` in `subgraph`'s context with deferred invalidation.
     void forEach(Id subgraph, std::uint8_t flags, const std::function<void(Id)>& body);
-    /// Updates all dirty attributes matching `flags` reachable from `subgraph` (`AG::Subgraph::update`).
+    /// Updates all dirty attributes matching `flags` reachable from `subgraph`.
     void updateSubgraph(Id subgraph, std::uint8_t flags = 255);
     /// Marks attribute `id` dirty and forced, propagating dirtiness to its outputs.
     void invalidateValue(Id id);
@@ -241,11 +241,11 @@ public:
     ObserverId onInvalidate(Id id, std::function<void()> callback);
     /// Unregisters a previously added invalidation observer from subgraph `id`.
     void removeObserver(Id id, ObserverId observerId);
-    /// Runs a cache aging and expiration pass across all subgraphs (`AG::NodeCache::collect`).
+    /// Runs a cache aging and expiration pass across all subgraphs.
     void collectCache(std::uint8_t maxAge = 255);
     /// Returns the graph's default ``GraphContext``.
     GraphContext& defaultContext();
-    /// Creates a new shared ``GraphContext`` backed by this graph (`AGGraphCreateShared`).
+    /// Creates a new shared ``GraphContext`` backed by this graph.
     std::shared_ptr<GraphContext> makeSharedContext();
     /// Invokes and clears pending update callbacks on all contexts when not inside an update.
     void drainUpdateCallbacks();
@@ -268,13 +268,13 @@ public:
         slot = {this, sg};
         return std::forward<F>(fn)();
     }
-    /// Queries a graph counter (`AGGraphGetCounter`).
+    /// Queries a graph counter.
     std::uint64_t counter(CounterQueryType query) const;
     /// Returns the ``ValueState`` bitmask for attribute `id`.
     ValueState valueState(Id id) const;
     /// Returns `true` if attribute `id` currently has a materialized value.
     bool hasValue(Id id) const { return node(id).value.has_value(); }
-    /// Marks this graph as needing an update (`AGGraphSetNeedsUpdate`).
+    /// Marks this graph as needing an update.
     void setNeedsUpdate() {
         defaultContext().setNeedsUpdate();
     }
@@ -288,7 +288,7 @@ public:
     TraceId addTrace(std::function<void(const TraceEvent&)> callback, TraceEventMask mask = kTraceEventMaskAll);
     /// Detaches a previously attached trace listener.
     void removeTrace(TraceId id);
-    /// Replays a snapshot of all live subgraphs, edges, and indirect sources to listener `id` (`AGGraphPrepareTrace`).
+    /// Replays a snapshot of all live subgraphs, edges, and indirect sources to listener `id`.
     void prepareTrace(TraceId id);
     /// Registers a named custom event under `subsystem` and returns its ``NamedEventId``.
     static NamedEventId registerNamedEvent(std::string subsystem, std::string name);
@@ -316,7 +316,7 @@ public:
     static bool isGlobalProfilingEnabled();
     /// Resets global profiling epoch (`Graph.resetProfile()`).
     static void resetGlobalProfile();
-    /// Records a timestamped profile mark on this graph (`AGGraphMarkProfile`).
+    /// Records a timestamped profile mark on this graph.
     void markProfile(std::string label);
     /// Returns a ``ProfileSnapshot`` containing current counters and per-attribute timing profiles.
     ProfileSnapshot profileSnapshot() const;
@@ -361,21 +361,21 @@ public:
         bool updating = false;
         Id evaluating;
     };
-    /// Suspends the active update context and returns a token for ``setUpdate`` (`AGGraphClearUpdate`).
+    /// Suspends the active update context and returns a token for ``setUpdate``.
     UpdateToken clearUpdate() {
         UpdateToken tok{updating_, evaluating_};
         updating_ = false;
         evaluating_ = {};
         return tok;
     }
-    /// Restores an update context previously suspended by ``clearUpdate`` (`AGGraphSetUpdate`).
+    /// Restores an update context previously suspended by ``clearUpdate``.
     void setUpdate(UpdateToken tok) {
         updating_ = tok.updating;
         evaluating_ = tok.evaluating;
     }
     /// Returns the attribute currently being evaluated on this graph, or empty ``Id``.
     Id currentAttribute() const { return evaluating_; }
-    /// Returns `true` if the currently evaluating attribute had its body mutated (`AGGraphCurrentAttributeWasModified`).
+    /// Returns `true` if the currently evaluating attribute had its body mutated.
     bool currentWasModified() const {
         return evaluating_ && contains(evaluating_) && node(evaluating_).bodyModified;
     }
@@ -409,7 +409,7 @@ public:
         evaluating_ = {};
         return std::forward<F>(fn)();
     }
-    /// Runs `body` with cooperative `deadline` in effect, restoring the previous deadline on exit (`AGGraphSetDeadline`).
+    /// Runs `body` with cooperative `deadline` in effect, restoring the previous deadline on exit.
     template<class F> decltype(auto) withDeadline(std::chrono::steady_clock::time_point deadline, F&& body) {
         struct Guard {
             std::optional<std::chrono::steady_clock::time_point>& slot;
@@ -420,9 +420,9 @@ public:
         if (!traces_.empty()) emitTrace(TraceEventKind::setDeadline);
         return std::forward<F>(body)();
     }
-    /// Returns `true` if a cooperative deadline is active and has passed (`AGGraphHasDeadlinePassed`).
+    /// Returns `true` if a cooperative deadline is active and has passed.
     bool hasDeadlinePassed();
-    /// Cancels the active update if the current deadline has passed (`AGGraphCancelUpdateIfNeeded`).
+    /// Cancels the active update if the current deadline has passed.
     void cancelUpdateIfNeeded();
     /// Runs `body` with `handler` intercepting top-level dirty rule updates (`Graph.withMainThreadHandler`).
     template<class Handler, class Body>
@@ -473,7 +473,7 @@ public:
         if (!hasLiveTerminal(weak.id)) return std::nullopt;
         return Attribute<T>{weak.id};
     }
-    /// Fetches or creates a cached attribute in `owner` keyed by `(type, key)` (`AG::Subgraph::cache_fetch`).
+    /// Fetches or creates a cached attribute in `owner` keyed by `(type, key)`.
     template<class T, class K, class F>
     Attribute<T> cached(Id owner, K key, F factory, std::type_index type = typeid(T));
     /// Looks up an existing cached attribute in `owner` without creating one.
@@ -491,7 +491,7 @@ public:
     Id makeSubgraph(Id parent = {}, std::optional<std::uint32_t> context = {});
     /// Creates a new child subgraph associated with a tree-owning attribute (`Subgraph(graph:attribute:)`).
     Id makeSubgraphWithTreeOwner(Id treeOwner, Id parent = {}, std::optional<std::uint32_t> context = {});
-    /// Creates a standalone subgraph with no parent edge (`AGSubgraphCreate` / `Subgraph(graph:)`).
+    /// Creates a standalone subgraph with no parent edge.
     Id makeStandaloneSubgraph(std::optional<std::uint32_t> context = {}, Id treeOwner = {});
     /// Returns the tree-owning attribute ID associated with subgraph `id` (or empty ``Id`` if none).
     Id treeOwner(Id id) const { return subgraph(id).treeOwner; }
@@ -541,7 +541,7 @@ public:
     std::vector<Id> inputs(Id id) const;
     /// Returns the current output attribute IDs of `id`.
     std::vector<Id> outputs(Id id) const { return node(id).outputs; }
-    /// Explicitly registers a dependency edge from `source` to `consumer` (`AG::Graph::add_input`).
+    /// Explicitly registers a dependency edge from `source` to `consumer`.
     void addInput(Id consumer, Id source, bool always = false) {
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, false, always);
