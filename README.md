@@ -12,8 +12,6 @@
 
 Independent C++20 reactive engine with a **pure C ABI** (`include/atomicgraph/atg_c.h`) and a **Swift adapter** (`bindings/swift/`, module `AtomicGraph`), designed for functional compatibility and interoperability with software that uses AttributeGraph-like behavior, and portable to any language with C FFI (Swift, Kotlin, Rust, Python, C#, etc.).
 
-Repository: [github.com/erhusoft/AtomicGraph](https://github.com/erhusoft/AtomicGraph)
-
 ## Build and verification
 
 ```sh
