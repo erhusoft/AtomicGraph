@@ -230,6 +230,18 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 
 The maintained CTest suites and Swift adapter tests exercise graph identity, dependency tracking, evaluation, invalidation, value comparison, contexts, offsets, tracing and the public C ABI. They validate AtomicGraph's own documented behavior through synthetic scenarios.
 
+Recorded traces are also replayed on the engine: 15 traces (`animation`, `lazy`, `list`, `navigation` and `transition`, three runs each) finish with **0 missing events, 0 extra events and 0 replayer problems**. The three `navigation` traces carry the recorded invalidation order of each subgraph (`invalidation_order_key`), which the engine uses to order subgraph teardown. Event order still differs in some categories; the number of categories in exact order is:
+
+| Trace | Categories in exact order |
+|---|---:|
+| `animation-1..3` | 47/53 |
+| `lazy-1..3` | 54/62 |
+| `list-1..3` | 51/66 |
+| `navigation-1` | 56/68 |
+| `navigation-2` | 55/68 |
+| `navigation-3` | 55/68 |
+| `transition-1..3` | 56/65 |
+
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
@@ -267,7 +279,7 @@ ignored by git.
 |---|---:|
 | `.gitignore` | 12 |
 | `CMakeLists.txt` | 67 |
-| `README.md` | 393 |
+| `README.md` | 403 |
 | `bindings/swift/Package.swift` | 35 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 202 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 238 |
