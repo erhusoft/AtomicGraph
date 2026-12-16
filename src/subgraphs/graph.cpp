@@ -5,12 +5,13 @@
 
 #include "subgraphs/graph.h"
 #include <algorithm>
+#include <atomic>
 #include <unordered_set>
 namespace atg {
 namespace {
 std::uint64_t nextGlobalCounterId() {
-    static std::uint64_t next = 1;
-    return next++;
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
 }
 }
 Graph::Graph() {

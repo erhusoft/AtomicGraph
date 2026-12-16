@@ -4,6 +4,7 @@
 //  Created by erhusoft on 2026-12-13.
 
 #pragma once
+#include <atomic>
 #include <compare>
 #include <cstdint>
 #include <stdexcept>
@@ -40,8 +41,9 @@ public:
 
 /// Allocates the next unique, non-reusable 16-bit graph tag for a newly constructed ``Graph``.
 inline std::uint16_t nextGraphTag() {
-    static std::uint32_t next = 1;
-    if (next > UINT16_MAX) throw std::overflow_error("Graph tag space exhausted");
-    return static_cast<std::uint16_t>(next++);
+    static std::atomic<std::uint32_t> next{1};
+    const auto tag = next.fetch_add(1, std::memory_order_relaxed);
+    if (tag > UINT16_MAX) throw std::overflow_error("Graph tag space exhausted");
+    return static_cast<std::uint16_t>(tag);
 }
 }

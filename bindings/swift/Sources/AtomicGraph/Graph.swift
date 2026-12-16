@@ -281,12 +281,7 @@ public struct ComparisonOptions: OptionSet, Sendable {
 
     /// Creates comparison options for a comparison mode.
     public init(mode: ComparisonMode) {
-        self.rawValue = UInt32(mode.rawValue)
-    }
-
-    /// Comparison mode constants.
-    public enum ComparisonMode: UInt32, Sendable {
-        case equatableAlways = 3
+        self.rawValue = mode.rawValue
     }
 
     /// Always uses `Equatable` when available.
@@ -294,20 +289,62 @@ public struct ComparisonOptions: OptionSet, Sendable {
 
     /// Copy-on-write comparison hint.
     public static let copyOnWrite = ComparisonOptions(rawValue: 1 << 8)
+
+    /// Applies the mode from the first request instead of comparing that one by bytes.
+    public static let fetchLayoutsSynchronously = ComparisonOptions(rawValue: 1 << 9)
 }
 
-/// Compares two values using the provided comparison options.
-public func compareValues<Value>(_ lhs: Value, _ rhs: Value, options: ComparisonOptions = []) -> Bool {
-    _ = options
-    if let eqL = lhs as? any Equatable {
-        return eqL.isEqual(to: rhs)
+/// Process-wide record of the type and mode pairs that already made their first `compareValues` request.
+private enum ComparisonCache {
+    private struct Key: Hashable {
+        let type: ObjectIdentifier
+        let mode: UInt32
     }
-    return false
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var requested: Set<Key> = []
+
+    /// Records a request and returns whether it was the first one for this type and mode.
+    static func isFirstRequest(_ type: Any.Type, mode: UInt32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return requested.insert(Key(type: ObjectIdentifier(type), mode: mode)).inserted
+    }
 }
 
-private extension Equatable {
-    func isEqual(to other: Any) -> Bool {
-        guard let other = other as? Self else { return false }
-        return self == other
+/// Compares two values using the mode in the low byte of `options`.
+///
+/// The first request for a type and mode compares bytes unless `options` contains `.fetchLayoutsSynchronously`.
+/// Later requests use `==` for an `Equatable` type, except for POD types below `.equatableAlways`, which keep
+/// comparing bytes, as do types that are not `Equatable`. A bitwise or unknown mode always compares bytes.
+public func compareValues<Value>(_ lhs: Value, _ rhs: Value, options: ComparisonOptions = .equatableAlways) -> Bool {
+    let mode = options.rawValue & 0xFF
+    guard mode != ComparisonMode.bitwise.rawValue, mode <= ComparisonMode.equatableAlways.rawValue else {
+        return bytesEqual(lhs, rhs)
+    }
+    let first = ComparisonCache.isFirstRequest(Value.self, mode: mode)
+    if first && !options.contains(.fetchLayoutsSynchronously) {
+        return bytesEqual(lhs, rhs)
+    }
+    if _isPOD(Value.self) && mode < ComparisonMode.equatableAlways.rawValue {
+        return bytesEqual(lhs, rhs)
+    }
+    guard let type = Value.self as? any Equatable.Type else {
+        return bytesEqual(lhs, rhs)
+    }
+    func equal<E: Equatable>(_: E.Type) -> Bool {
+        withUnsafePointer(to: lhs) { l in
+            withUnsafePointer(to: rhs) { r in
+                UnsafeRawPointer(l).assumingMemoryBound(to: E.self).pointee
+                    == UnsafeRawPointer(r).assumingMemoryBound(to: E.self).pointee
+            }
+        }
+    }
+    return _openExistential(type, do: equal)
+}
+
+private func bytesEqual<Value>(_ lhs: Value, _ rhs: Value) -> Bool {
+    withUnsafeBytes(of: lhs) { l in
+        withUnsafeBytes(of: rhs) { r in l.elementsEqual(r) }
     }
 }

@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 4u
+#define ATG_ABI_VERSION_MINOR 5u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -109,7 +109,9 @@ enum {
     ATG_TYPE_FLAG_NONE = 0u,
     ATG_TYPE_FLAG_POD  = 1u << 0,
     /// The type's comparison layout is not ready yet: values compare by bytes until `atg_type_set_ready`.
-    ATG_TYPE_FLAG_LAYOUT_PENDING = 1u << 1
+    ATG_TYPE_FLAG_LAYOUT_PENDING = 1u << 1,
+    /// The first comparison of the type in each comparison mode is bytewise; the later ones apply that mode.
+    ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE = 1u << 2
 };
 
 /// Callback that constructs one value in uninitialized destination storage.
@@ -378,6 +380,31 @@ atg_status_t atg_eval_set_output(
 /// - Parameter out_attr: Receives the evaluating attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_self(const atg_eval_ctx_t* ctx, atg_attr_id_t* out_attr);
+/// Reads a dependency like `atg_eval_read` and reports whether it changed since this rule last ran.
+/// A dependency read for the first time counts as changed.
+/// - Parameter ctx: The active evaluation context.
+/// - Parameter attr: The dependency attribute identifier.
+/// - Parameter expected_type: The registered type of the dependency.
+/// - Parameter out_value: Receives a copy of the value.
+/// - Parameter out_changed: Receives whether the dependency changed.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_read_changed(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_changed);
+/// Checks whether any recorded input of the evaluating rule changed, leaving out the excluded ones.
+/// - Parameter ctx: The active evaluation context.
+/// - Parameter excluded: Attributes to leave out; may be null when `excluded_count` is zero.
+/// - Parameter excluded_count: The number of excluded attributes.
+/// - Parameter out_changed: Receives whether another input changed.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_any_inputs_changed(
+    atg_eval_ctx_t* ctx,
+    const atg_attr_id_t* excluded,
+    size_t excluded_count,
+    bool* out_changed);
 /// Copies the previously stored output value of the currently evaluating attribute without recording a dependency.
 /// Destroy the copied value only when `out_has_value` is true.
 /// - Parameter ctx: The evaluation context, valid only during its callback.

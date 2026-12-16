@@ -66,11 +66,7 @@ public struct Attribute<Value>: Hashable {
             return buf.move()
         }
         nonmutating set {
-            let tid = graph.typeID(for: Value.self)
-            var changed = false
-            withUnsafePointer(to: newValue) { ptr in
-                atgCheck(atg_attr_set_value(graph.handle, id, tid, ptr, &changed))
-            }
+            _ = write(newValue)
         }
     }
 
@@ -102,11 +98,19 @@ public struct Attribute<Value>: Hashable {
 
     /// Sets a new value on an input attribute and returns whether it changed.
     /// - Parameter newValue: The new value to store.
-    /// - Returns: `true` if the value was updated.
+    /// - Returns: `true` if the value was updated, `false` if the comparison policy cut the write.
     @discardableResult
     public func setValue(_ newValue: Value) -> Bool {
-        value = newValue
-        return true
+        write(newValue)
+    }
+
+    private func write(_ newValue: Value) -> Bool {
+        let tid = graph.typeID(for: Value.self)
+        var changed = false
+        withUnsafePointer(to: newValue) { ptr in
+            atgCheck(atg_attr_set_value(graph.handle, id, tid, ptr, &changed))
+        }
+        return changed
     }
 
     /// Mutates the rule body of an attribute in place and optionally invalidates it.

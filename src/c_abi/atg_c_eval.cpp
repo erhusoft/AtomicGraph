@@ -4,6 +4,7 @@
 //  Created by erhusoft on 2026-12-13.
 
 #include "c_abi/atg_c_internal.h"
+#include "rules/context.h"
 
 extern "C" {
 
@@ -139,6 +140,41 @@ atg_status_t atg_eval_read(
         g->graph.recordDynamicRead(ctx->selfId, id);
         const auto& stored = g->graph.stored(atg::Attribute<CValue>{id});
         type->copyInit(out_value, stored.ptr);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_read_changed(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_changed) {
+    if (!out_changed) return setError(ATG_ERR_INVALID_ARG, "out_changed is null");
+    const auto status = atg_eval_read(ctx, attr, expected_type, out_value);
+    if (status != ATG_OK) return status;
+    try {
+        *out_changed = atg::Context(ctx->owner->graph, ctx->selfId).hasChanged(toId(attr));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_any_inputs_changed(
+    atg_eval_ctx_t* ctx,
+    const atg_attr_id_t* excluded,
+    size_t excluded_count,
+    bool* out_changed) {
+    if (!ctx || !ctx->owner || !out_changed || (excluded_count > 0 && !excluded))
+        return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        std::vector<atg::Id> ids;
+        ids.reserve(excluded_count);
+        for (size_t i = 0; i < excluded_count; ++i) ids.push_back(toId(excluded[i]));
+        *out_changed = atg::Context(ctx->owner->graph, ctx->selfId).anyInputsChanged(ids);
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
