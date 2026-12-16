@@ -89,14 +89,19 @@ struct Block1AdapterTests {
         #expect(consumer.value == 50)
         #expect(evals.count == 1)
 
-        // Same `value`, different `tag` -> CustomEq.== returns true -> cut!
+        // The first comparison of a type is bytewise, so this equal write still propagates.
         src.value = CustomEq(value: 5, tag: "b")
         #expect(consumer.value == 50)
-        #expect(evals.count == 1)
-
-        src.value = CustomEq(value: 6, tag: "b")
-        #expect(consumer.value == 60)
         #expect(evals.count == 2)
+
+        // Same `value`, different `tag` -> CustomEq.== returns true -> cut!
+        src.value = CustomEq(value: 5, tag: "c")
+        #expect(consumer.value == 50)
+        #expect(evals.count == 2)
+
+        src.value = CustomEq(value: 6, tag: "c")
+        #expect(consumer.value == 60)
+        #expect(evals.count == 3)
     }
 
     @Test func resumableRuleDeepColdChain() {

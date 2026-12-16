@@ -70,6 +70,8 @@ struct TypeRecord {
     std::uint32_t flags = ATG_TYPE_FLAG_NONE;
     /// Set while the comparison layout is being built; the adapter clears it from another thread.
     std::atomic<bool> layoutPending{false};
+    /// One bit per comparison mode that has not made its first comparison yet.
+    mutable std::atomic<std::uint8_t> coldModes{0};
     std::string name;
     atg_copy_init_fn copy_init = nullptr;
     atg_destroy_value_fn destroy = nullptr;
@@ -98,6 +100,11 @@ struct TypeRecord {
         if (size == 0) return true;
         // Native compares by bytes while the layout of the type is not ready (`TypeDescriptorCache::fetch` queues it).
         if (layoutPending.load(std::memory_order_acquire)) return std::memcmp(lhs, rhs, size) == 0;
+        const auto bit = static_cast<std::uint8_t>(1u << (static_cast<unsigned>(mode) & 7u));
+        if (coldModes.load(std::memory_order_acquire) & bit) {
+            coldModes.fetch_and(static_cast<std::uint8_t>(~bit), std::memory_order_acq_rel);
+            return std::memcmp(lhs, rhs, size) == 0;
+        }
         switch (mode) {
         case ATG_COMPARE_BITWISE:
             return std::memcmp(lhs, rhs, size) == 0;

@@ -70,6 +70,16 @@ public struct Subgraph: Hashable {
         atgCheck(atg_subgraph_remove_child(graph.handle, id, child.id))
     }
 
+    /// Checks whether `descendant` is reachable from this subgraph through child edges.
+    /// - Parameter descendant: The possible descendant.
+    /// - Returns: `false` when either subgraph was invalidated or they belong to different graphs.
+    public func isAncestor(of descendant: Subgraph) -> Bool {
+        guard graph.handle == descendant.graph.handle else { return false }
+        var result = false
+        if atg_subgraph_is_ancestor(graph.handle, id, descendant.id, &result) != ATG_OK { return false }
+        return result
+    }
+
     /// Runs a closure with this subgraph as the thread-local current subgraph.
     /// - Parameter body: The work to perform; attributes created inside it belong to this subgraph.
     /// - Returns: The value produced by `body`. The previous current subgraph is restored afterward.

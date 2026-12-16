@@ -20,16 +20,12 @@ public struct RuleContext<Value> {
         self.cCtx = cCtx
     }
 
-    /// Reads a dependency; this compatibility API currently reports `changed` as true.
+    /// Reads a dependency and reports whether it changed since this rule last ran.
     /// - Parameter dep: The dependency attribute to read.
-    /// - Returns: The dependency value and the change indicator.
+    /// - Returns: The dependency value and the change indicator, which is `true` outside evaluation.
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
         if let cCtx {
-            let tid = graph.typeID(for: T.self)
-            let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
-            defer { buf.deallocate() }
-            atgCheck(atg_eval_read(cCtx, dep.id, tid, buf))
-            return (buf.move(), true)
+            return readChanged(dep, in: graph, context: cCtx)
         }
         return (dep.value, true)
     }
@@ -93,20 +89,40 @@ public struct AnyRuleContext {
         self.attribute = attribute.identifier
     }
 
-    /// Reads a dependency; this compatibility API currently reports `changed` as true.
+    /// Reads a dependency and reports whether it changed since this attribute last ran.
     /// - Parameter dep: The dependency attribute to read.
-    /// - Returns: The dependency value and the change indicator.
+    /// - Returns: The dependency value and the change indicator, which is `true` when this attribute is not the one
+    ///   being evaluated.
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
-        (dep.value, true)
+        if let active = ActiveEvalContext.current, active.selfId == attribute.rawValue {
+            return readChanged(dep, in: active.graph, context: active.cCtx)
+        }
+        return (dep.value, true)
     }
 }
 
 extension RuleContext {
-    /// Checks whether any input attribute (excluding `excluding`) changed.
+    /// Checks whether any input attribute (excluding `excluding`) changed. Only valid during evaluation.
     /// - Parameter excluding: Attributes to exclude from the check.
     /// - Returns: `true` if any non-excluded input changed.
     public func anyInputsChanged(excluding: [AnyAttribute] = []) -> Bool {
-        _ = excluding
-        return true
+        guard let context = cCtx ?? ActiveEvalContext.current?.cCtx else {
+            preconditionFailure("anyInputsChanged(excluding:) requires an attribute being evaluated")
+        }
+        let excluded = excluding.map(\.rawValue)
+        var changed = false
+        excluded.withUnsafeBufferPointer { buffer in
+            atgCheck(atg_eval_any_inputs_changed(context, buffer.baseAddress, buffer.count, &changed))
+        }
+        return changed
     }
+}
+
+private func readChanged<T>(_ dep: Attribute<T>, in graph: Graph, context: OpaquePointer) -> (value: T, changed: Bool) {
+    let tid = graph.typeID(for: T.self)
+    let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
+    defer { buf.deallocate() }
+    var changed = false
+    atgCheck(atg_eval_read_changed(context, dep.id, tid, buf, &changed))
+    return (buf.move(), changed)
 }

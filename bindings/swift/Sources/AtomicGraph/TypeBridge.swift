@@ -73,7 +73,9 @@ final class TypeRegistry {
             struct_size: UInt32(MemoryLayout<atg_type_desc_t>.size),
             size: MemoryLayout<T>.size,
             align: MemoryLayout<T>.alignment,
-            flags: isPOD ? UInt32(ATG_TYPE_FLAG_POD) : UInt32(ATG_TYPE_FLAG_NONE),
+            // A type with its own equality compares by bytes the first time, as `compareValues` does.
+            flags: (isPOD ? UInt32(ATG_TYPE_FLAG_POD) : UInt32(ATG_TYPE_FLAG_NONE))
+                | (T.self is any Equatable.Type ? UInt32(ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE) : 0),
             name: nil,
             copy_init: copyInit,
             destroy: destroy,

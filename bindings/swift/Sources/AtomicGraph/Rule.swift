@@ -89,6 +89,10 @@ private final class MutableRuleBox<R: Rule>: MutableRuleBoxProtocol {
     var rule: R
     init(_ rule: R) { self.rule = rule }
     func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
+        if let wrapper = rule as? StatefulRuleUnwrapping {
+            wrapper.mutateWrapped(as: bodyType, body)
+            return
+        }
         if var typed = rule as? Body {
             body(&typed)
             if let updated = typed as? R {
@@ -98,8 +102,21 @@ private final class MutableRuleBox<R: Rule>: MutableRuleBoxProtocol {
     }
 }
 
-private final class StatefulRuleWrapper<R: StatefulRule>: Rule {
+/// Gives body mutation access to the stateful rule held by its `Rule` adapter.
+private protocol StatefulRuleUnwrapping: AnyObject {
+    func mutateWrapped<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void)
+}
+
+private final class StatefulRuleWrapper<R: StatefulRule>: Rule, StatefulRuleUnwrapping {
     var rule: R
+    func mutateWrapped<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
+        if var typed = rule as? Body {
+            body(&typed)
+            if let updated = typed as? R {
+                rule = updated
+            }
+        }
+    }
     init(rule: R) {
         self.rule = rule
     }

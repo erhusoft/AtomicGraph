@@ -63,7 +63,10 @@ atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, 
         rec->id = static_cast<atg_type_id_t>(graph->types.size() + 1);
         rec->size = desc->size;
         rec->align = desc->align;
-        rec->flags = desc->flags & ~static_cast<std::uint32_t>(ATG_TYPE_FLAG_LAYOUT_PENDING);
+        rec->flags = desc->flags & ~static_cast<std::uint32_t>(
+            ATG_TYPE_FLAG_LAYOUT_PENDING | ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE);
+        if (desc->flags & ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE)
+            rec->coldModes.store(0xFF, std::memory_order_release);
         rec->layoutPending.store((desc->flags & ATG_TYPE_FLAG_LAYOUT_PENDING) != 0, std::memory_order_release);
         rec->name = desc->name ? desc->name : "";
         rec->copy_init = desc->copy_init;
@@ -83,6 +86,7 @@ atg_status_t atg_type_set_ready(atg_graph_t* graph, atg_type_id_t type) {
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "null graph");
     if (type == ATG_TYPE_NIL || type > graph->types.size()) return setError(ATG_ERR_INVALID_ARG, "unknown type");
     graph->types[type - 1]->layoutPending.store(false, std::memory_order_release);
+    graph->types[type - 1]->coldModes.store(0, std::memory_order_release);
     return ATG_OK;
 }
 
