@@ -241,11 +241,17 @@ None of these changes a result: values, the rules that run and the writes agree 
 
 | Difference | What we know |
 |---|---|
-| **Order of `dirtied` and `edges add` events** | Same set of events, different order, in all 15 replays. Native keeps that order in most runs (it differed between two native runs in 2 of 10 comparisons). The engine appends output edges and visits them from the end, as native does; the replayer evaluates a pending source before it records the read edge, which may explain part of it. Reversing that order in the replayer made the replays worse, so the cause is not closed. |
+| **Order of `dirtied` and `edges add` events** | Same set of events, different order, in all 15 replays. Native keeps that order in most runs (it differed between two native runs in 2 of 10 comparisons). The engine appends output edges and visits them from the end, as native does; the replayer evaluates a pending source before it records the read edge, which may explain part of it. Reversing that order in the replayer made the replays worse, so the cause is not closed. It is probably the same case that the Swift prototype tracked as difference #12: native reserves the room of the edge vectors inside the pages of a subgraph, and the enumeration order depends on that layout. The prototype closed part of it and never found the rest (requests larger than 51 inputs or 64 outputs were not modeled). This link is a likely cause, not a demonstrated one. |
 | **Removing an output edge** | Native moves the last output into the freed slot, so the list order changes; the engine keeps the order (`std::erase`). Changing the engine alone did not change the replay order. Not changed yet. |
 | **Counts native does not repeat** | Edges removed when several subgraphs are invalidated together differ between native recordings of the same scenario (`navigation`: 120, 123, 120). The order of `setValue` writes, update callbacks and changed-flag reads also differs between two native runs (6 of 10 comparisons). No parity is possible there. |
 | **`navigation-2`** | 3 missing and 11 extra events; `navigation-1` and `-3` match. It also differs in the Swift prototype. |
 | **Cold window of comparison layouts** | Native builds the layout of a type in the background and compares by bytes until it is ready. The differential probe runs with `AG_ASYNC_LAYOUTS=0`, so this window is not measured. The engine supports it (`ATG_TYPE_FLAG_LAYOUT_PENDING`, `atg_type_set_ready`); no adapter uses it yet. |
+
+Which of these can be matched:
+
+- **Cannot be matched.** The edge counts and the order of writes and callbacks that native does not repeat between its own runs. A number that Apple changes from one run to the next has no value to match; the control run of native against native is the evidence.
+- **Could be matched, at a cost.** The order of `dirtied` and `edges add` events. Native repeats it, so it is decided by how native lays out the edges in its pages. The prototype matched part of it and did not find the rest. It is left as a known difference because the behaviour is the same and only the order of events changes.
+- **Can be modeled.** The cold window of comparison layouts. The engine keeps the state; the adapter of each language decides when a layout is ready. It disappears with `AG_ASYNC_LAYOUTS=0`.
 
 ## Using the C ABI and bindings for other languages
 
