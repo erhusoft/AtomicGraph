@@ -81,6 +81,14 @@ bool Graph::isContextUpdating(std::uint32_t sgContext) const {
     return isLive(ownerId) && subgraph(ownerId).context == sgContext;
 }
 
+void Graph::sortSubgraphsForInvalidation(std::vector<Id>& ids) const {
+    std::sort(ids.begin(), ids.end(), [&](Id left, Id right) {
+        auto leftKey = subgraph(left).invalidationOrderKey.value_or(left.index());
+        auto rightKey = subgraph(right).invalidationOrderKey.value_or(right.index());
+        return leftKey != rightKey ? leftKey < rightKey : left.index() < right.index();
+    });
+}
+
 void Graph::invalidateContext(std::uint32_t sgContext) {
     if (invalidated_) return;
     std::vector<Id> targets;
@@ -88,6 +96,7 @@ void Graph::invalidateContext(std::uint32_t sgContext) {
         if (slot.object && slot.object->id != root_ && slot.object->context == sgContext && !slot.object->falling)
             targets.push_back(slot.object->id);
     }
+    sortSubgraphsForInvalidation(targets);
     // Defer subgraph invalidation until the batch has finished.
     bool wasDeferring = beginDeferringInvalidation();
     struct DeferGuard {

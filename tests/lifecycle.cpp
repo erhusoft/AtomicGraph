@@ -60,6 +60,77 @@ int main() {
     g.invalidate(sourceOwner);
     CHECK(g.inputs(throughOffset.id).empty() && !g.isDirty(throughOffset.id));
     CHECK(g.value(throughOffset) == 2);
+    // A queued owner can still receive dependency cleanup until its removal
+    // batch starts. Reversing the queue reverses which cross-owner event survives.
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        bool sourceFirst = (scenario & 1) != 0;
+        atg::Graph graph;
+        auto context = graph.makeSharedContext();
+        auto readerOwner = context->makeSubgraph();
+        auto sourceOwner = context->makeSubgraph();
+        auto initial = graph.input<int>(readerOwner, 0);
+        auto source = graph.input<int>(sourceOwner, 1);
+        auto indirect = graph.indirect(readerOwner, initial);
+        graph.setSource(indirect.id, source.id);
+        auto consumer = graph.rule<int>(sourceOwner, [initial](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(initial);
+        });
+        CHECK(graph.value(consumer) == 0);
+        int clearedSources = 0, removedInputs = 0;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::setSource && event.primary == indirect.id)
+                ++clearedSources;
+            if (event.kind == atg::TraceEventKind::removeEdge && event.primary == consumer.id)
+                ++removedInputs;
+        });
+        if ((scenario & 2) != 0) {
+            graph.setSubgraphInvalidationOrderKey(sourceOwner, sourceFirst ? 10 : 20);
+            graph.setSubgraphInvalidationOrderKey(readerOwner, sourceFirst ? 20 : 10);
+            context->invalidate();
+        } else {
+            bool previous = graph.beginDeferringInvalidation();
+            graph.invalidate(sourceFirst ? sourceOwner : readerOwner);
+            graph.invalidate(sourceFirst ? readerOwner : sourceOwner);
+            graph.endDeferringInvalidation(previous);
+        }
+        CHECK(clearedSources == (sourceFirst ? 0 : 1));
+        CHECK(removedInputs == (sourceFirst ? 1 : 0));
+        CHECK(!graph.contains(indirect.id) && !graph.contains(consumer.id));
+    }
+    {
+        atg::Graph graph;
+        auto owner = graph.makeSubgraph();
+        auto input = graph.input<Pair>(owner, {1, 2});
+        auto view = graph.offset<Pair, int>(graph.root(), input, offsetof(Pair, y));
+        auto reader = graph.rule<int>(owner, [view](atg::Context& c) -> atg::RuleTask {
+            co_return co_await c.read(view);
+        });
+        CHECK(graph.value(reader) == 2);
+        int removedEdges = 0;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::removeEdge && event.primary == reader.id)
+                ++removedEdges;
+        });
+        graph.invalidate(owner);
+        CHECK(removedEdges == 0);
+        CHECK(!graph.contains(reader.id));
+    }
+    {
+        atg::Graph graph;
+        auto producer = graph.input<Pair>(graph.root(), {1, 2});
+        auto owner = graph.makeSubgraph();
+        auto first = graph.offset<Pair, Pair>(owner, producer, 0);
+        auto second = graph.offset<Pair, int>(owner, first, offsetof(Pair, y));
+        auto indirect = graph.indirect(graph.root(), second);
+        int redirects = 0;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::setSource && event.primary == indirect.id)
+                ++redirects;
+        });
+        graph.invalidate(owner);
+        CHECK(redirects == 0);
+        CHECK(graph.contains(producer.id) && graph.contains(indirect.id));
+    }
     atg::Zone zone;
     CHECK(zone.allocate(0, 1).start == 24);
     auto boxed = g.input<int>(g.root(), 0, {256, 8});
