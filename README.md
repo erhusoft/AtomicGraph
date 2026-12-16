@@ -165,7 +165,7 @@ changed when the files were split.
 | `subgraphs/subgraph.h` / `subgraph.cpp` | `Subgraph` data, `SubgraphLease`, current-subgraph scope, creation, DAG edges, parent/child/ancestor queries |
 | `subgraphs/context.*`, `flags.cpp`, `traversal.cpp`, `scope.h` | `GraphContext`, flag summaries, update traversal, scopes |
 
-**C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header.
+**C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header (ABI version 1.4). A type can be registered with `ATG_TYPE_FLAG_LAYOUT_PENDING`: until the adapter calls `atg_type_set_ready`, the engine compares it by bytes, as native does while the layout of a type is still being built. Building the layout and deciding when it is ready belong to the language adapter.
 
 | File | Responsibility |
 |---|---|
@@ -230,9 +230,9 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 
 ## Parity with Apple Native
 
-- **25/25 CTest** in `Debug`, `Release`, `ASan` and `UBSan`.
-- **0 / 21,000 differences** between Apple Native and `AtomicGraph` C++ in the 7-phase differential probe.
-- **15 / 15 real traces** with **0 problems** (`11/15` in `SAME_SET` `0/0`; the remaining 4 correspond to heap `malloc` ordering in `navigation-2` and deferred-queue timing in `transition-1..3`).
+- **29/29 CTest** in `Debug`, `Release`, `ASan` and `UBSan` on macOS arm64.
+- **0 / 21,000 differences** between Apple Native and `AtomicGraph` C++ in the 7-phase differential probe, and 0 differences again in 7,000 seeds (1,000 per phase) after the dirty-bit fix in `e955e92`. The probe runs with `AG_ASYNC_LAYOUTS=0`, so it does not measure the cold window of native layouts (see below).
+- **15 / 15 real traces** replayed with **0 problems**; **14/15** have the same set of events as Apple Native (`SAME_SET`, no missing and no extra). `transition-1..3` matched after `e955e92`: the engine used to clear the dirty bit of a node whose owner subgraph was being invalidated. `navigation-2` still differs (3 missing and 11 extra events); it also differs in `SwiftAttributeGraph` and the native recordings do not repeat each other in that scenario, so it is treated as not reproducible until a control run proves it. In every recording the number of exactly equal events is lower than the number of events in the same set; the rest differ in order.
 - **10 / 10 Swift tests** passing on the `AtomicGraph` adapter (`bindings/swift/`).
 
 ## Using the C ABI and bindings for other languages
@@ -256,8 +256,8 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 25 CTest targets (21 C++ suites and 4 C ABI tests), each with several scenarios.
-The final output line in each configuration is `100% tests passed out of 25`.
+the current suite contains 29 CTest targets (24 C++ suites and 5 C ABI tests), each with several scenarios.
+The final output line in each configuration is `100% tests passed out of 29`.
 
 The tests adapt scenarios from IdentityTests, ReusedAttributeIdentityTests,
 EdgeVectorPageTests, CacheAndSidePageReservationTests, NativeBodyLayoutTests,
@@ -392,7 +392,7 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan and Release (`-O3`), with **25/25 CTest** in each configuration and **10/10 Swift tests**.
-- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration and **10/10 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan and Release (`-O3`), with **29/29 CTest** in each configuration and **10/10 Swift tests**.
+- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 4 newer targets have not been run on Windows) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Multithreading and Swift `Comparison`/reflection remain outside the current scope.
