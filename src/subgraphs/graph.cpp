@@ -88,7 +88,7 @@ void Graph::invalidateContext(std::uint32_t sgContext) {
         if (slot.object && slot.object->id != root_ && slot.object->context == sgContext && !slot.object->falling)
             targets.push_back(slot.object->id);
     }
-    // Defer subgraph invalidation across the batch to match AG::Graph::Context::~Context (0x1b1a53084).
+    // Defer subgraph invalidation across the batch to match AG::Graph::Context::~Context.
     bool wasDeferring = beginDeferringInvalidation();
     struct DeferGuard {
         Graph* g;
