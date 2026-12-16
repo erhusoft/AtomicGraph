@@ -20,7 +20,7 @@ inline constexpr TraceEventMask kTraceEventMaskAll = ~std::uint32_t{0};
 /// Identifier returned by ``Graph::registerNamedEvent`` for subsystem-scoped custom events.
 using NamedEventId = std::uint32_t;
 
-/// Event kinds emitted to attached trace listeners (`AGTrace`).
+/// Event kinds emitted to attached trace listeners.
 enum class TraceEventKind {
     /// A top-level update pass began.
     beginUpdate,
@@ -52,15 +52,15 @@ enum class TraceEventKind {
     removeChild,
     /// `setNeedsUpdate()` was raised on the graph.
     setNeedsUpdate,
-    /// A cooperative update deadline was installed (`AGTraceEventsDeadline`).
+    /// A cooperative update deadline was installed.
     setDeadline,
     /// An active update deadline was observed to have passed.
     passedDeadline,
     /// A custom named event was recorded via ``Graph::recordNamedEvent``.
     namedEvent,
-    /// A rule attribute began executing its body (`AGTrace.begin_update_attribute`).
+    /// A rule attribute began executing its body.
     beginUpdateAttribute,
-    /// A subgraph began an update pass (`AGTrace.begin_update_subgraph`; `primary` = subgraph, `secondary.index` = flags).
+    /// A subgraph began an update pass (`primary` = subgraph, `secondary.index` = flags).
     beginUpdateSubgraph,
 };
 
@@ -116,7 +116,7 @@ struct AttributeProfile {
     std::uint64_t totalDurationNs = 0;
 };
 
-/// Timestamped mark recorded in a graph's profile (`AGGraphMarkProfile`).
+/// Timestamped mark recorded in a graph's profile.
 struct ProfileMark {
     /// Monotonic steady-clock timestamp in nanoseconds.
     std::uint64_t timestampNs = 0;

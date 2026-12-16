@@ -1,7 +1,7 @@
 #include "rules/context.h"
 #include "tests/check.h"
 struct Pair { std::int64_t a, b; bool operator==(const Pair&) const = default; };
-// Adapted from OffsetIndirectEdgeCompareTests (partial, full, zero and sticky ranges).
+// Tests partial, full, zero-length, and sticky range comparisons.
 int main() {
     atg::Graph g;
     auto s = g.input<Pair>(g.root(), {1, 10});

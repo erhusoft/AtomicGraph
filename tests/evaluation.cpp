@@ -1,7 +1,7 @@
 #include "rules/context.h"
 #include "tests/check.h"
 #include <string>
-// Adapted from RuleTests, StatefulRuleTests, and ColdChainDepthTests.
+// Tests rule evaluation, stateful values, and deep cold chains.
 int main() {
     atg::Graph g;
     auto root = g.root();

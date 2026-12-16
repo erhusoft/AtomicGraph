@@ -12,7 +12,7 @@ namespace atg {
 /// Opaque 1-based identifier of a ``TreeElement`` within a ``Graph`` (`0` = null).
 using TreeElementId = std::uint64_t;
 
-/// Keyed attribute entry attached to a ``TreeElement`` (`AGTreeValue`).
+/// Keyed attribute entry attached to a ``TreeElement``.
 struct TreeValue {
     /// User-supplied key describing this value entry.
     std::string key;
@@ -24,7 +24,7 @@ struct TreeValue {
     std::uint32_t flags = 0;
 };
 
-/// Hierarchical debug/structure element owned by a ``Subgraph`` (`AGTreeElement`).
+/// Hierarchical debug/structure element owned by a ``Subgraph``.
 struct TreeElement {
     /// Identifier of this tree element.
     TreeElementId id = 0;

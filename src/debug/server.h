@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <string>
 namespace atg {
-/// Bind mode for ``DebugServer::start`` (`AGDebugServerMode`).
+/// Bind mode for ``DebugServer::start``.
 enum class DebugServerMode : std::uint32_t {
     /// Disabled (do not bind a socket).
     none = 0,
@@ -18,7 +18,7 @@ enum class DebugServerMode : std::uint32_t {
     network = 2,
 };
 
-/// Cross-platform non-blocking TCP debug server (`AGDebugServerStart`/`Stop`/`CopyURL`/`Run`).
+/// Cross-platform non-blocking TCP debug server.
 class DebugServer {
 public:
     /// Starts the TCP listener on `port` (`0` requests an ephemeral port). Returns `true` if running.

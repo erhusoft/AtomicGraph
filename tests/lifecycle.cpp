@@ -1,7 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from InvalidateAllValuesTests, DeferredInvalidationDeliveryTests,
-// SubgraphInvalidationInRuleTests, WriteDuringUpdateTests and SetValueReservationTests.
+// Tests invalidation delivery, cached values, and writes during updates.
 int main() {
     atg::Graph g;
     auto parent = g.makeSubgraph(g.root()), child = g.makeSubgraph(parent);

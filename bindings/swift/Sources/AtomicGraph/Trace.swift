@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  Trace.swift
 //  Created by erhusoft on 2026-12-13.
@@ -5,7 +6,7 @@
 import CAtomicGraph
 import Foundation
 
-/// Native-compatible trace callback table (`AGTrace`).
+/// C ABI trace callback table.
 public struct Trace {
     /// A callback invoked when the graph removes an edge; arguments are context, reader, and input identifiers.
     public var remove_edge: (@convention(c) (UnsafeMutableRawPointer?, UInt64, UInt64) -> Void)?

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //  AtomicGraph
 //  GraphContext.swift
 //  Created by erhusoft on 2026-12-13.
@@ -5,7 +6,7 @@
 import CAtomicGraph
 import Foundation
 
-/// Observation & invalidation context over a `Graph` (`AGGraphContext`).
+/// Observation and invalidation context over a `Graph`.
 public final class GraphContext {
     /// The graph observed by this context.
     public let graph: Graph
@@ -33,7 +34,7 @@ public final class GraphContext {
         atgCheck(atg_context_set_needs_update(cCtx))
     }
 
-    /// User context pointer associated with this graph context (`AGGraphGetContext` / `AGGraphSetContext`).
+    /// User context pointer associated with this graph context.
     public var context: UnsafeRawPointer? = nil
 
     /// Registers an update callback on this context.

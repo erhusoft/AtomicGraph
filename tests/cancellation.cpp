@@ -1,6 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from CancellationTests and SubgraphDirtyUpdateGateTests.
+// Exercises update cancellation and preservation of the prior value.
 int main() {
     atg::Graph g;
     auto a = g.input<int>(g.root(), 10);

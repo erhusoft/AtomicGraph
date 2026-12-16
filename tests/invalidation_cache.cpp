@@ -1,7 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from IdentityTests, SubgraphTests, NodeCacheAndUpdateCallbackTests,
-// CacheRecyclingTests, CacheAndSidePageReservationTests, and EdgeVectorPageTests.
+// Exercises invalidation, callback delivery, cache recycling, and edge storage.
 int main() {
     {
     atg::Graph g;

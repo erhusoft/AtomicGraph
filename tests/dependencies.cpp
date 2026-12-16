@@ -1,7 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from StatefulRuleTests, ReadOptionsTests, PreOrderEdgeRecordingTests,
-// IndirectTests and VersionedReadPropagationTests.
+// Tests dependency registration, read options, and version propagation.
 int main() {
     atg::Graph g;
     auto root = g.root();

@@ -5,8 +5,7 @@ struct Pair {
     std::uint32_t first, second;
     bool operator==(const Pair&) const = default;
 };
-// Adapted from IndirectTests, OffsetAttributeTests, OffsetReservationSizeTests,
-// IndirectOutputEdgeReservationTests, and OffsetIndirectEdgeCompareTests.
+// Tests indirect redirection, offset projections, dependencies, and change detection.
 int main() {
     atg::Graph g;
     auto srcOwner = g.makeSubgraph(), viewOwner = g.makeSubgraph(), readerOwner = g.makeSubgraph();

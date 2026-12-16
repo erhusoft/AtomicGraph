@@ -1,7 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
-// Adapted from SubgraphDirtyUpdateGateTests, SubgraphSwapRemoveTests,
-// SubgraphTests and SubgraphMixedTagsTests (without native probes).
+// Tests subgraph update gates, edge removal, and mixed-context traversal.
 int main() {
     atg::Graph g;
     auto parent = g.makeSubgraph(), child = g.makeSubgraph(parent);
