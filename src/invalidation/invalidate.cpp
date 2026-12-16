@@ -31,7 +31,10 @@ void Graph::invalidate(Id id) {
     auto parents = subgraph(id).parents;
     for (auto parent : parents) {
         if (isLive(parent)) {
-            std::erase_if(subgraph(parent).children, [&](const auto& c) { return c.first == id; });
+            // Native removes a child by moving the parent's last child into its slot.
+            auto& siblings = subgraph(parent).children;
+            auto slot = std::find_if(siblings.begin(), siblings.end(), [&](const auto& c) { return c.first == id; });
+            if (slot != siblings.end()) { *slot = siblings.back(); siblings.pop_back(); }
         }
         std::erase(subgraph(id).parents, parent);
     }
@@ -48,24 +51,31 @@ void Graph::flushInvalidations() {
     while (!pendingInvalidations_.empty()) {
         auto root = pendingInvalidations_.back(); pendingInvalidations_.pop_back();
         if (!isLive(root)) continue;
-        std::vector<Id> stack{root}, plan;
+        std::vector<Id> stack, plan;
         std::unordered_set<std::uint64_t> seen;
         auto context = subgraph(root).context;
-        while (!stack.empty()) {
-            auto next = stack.back(); stack.pop_back();
-            if (!seen.insert(next.raw()).second) continue;
-            auto& sg = subgraph(next); sg.falling = true; sg.removing = true; plan.push_back(next);
+        // Native marks and traces a subgraph when it discovers it, walking each child list in order;
+        // the removal plan keeps the order in which subgraphs leave the stack.
+        auto schedule = [&](Id id) {
+            if (!seen.insert(id.raw()).second) return;
+            auto& sg = subgraph(id); sg.falling = true; sg.removing = true;
             if (!sg.invalidationTraced) {
                 sg.invalidationTraced = true;
-                if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, next);
+                if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
             }
-            auto children = sg.children;
+            stack.push_back(id);
+        };
+        schedule(root);
+        while (!stack.empty()) {
+            auto next = stack.back(); stack.pop_back();
+            plan.push_back(next);
+            auto children = subgraph(next).children;
             for (auto [child, tag] : children) {
                 (void)tag;
                 if (subgraph(child).context != context) continue;
                 auto parents = subgraph(child).parents;
                 for (auto parent : parents) if (parent != next) removeChild(parent, child);
-                stack.push_back(child);
+                schedule(child);
             }
         }
         // Every notice sees every value in this invalidation closure still alive.
