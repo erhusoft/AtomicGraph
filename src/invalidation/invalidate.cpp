@@ -73,11 +73,17 @@ void Graph::flushInvalidations() {
             auto observers = std::move(subgraph(id).observers);
             for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
         }
-        for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
-            auto members = std::exchange(subgraph(*i).members, {});
-            for (auto member : members) freeNode(member);
+        // Keep every node alive while disconnecting the removal closure.
+        // Offset and indirect paths may still be traversed by later removals.
+        for (auto id : plan) {
+            auto members = subgraph(id).members;
+            for (auto member : members) disconnectNode(member);
         }
-        for (auto i = plan.rbegin(); i != plan.rend(); ++i) {
+        for (auto id : plan) {
+            auto members = std::exchange(subgraph(id).members, {});
+            for (auto member : members) destroyNode(member);
+        }
+        for (auto i = plan.begin(); i != plan.end(); ++i) {
             clearSubgraphTree(*i);
             auto& sg = subgraph(*i);
             for (auto parent : sg.parents) {
@@ -113,6 +119,7 @@ void Graph::invalidate() {
     for (auto& slot : subgraphs_) {
         if (slot.object && slot.object->id != root_) live.push_back(slot.object->id);
     }
+    sortSubgraphsForInvalidation(live);
     {
         bool wasDeferring = beginDeferringInvalidation();
         struct DeferGuard {

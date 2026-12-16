@@ -15,6 +15,7 @@ void Graph::detachOffsetReaders(Id id) {
         auto readers = node(offset).outputs;
         for (auto reader : readers) {
             auto& n = node(reader);
+            if (subgraph(n.owner).removing) continue;
             if (n.kind == NodeKind::offset) { stack.push_back(reader); continue; }
             if (n.kind == NodeKind::indirect) continue;
             bool hadInput = false;

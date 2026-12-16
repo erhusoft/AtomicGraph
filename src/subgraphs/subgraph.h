@@ -8,6 +8,7 @@
 #include "cache/node_cache.h"
 #include "pages/zone.h"
 #include "tree/tree.h"
+#include <optional>
 #include <vector>
 namespace atg {
 /// Token returned by ``Graph::onInvalidate`` that can be passed to ``Graph::removeObserver``.
@@ -50,5 +51,7 @@ struct Subgraph {
     Id treeOwner;
     /// User-assigned subgraph index.
     std::uint32_t index = 0;
+    /// Optional external allocation order for deterministic recording replay.
+    std::optional<std::uint64_t> invalidationOrderKey;
 };
 }

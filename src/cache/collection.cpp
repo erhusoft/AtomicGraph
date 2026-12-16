@@ -19,11 +19,38 @@ void Graph::removeAllInputs(Id id) {
 }
 void Graph::freeNode(Id id) {
     if (!contains(id)) return;
+    disconnectNode(id);
+    destroyNode(id);
+}
+void Graph::disconnectNode(Id id) {
+    if (!contains(id)) return;
     auto& n = node(id);
-    removeAllInputs(id);
-    for (auto consumer : n.outputs) if (contains(consumer)) {
+    if (!subgraph(n.owner).removing) {
+        removeAllInputs(id);
+    } else {
+        for (const auto& edge : n.inputs) {
+            if (!contains(edge.source) || subgraph(node(edge.source).owner).removing) continue;
+            releaseOutput(edge);
+            std::erase(node(edge.source).outputs, id);
+            parkIfUnreferenced(edge.source);
+        }
+    }
+    auto outputs = n.outputs;
+    for (auto consumer : outputs) if (contains(consumer)) {
         auto& other = node(consumer);
         if (subgraph(other.owner).removing) continue;
+        if (n.kind == NodeKind::offset && other.kind == NodeKind::indirect) {
+            // Native offset removal stops at an intermediate offset in the
+            // removal batch. A removed terminal producer still cleans up its
+            // own outputs, including producers already queued for teardown.
+            auto source = n.source;
+            bool blocked = false;
+            while (contains(source) && node(source).kind == NodeKind::offset) {
+                blocked |= subgraph(node(source).owner).removing;
+                source = node(source).source;
+            }
+            if (blocked && contains(source) && !subgraph(node(source).owner).falling) continue;
+        }
         bool hadInput = false;
         for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e); hadInput = true; }
         std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });
@@ -49,6 +76,10 @@ void Graph::freeNode(Id id) {
             rebuildView(consumer); other.dirty = true;
         }
     }
+}
+void Graph::destroyNode(Id id) {
+    if (!contains(id)) return;
+    auto& n = node(id);
     auto& sg = subgraph(n.owner);
     bool wasIndirect = n.kind != NodeKind::direct;
     sg.cache.remove(id); std::erase(sg.members, id);

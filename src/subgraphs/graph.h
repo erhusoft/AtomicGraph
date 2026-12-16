@@ -126,6 +126,7 @@ class Graph {
     bool isContextUpdating(std::uint32_t sgContext) const;
     /// Marks a subgraph context as invalidated.
     void invalidateContext(std::uint32_t sgContext);
+    void sortSubgraphsForInvalidation(std::vector<Id>& ids) const;
     /// Notifies a consumer context of a source invalidation.
     void notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext);
     /// Clears pending update flags on graph contexts.
@@ -164,6 +165,10 @@ class Graph {
     void addSummary(Id subgraph, std::uint8_t flags);
     /// Destroys an attribute node and releases its storage.
     void freeNode(Id id);
+    /// Removes connections to surviving nodes while retaining node storage.
+    void disconnectNode(Id id);
+    /// Releases a node after its connections have been removed.
+    void destroyNode(Id id);
     /// Removes all dependency inputs of an attribute.
     void removeAllInputs(Id id);
     /// Parks a cached attribute when it has no readers.
@@ -229,6 +234,11 @@ public:
     void invalidateAllValues();
     /// Invalidates `subgraph` and all same-context descendants, notifying observers before freeing nodes.
     void invalidate(Id subgraph);
+    /// Supplies the allocation order recorded by an external engine.
+    /// Without a key, teardown retains the stable slot order.
+    void setSubgraphInvalidationOrderKey(Id id, std::uint64_t key) {
+        subgraph(id).invalidationOrderKey = key;
+    }
     /// Returns `true` if `id` is a live subgraph that has not started invalidating.
     bool isValid(Id id) const { return isLive(id) && !subgraph(id).falling; }
     /// Flushes any queued subgraph invalidations when not inside an update or deferral scope.
