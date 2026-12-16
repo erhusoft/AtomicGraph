@@ -133,7 +133,8 @@ void Graph::update(Id target) {
     while (!stack.empty()) {
         auto& f = stack.back(); auto& n = node(f.id);
         if (!isValid(n.owner)) {
-            n.dirty = false; n.force = false; n.pendingView = false;
+            // Native leaves the dirty bit alone for a node whose owner is being invalidated (transition-1..3 replays).
+            n.force = false; n.pendingView = false;
             pop(); continue;
         }
         if (!f.started) {
