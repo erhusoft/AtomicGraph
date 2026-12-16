@@ -84,8 +84,9 @@ int main() {
         });
         CHECK(graph.value(reader) == 0);
         graph.set(source, 1);
-        CHECK(graph.value(reader) == 0);
-        CHECK(runs == 1);
+        // The pre-pass skips the falling `leaf`; the dynamic read inside `reader` still runs it (native 15.8.3).
+        CHECK(graph.value(reader) == 1);
+        CHECK(runs == 2);
     }
     {
         atg::Graph graph;

@@ -96,7 +96,7 @@ void Graph::update(Id target) {
     struct Frame {
         Id id;
         std::size_t next = 0;
-        bool changed = false, started = false, cancelled = false, admitted = false;
+        bool changed = false, started = false, cancelled = false;
         Id waiting, prefetched;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
@@ -132,15 +132,6 @@ void Graph::update(Id target) {
     push(target);
     while (!stack.empty()) {
         auto& f = stack.back(); auto& n = node(f.id);
-        if (!f.admitted) {
-            f.admitted = true;
-            // A rule reached directly (update target or dynamic read) whose owner is already falling keeps its
-            // dirty bit. Once admitted, a frame runs to completion even if its owner starts falling meanwhile.
-            if (n.kind == NodeKind::direct && !isValid(n.owner)) {
-                n.force = false; n.pendingView = false;
-                pop(); continue;
-            }
-        }
         if (!f.started) {
             if (n.kind != NodeKind::direct) {
                 if (!f.cancelled && contains(n.dependency)
