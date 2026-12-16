@@ -235,6 +235,18 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 - **15 / 15 real traces** replayed with **0 problems**; **14/15** have the same set of events as Apple Native (`SAME_SET`, no missing and no extra). `transition-1..3` matched after `e955e92`: the engine used to clear the dirty bit of a node whose owner subgraph was being invalidated. `navigation-2` still differs (3 missing and 11 extra events); it also differs in `SwiftAttributeGraph` and the native recordings do not repeat each other in that scenario, so it is treated as not reproducible until a control run proves it. In every recording the number of exactly equal events is lower than the number of events in the same set; the rest differ in order.
 - **10 / 10 Swift tests** passing on the `AtomicGraph` adapter (`bindings/swift/`).
 
+### Known differences from Apple Native
+
+None of these changes a result: values, the rules that run and the writes agree with native in everything measured. They are listed so nobody has to rediscover them.
+
+| Difference | What we know |
+|---|---|
+| **Order of `dirtied` and `edges add` events** | Same set of events, different order, in all 15 replays. Native keeps that order in most runs (it differed between two native runs in 2 of 10 comparisons). The engine appends output edges and visits them from the end, as native does; the replayer evaluates a pending source before it records the read edge, which may explain part of it. Reversing that order in the replayer made the replays worse, so the cause is not closed. |
+| **Removing an output edge** | Native moves the last output into the freed slot, so the list order changes; the engine keeps the order (`std::erase`). Changing the engine alone did not change the replay order. Not changed yet. |
+| **Counts native does not repeat** | Edges removed when several subgraphs are invalidated together differ between native recordings of the same scenario (`navigation`: 120, 123, 120). The order of `setValue` writes, update callbacks and changed-flag reads also differs between two native runs (6 of 10 comparisons). No parity is possible there. |
+| **`navigation-2`** | 3 missing and 11 extra events; `navigation-1` and `-3` match. It also differs in the Swift prototype. |
+| **Cold window of comparison layouts** | Native builds the layout of a type in the background and compares by bytes until it is ready. The differential probe runs with `AG_ASYNC_LAYOUTS=0`, so this window is not measured. The engine supports it (`ATG_TYPE_FLAG_LAYOUT_PENDING`, `atg_type_set_ready`); no adapter uses it yet. |
+
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
