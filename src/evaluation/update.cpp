@@ -96,7 +96,7 @@ void Graph::update(Id target) {
     struct Frame {
         Id id;
         std::size_t next = 0;
-        bool changed = false, started = false, cancelled = false;
+        bool changed = false, started = false, cancelled = false, admitted = false;
         Id waiting, prefetched;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
@@ -132,10 +132,14 @@ void Graph::update(Id target) {
     push(target);
     while (!stack.empty()) {
         auto& f = stack.back(); auto& n = node(f.id);
-        if (!isValid(n.owner)) {
-            // Native leaves the dirty bit alone for a node whose owner is being invalidated (transition-1..3 replays).
-            n.force = false; n.pendingView = false;
-            pop(); continue;
+        if (!f.admitted) {
+            f.admitted = true;
+            // A rule reached directly (update target or dynamic read) whose owner is already falling keeps its
+            // dirty bit. Once admitted, a frame runs to completion even if its owner starts falling meanwhile.
+            if (n.kind == NodeKind::direct && !isValid(n.owner)) {
+                n.force = false; n.pendingView = false;
+                pop(); continue;
+            }
         }
         if (!f.started) {
             if (n.kind != NodeKind::direct) {
@@ -157,6 +161,19 @@ void Graph::update(Id target) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
                 // Resume past this input even if its update leaves it dirty.
                 if (e.prefetches && f.prefetched != e.source && (source.dirty || source.pendingView)) {
+                    // Native checks the owner of the resolved producer only when it would push it: a dirty
+                    // producer whose subgraph is being invalidated is not updated, and the reader must re-run.
+                    // A frame already on the stack keeps running even if its subgraph starts falling.
+                    auto producer = e.source;
+                    while (contains(producer) && node(producer).kind != NodeKind::direct && contains(node(producer).source))
+                        producer = node(producer).source;
+                    if (contains(producer) && node(producer).kind == NodeKind::direct
+                        && (node(producer).dirty || !node(producer).value.has_value()) && !isValid(node(producer).owner)) {
+                        f.prefetched = {};
+                        f.changed = true;
+                        ++f.next;
+                        continue;
+                    }
                     f.prefetched = e.source;
                     push(e.source); pushed = true; break;
                 }
