@@ -147,5 +147,27 @@ int main() {
         CHECK(graph.value(reader) == 0);
         CHECK((removed == std::vector<atg::Id>{second.id, first.id}));
     }
+    {
+        atg::Graph graph;
+        auto root = graph.root();
+        auto source = graph.input<int>(root, 0);
+        auto reader = [&](atg::Attribute<int> input) {
+            return graph.rule<int>(root, [input](atg::Context& c) -> atg::RuleTask {
+                co_return co_await c.read(input);
+            });
+        };
+        auto a = reader(source);
+        auto childA = reader(a);
+        auto b = reader(source);
+        auto childB = reader(b);
+        CHECK(graph.value(childA) == 0);
+        CHECK(graph.value(childB) == 0);
+        std::vector<atg::Id> dirtied;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::markDirty && event.changed) dirtied.push_back(event.primary);
+        });
+        graph.set(source, 1);
+        CHECK((dirtied == std::vector<atg::Id>{b.id, a.id, childA.id, childB.id}));
+    }
 
 }

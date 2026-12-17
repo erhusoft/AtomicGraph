@@ -12,7 +12,7 @@ void Graph::parkIfUnreferenced(Id id) {
 void Graph::removeAllInputs(Id id) {
     auto& n = node(id);
     for (auto& edge : n.inputs) if (contains(edge.source)) {
-        releaseOutput(edge);
+        releaseOutput(edge, id);
         std::erase(node(edge.source).outputs, id); parkIfUnreferenced(edge.source);
     }
     n.inputs.clear();
@@ -30,7 +30,7 @@ void Graph::disconnectNode(Id id) {
     } else {
         for (const auto& edge : n.inputs) {
             if (!contains(edge.source) || subgraph(node(edge.source).owner).removing) continue;
-            releaseOutput(edge);
+            releaseOutput(edge, id);
             std::erase(node(edge.source).outputs, id);
             parkIfUnreferenced(edge.source);
         }
@@ -52,7 +52,7 @@ void Graph::disconnectNode(Id id) {
             if (blocked && contains(source) && !subgraph(node(source).owner).falling) continue;
         }
         bool hadInput = false;
-        for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e); hadInput = true; }
+        for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e, consumer); hadInput = true; }
         std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });
         if (hadInput && !traces_.empty() && other.kind == NodeKind::direct && other.owner != n.owner) {
             emitTrace(TraceEventKind::removeEdge, consumer, id);

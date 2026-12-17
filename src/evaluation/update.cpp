@@ -39,13 +39,8 @@ void Graph::propagate(Id id) {
             }
         }
     };
-    markUnprefetched(id);
-    propagateStack_.clear();
-    auto& rootOutputs = node(id).outputs;
-    propagateStack_.insert(propagateStack_.end(), rootOutputs.begin(), rootOutputs.end());
-    while (!propagateStack_.empty()) {
-        auto next = propagateStack_.back(); propagateStack_.pop_back();
-        if (!contains(next) || !nodes_.markVisited(next.index(), epoch)) continue;
+    auto mark = [&](Id next) {
+        if (!contains(next) || !nodes_.markVisited(next.index(), epoch)) return false;
         auto& n = nodes_.at(next.index());
         bool wasDirty = n.dirty;
         n.dirty = true;
@@ -54,9 +49,46 @@ void Graph::propagate(Id id) {
             ++invalidationCount_;
             markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
-            if (!n.outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
+            if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
         }
-        propagateStack_.insert(propagateStack_.end(), n.outputs.begin(), n.outputs.end());
+        return contains(next);
+    };
+    markUnprefetched(id);
+    std::vector<Id> pending{id}, offsets;
+    // Callbacks reached from mark() may change the graph, so each walk iterates a snapshot.
+    // Reuse the snapshot buffers instead of copying each visited output list.
+    std::vector<Id> offsetReaders, readers;
+    auto collectOffsets = [&](Id source) {
+        if (!node(source).hasOffsetReaders) return;
+        for (auto out : node(source).outputs)
+            if (contains(out) && node(out).kind == NodeKind::offset) offsets.push_back(out);
+    };
+    while (!pending.empty()) {
+        auto source = pending.back();
+        pending.pop_back();
+        if (!contains(source)) continue;
+        if (node(source).kind == NodeKind::offset) {
+            const auto& outputs = node(source).outputs;
+            offsetReaders.assign(outputs.begin(), outputs.end());
+            for (auto it = offsetReaders.rbegin(); it != offsetReaders.rend(); ++it)
+                if (mark(*it)) pending.push_back(*it);
+            continue;
+        }
+
+        // Propagate to projection values as well as to the flattened reader list.
+        collectOffsets(source);
+        while (!offsets.empty()) {
+            auto offset = offsets.back();
+            offsets.pop_back();
+            if (mark(offset)) collectOffsets(offset);
+        }
+
+        // Notify all immediate readers in reverse slot order before visiting descendants.
+        if (!contains(source)) continue;
+        const auto& outputs = node(source).propagationOutputs;
+        readers.assign(outputs.begin(), outputs.end());
+        for (auto it = readers.rbegin(); it != readers.rend(); ++it)
+            if (mark(*it) && !node(*it).outputs.empty()) pending.push_back(*it);
     }
 }
 void Graph::update(Id target) {
@@ -243,7 +275,7 @@ void Graph::update(Id target) {
             auto& e = *it;
             if (!e.read && !e.always) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
-                releaseOutput(e);
+                releaseOutput(e, f.id);
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
             else {

@@ -30,9 +30,11 @@ void Graph::recordRead(Id consumer, Id source, bool read, bool always, bool rese
         n.inputCapacity = n.inputCapacity ? n.inputCapacity * 2 : 2;
         subgraph(n.owner).zone.reallocate(n.inputBlock, n.inputCapacity * 5, 1);
     }
-    if (reserveOutput) this->reserveOutput(source);
-    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, reserveOutput ? outputTarget(source) : Id{}};
+    const auto target = reserveOutput ? outputTarget(source) : Id{};
+    if (target) registerOutput(target, consumer);
+    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, target};
     n.inputs.insert(position, edge); s.outputs.push_back(consumer);
+    s.hasOffsetReaders |= n.kind == NodeKind::offset;
     if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::addEdge, consumer, source);
 }
 std::vector<Id> Graph::inputs(Id id) const {
