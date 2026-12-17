@@ -60,9 +60,10 @@ int main() {
         graph.setFlags(controller.id, 1);
         graph.set(source, 1);
         graph.updateSubgraph(root, 1);
-        CHECK(leafRuns == 1);
+        // The controller starts invalidation, but the reader still sees the leaf during this update.
+        CHECK(leafRuns == 2);
         CHECK(!graph.contains(value.id));
-        CHECK(graph.value(reader) == 0);
+        CHECK(graph.value(reader) == 1);
     }
     {
         atg::Graph graph;

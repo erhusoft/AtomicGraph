@@ -126,5 +126,26 @@ int main() {
         CHECK(graph.isDirty(cold.id));
         CHECK(!graph.isDirty(pendingReader.id));
     }
+    {
+        atg::Graph graph;
+        auto root = graph.root();
+        auto gate = graph.input<bool>(root, true);
+        auto first = graph.input<int>(root, 1);
+        auto second = graph.input<int>(root, 2);
+        auto reader = graph.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+            if (!(co_await c.read(gate))) co_return 0;
+            auto a = co_await c.read(first);
+            co_return a + (co_await c.read(second));
+        });
+        CHECK(graph.value(reader) == 3);
+        std::vector<atg::Id> removed;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::removeEdge && event.primary == reader.id)
+                removed.push_back(event.secondary);
+        });
+        graph.set(gate, false);
+        CHECK(graph.value(reader) == 0);
+        CHECK((removed == std::vector<atg::Id>{second.id, first.id}));
+    }
 
 }
