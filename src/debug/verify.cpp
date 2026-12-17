@@ -5,6 +5,9 @@
 
 #include "subgraphs/graph.h"
 #include <algorithm>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include <stdexcept>
 #include <string>
 namespace atg {
@@ -46,6 +49,30 @@ void Graph::verify() const {
             if (it == consumer.inputs.end()) {
                 throw std::logic_error("Graph::verify failed: asymmetric output edge on node #" + std::to_string(i));
             }
+        }
+    }
+
+    // Every live edge that reserved a propagation slot owns exactly one slot on its terminal producer.
+    using Slot = std::pair<std::uint64_t, std::uint64_t>;
+    std::unordered_map<std::uint64_t, std::vector<Slot>> expectedSlots;
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_.isLiveIndex(i)) continue;
+        const auto& n = nodes_.at(i);
+        for (const auto& edge : n.inputs)
+            if (contains(edge.outputTarget))
+                expectedSlots[edge.outputTarget.raw()].emplace_back(n.id.raw(), edge.source.raw());
+    }
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_.isLiveIndex(i)) continue;
+        const auto& n = nodes_.at(i);
+        std::vector<Slot> slots;
+        slots.reserve(n.terminalOutputs.size());
+        for (const auto& slot : n.terminalOutputs) slots.emplace_back(slot.reader.raw(), slot.input.raw());
+        auto expected = expectedSlots[n.id.raw()];
+        std::sort(slots.begin(), slots.end());
+        std::sort(expected.begin(), expected.end());
+        if (slots != expected) {
+            throw std::logic_error("Graph::verify failed: node #" + std::to_string(i) + " has stale or missing output slots");
         }
     }
 
