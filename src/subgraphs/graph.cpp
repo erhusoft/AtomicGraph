@@ -45,29 +45,37 @@ void Graph::drainUpdateCallbacks() {
     if (updating_ || inUpdateCallback_) return;
     inUpdateCallback_ = true;
     struct Guard { bool& flag; ~Guard() { flag = false; } } guard{inUpdateCallback_};
+    struct PendingCallback {
+        std::optional<std::uint64_t> orderKey;
+        std::function<void()> run;
+    };
     for (int iter = 0; iter < 1024; ++iter) {
-        std::vector<std::function<void()>> toRun;
+        std::vector<PendingCallback> toRun;
         bool firedAny = false;
-        if (defaultContext_ && defaultContext_->needsUpdate_) {
-            defaultContext_->needsUpdate_ = false;
-            defaultContext_->counterNeedsUpdate_ = false;
+        bool hasRecordedOrder = false;
+        auto enqueue = [&](GraphContext& ctx) {
+            ctx.needsUpdate_ = false;
+            ctx.counterNeedsUpdate_ = false;
             firedAny = true;
-            if (defaultContext_->updateCallback_) toRun.push_back(defaultContext_->updateCallback_);
-        }
+            if (!ctx.updateCallback_) return;
+            hasRecordedOrder |= ctx.updateCallbackOrderKey_.has_value();
+            toRun.push_back({ctx.updateCallbackOrderKey_, ctx.updateCallback_});
+        };
+        if (defaultContext_ && defaultContext_->needsUpdate_) enqueue(*defaultContext_);
         std::erase_if(sharedContexts_, [&](const std::weak_ptr<GraphContext>& w) {
             auto ctx = w.lock();
             if (!ctx) return true;
-            if (!ctx->invalidated_ && ctx->needsUpdate_) {
-                ctx->needsUpdate_ = false;
-                ctx->counterNeedsUpdate_ = false;
-                firedAny = true;
-                if (ctx->updateCallback_) toRun.push_back(ctx->updateCallback_);
-            }
+            if (!ctx->invalidated_ && ctx->needsUpdate_) enqueue(*ctx);
             return false;
         });
         if (!firedAny) break;
         needsUpdate_ = false;
-        for (auto& cb : toRun) cb();
+        if (hasRecordedOrder) {
+            std::stable_sort(toRun.begin(), toRun.end(), [](const auto& a, const auto& b) {
+                return a.orderKey && (!b.orderKey || *a.orderKey < *b.orderKey);
+            });
+        }
+        for (auto& cb : toRun) cb.run();
     }
 }
 

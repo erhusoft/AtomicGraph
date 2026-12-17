@@ -256,6 +256,8 @@ Nine further traces exercise rule callbacks, nested subgraphs and teardown (`cal
 
 The `edges add` sequence matches in all 87 transactions that contain edge additions across the 24 traces.
 
+The callback order investigation reproduces the native order of context callbacks and their reads and writes when the recording supplies context order keys. With those keys, the total rises from 1,321 to 1,353 exact categories out of 1,473.
+
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).

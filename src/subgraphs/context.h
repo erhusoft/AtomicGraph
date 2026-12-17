@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 namespace atg {
 class Graph;
 enum class CounterQueryType;
@@ -26,6 +27,7 @@ class GraphContext {
     std::uint32_t subgraphContext_ = 1;
     void* userContext_ = nullptr;
     std::function<void()> updateCallback_;
+    std::optional<std::uint64_t> updateCallbackOrderKey_;
     std::function<void(Id)> invalidationCallback_;
     bool needsUpdate_ = false;
     bool counterNeedsUpdate_ = false;
@@ -57,6 +59,8 @@ public:
 
     /// Registers a callback invoked when pending updates are drained for this context.
     void setUpdateCallback(std::function<void()> callback);
+    /// Orders replay callbacks by recorded context order. Contexts without a key keep creation order.
+    void setUpdateCallbackOrderKey(std::uint64_t key) { updateCallbackOrderKey_ = key; }
     /// Registers a callback invoked during dirty propagation when another context dirties a
     /// clean consumer with outputs belonging to this context.
     void setInvalidationCallback(std::function<void(Id)> callback);
