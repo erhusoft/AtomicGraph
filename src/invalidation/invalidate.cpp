@@ -5,8 +5,59 @@
 
 #include "subgraphs/graph.h"
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 namespace atg {
+std::vector<Id> Graph::membersInDisconnectOrder(Id owner) const {
+    const auto& members = subgraph(owner).members;
+    if (members.size() < 2) return members;
+    struct Member {
+        Id id;
+        Id base;
+        std::size_t baseIndex;
+        bool sourceInAnotherFallingSubgraph;
+    };
+    std::unordered_map<std::uint64_t, std::size_t> memberIndices;
+    memberIndices.reserve(members.size());
+    for (std::size_t i = 0; i < members.size(); ++i) memberIndices.emplace(members[i].raw(), i);
+
+    std::vector<Member> ordered;
+    ordered.reserve(members.size());
+    for (auto member : members) {
+        auto base = member;
+        for (;;) {
+            const auto& projection = node(base);
+            if (projection.kind != NodeKind::offset || !contains(projection.source)
+                || node(projection.source).owner != owner) break;
+            base = projection.source;
+        }
+        const auto& attribute = node(base);
+        const bool sourceInAnotherFallingSubgraph = attribute.kind == NodeKind::offset
+            && contains(attribute.source) && subgraph(node(attribute.source).owner).falling;
+        ordered.push_back({member, base, memberIndices.at(base.raw()), sourceInAnotherFallingSubgraph});
+    }
+
+    // Visit newer pages first and flagged attributes before the other members of that page.
+    // Keep each base and its local projections together. Process offsets into another
+    // falling subgraph after the local groups so that producer cleanup can reach them.
+    std::stable_sort(ordered.begin(), ordered.end(), [&](const Member& a, const Member& b) {
+        if (a.sourceInAnotherFallingSubgraph != b.sourceInAnotherFallingSubgraph)
+            return !a.sourceInAnotherFallingSubgraph;
+        const auto& left = node(a.base);
+        const auto& right = node(b.base);
+        if (left.reservation.local != right.reservation.local)
+            return left.reservation.local > right.reservation.local;
+        if ((left.flags != 0) != (right.flags != 0)) return left.flags != 0;
+        if (a.base == b.base) return a.id == a.base && b.id != b.base;
+        if (left.flags && left.flagSequence != right.flagSequence) return left.flagSequence > right.flagSequence;
+        return a.baseIndex > b.baseIndex;
+    });
+    std::vector<Id> result;
+    result.reserve(ordered.size());
+    for (const auto& member : ordered) result.push_back(member.id);
+    return result;
+}
+
 ObserverId Graph::onInvalidate(Id id, std::function<void()> callback) {
     auto& sg = subgraph(id);
     if (sg.falling) throw std::logic_error("Falling subgraph");
@@ -86,8 +137,7 @@ void Graph::flushInvalidations() {
         // Keep every node alive while disconnecting the removal closure.
         // Offset and indirect paths may still be traversed by later removals.
         for (auto id : plan) {
-            auto members = subgraph(id).members;
-            for (auto member : members) disconnectNode(member);
+            for (auto member : membersInDisconnectOrder(id)) disconnectNode(member);
         }
         for (auto id : plan) {
             auto members = std::exchange(subgraph(id).members, {});
