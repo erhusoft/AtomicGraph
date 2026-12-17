@@ -131,6 +131,38 @@ int main() {
         CHECK(redirects == 0);
         CHECK(graph.contains(producer.id) && graph.contains(indirect.id));
     }
+    for (bool viewSurvives : {false, true}) {
+        atg::Graph graph;
+        auto owner = graph.makeSubgraph();
+        auto source = graph.input<Pair>(owner, {10, 20});
+        auto root = graph.root();
+        auto projectionOwner = viewSurvives ? root : owner;
+        auto left = graph.offset<Pair, int>(projectionOwner, source, offsetof(Pair, x));
+        auto right = graph.offset<Pair, int>(projectionOwner, source, offsetof(Pair, y));
+        auto first = graph.rule<int>(root, [left, right](atg::Context& ctx) -> atg::RuleTask {
+            auto y = co_await ctx.read(right);
+            co_return y + (co_await ctx.read(left));
+        });
+        auto second = graph.rule<int>(root, [source](atg::Context& ctx) -> atg::RuleTask {
+            co_return (co_await ctx.read(source)).x;
+        });
+        auto third = graph.rule<int>(root, [right](atg::Context& ctx) -> atg::RuleTask {
+            co_return co_await ctx.read(right);
+        });
+        CHECK(graph.value(first) == 30);
+        CHECK(graph.value(second) == 10);
+        CHECK(graph.value(third) == 20);
+        std::vector<std::pair<atg::Id, atg::Id>> removed;
+        graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::removeEdge) removed.emplace_back(event.primary, event.secondary);
+        });
+        graph.invalidate(owner);
+        const std::vector<std::pair<atg::Id, atg::Id>> expected{
+            {first.id, left.id}, {first.id, right.id}, {second.id, source.id}, {third.id, right.id},
+        };
+        CHECK(removed == expected);
+        graph.verify();
+    }
     atg::Zone zone;
     CHECK(zone.allocate(0, 1).start == 24);
     auto boxed = g.input<int>(g.root(), 0, {256, 8});

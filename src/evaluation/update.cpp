@@ -57,7 +57,8 @@ void Graph::propagate(Id id) {
     std::vector<Id> pending{id}, offsets;
     // Callbacks reached from mark() may change the graph, so each walk iterates a snapshot.
     // Reuse the snapshot buffers instead of copying each visited output list.
-    std::vector<Id> offsetReaders, readers;
+    std::vector<Id> offsetReaders;
+    std::vector<OutputEdge> readers;
     auto collectOffsets = [&](Id source) {
         if (!node(source).hasOffsetReaders) return;
         for (auto out : node(source).outputs)
@@ -85,10 +86,10 @@ void Graph::propagate(Id id) {
 
         // Notify all immediate readers in reverse slot order before visiting descendants.
         if (!contains(source)) continue;
-        const auto& outputs = node(source).propagationOutputs;
+        const auto& outputs = node(source).terminalOutputs;
         readers.assign(outputs.begin(), outputs.end());
         for (auto it = readers.rbegin(); it != readers.rend(); ++it)
-            if (mark(*it) && !node(*it).outputs.empty()) pending.push_back(*it);
+            if (mark(it->reader) && !node(it->reader).outputs.empty()) pending.push_back(it->reader);
     }
 }
 void Graph::update(Id target) {

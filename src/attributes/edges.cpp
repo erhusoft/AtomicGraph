@@ -31,7 +31,7 @@ void Graph::recordRead(Id consumer, Id source, bool read, bool always, bool rese
         subgraph(n.owner).zone.reallocate(n.inputBlock, n.inputCapacity * 5, 1);
     }
     const auto target = reserveOutput ? outputTarget(source) : Id{};
-    if (target) registerOutput(target, consumer);
+    if (target) registerOutput(target, consumer, source);
     InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, target};
     n.inputs.insert(position, edge); s.outputs.push_back(consumer);
     s.hasOffsetReaders |= n.kind == NodeKind::offset;

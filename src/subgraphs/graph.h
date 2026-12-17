@@ -147,7 +147,7 @@ class Graph {
     /// Resolves the terminal producer for an attribute output.
     Id outputTarget(Id source) const;
     /// Registers a reader in the propagation output slots of its resolved source.
-    void registerOutput(Id target, Id reader);
+    void registerOutput(Id target, Id reader, Id input);
     /// Releases the output reference held by an input edge.
     void releaseOutput(const InputEdge& edge, Id reader);
     /// Orders members of a removal batch before disconnecting their edges.
@@ -651,7 +651,7 @@ public:
     template<class T> void set(Attribute<T> a, T value) {
         if (node(a.id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute");
         if (node(a.id).type != typeid(T)) throw std::invalid_argument("Invalid value type");
-        if (evaluating_ && !node(a.id).propagationOutputs.empty())
+        if (evaluating_ && !node(a.id).terminalOutputs.empty())
             throw std::logic_error("Cannot write a value with readers during evaluation");
         if (commitValue(a.id, std::move(value))) propagate(a.id);
     }
