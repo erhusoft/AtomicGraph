@@ -75,7 +75,6 @@ class Graph {
     NodeTable nodes_;
     std::vector<Slot<Subgraph>> subgraphs_;
     std::vector<std::uint32_t> freeSubgraphs_;
-    std::vector<Id> propagateStack_;
     Id root_;
     std::size_t maxDepth_ = 0;
     std::uint64_t flagCounter_ = 0;
@@ -147,10 +146,10 @@ class Graph {
     void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
     /// Resolves the terminal producer for an attribute output.
     Id outputTarget(Id source) const;
-    /// Reserves an output reference on a source attribute.
-    void reserveOutput(Id source);
+    /// Registers a reader in the propagation output slots of its resolved source.
+    void registerOutput(Id target, Id reader);
     /// Releases the output reference held by an input edge.
-    void releaseOutput(const InputEdge& edge);
+    void releaseOutput(const InputEdge& edge, Id reader);
     /// Rebuilds the source view of an indirect or offset attribute.
     void rebuildView(Id id);
     /// Refreshes a view after its source or dependency changes.
@@ -650,7 +649,8 @@ public:
     template<class T> void set(Attribute<T> a, T value) {
         if (node(a.id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute");
         if (node(a.id).type != typeid(T)) throw std::invalid_argument("Invalid value type");
-        if (evaluating_ && node(a.id).outputCount) throw std::logic_error("Cannot write a value with readers during evaluation");
+        if (evaluating_ && !node(a.id).propagationOutputs.empty())
+            throw std::logic_error("Cannot write a value with readers during evaluation");
         if (commitValue(a.id, std::move(value))) propagate(a.id);
     }
     /// Creates a stateful rule attribute in `owner` with an optional initial value.

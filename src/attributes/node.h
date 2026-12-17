@@ -7,6 +7,7 @@
 #include "attributes/attribute.h"
 #include "rules/task.h"
 #include "pages/zone.h"
+#include <algorithm>
 #include <any>
 #include <functional>
 #include <memory>
@@ -20,6 +21,51 @@ struct InputEdge {
     bool read = false, changed = true, always = false, keepForNextRun = false, prefetches = true;
     Id outputTarget;
 };
+/// Propagation slots of a producer, in slot order. Most producers have a single reader,
+/// so the first slot is stored inline and only larger lists allocate.
+class OutputSlots {
+public:
+    OutputSlots() = default;
+    OutputSlots(const OutputSlots& other) { *this = other; }
+    OutputSlots(OutputSlots&&) noexcept = default;
+    OutputSlots& operator=(const OutputSlots& other) {
+        if (this == &other) return *this;
+        size_ = 0;
+        for (const auto& slot : other) push_back(slot);
+        return *this;
+    }
+    OutputSlots& operator=(OutputSlots&&) noexcept = default;
+
+    std::size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    Id* begin() { return data(); }
+    Id* end() { return data() + size_; }
+    const Id* begin() const { return data(); }
+    const Id* end() const { return data() + size_; }
+    Id& back() { return data()[size_ - 1]; }
+    void pop_back() { --size_; }
+    void push_back(const Id& slot) {
+        if (size_ == capacity()) grow();
+        data()[size_++] = slot;
+    }
+
+private:
+    Id* data() { return heap_ ? heap_.get() : &inline_; }
+    const Id* data() const { return heap_ ? heap_.get() : &inline_; }
+    std::uint32_t capacity() const { return heap_ ? heapCapacity_ : 1; }
+    void grow() {
+        const std::uint32_t next = capacity() * 2;
+        auto storage = std::make_unique<Id[]>(next);
+        std::copy(begin(), end(), storage.get());
+        heap_ = std::move(storage);
+        heapCapacity_ = next;
+    }
+
+    std::uint32_t size_ = 0, heapCapacity_ = 0;
+    Id inline_{};
+    std::unique_ptr<Id[]> heap_;
+};
+static_assert(sizeof(OutputSlots) <= 32);
 class Context;
 /// Classification of a node in the graph.
 enum class NodeKind {
@@ -36,7 +82,6 @@ struct Node {
     NodeKind kind = NodeKind::direct;
     Id source, initialSource, dependency;
     std::function<std::any(const std::any&)> project;
-    std::size_t outputCount = 0;
     std::any value, body, observed;
     bool sticky = false, fullRange = false, needsInitialUpdate = false;
     std::uint8_t flags = 0;
@@ -47,8 +92,12 @@ struct Node {
     std::size_t inputCapacity = 0, outputCapacity = 0;
     std::vector<InputEdge> inputs;
     std::vector<Id> outputs;
+    // Consumers of this node or any of its immutable projections, in output-slot order.
+    OutputSlots propagationOutputs;
     std::uint64_t version = 0;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
+    /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
+    bool hasOffsetReaders = false;
     /// Whether the last update was cancelled while retaining its provisional value.
     bool cancelledUpdate = false;
     Layout valueLayout;
