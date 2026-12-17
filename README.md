@@ -275,7 +275,7 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 36 CTest targets (28 C++ suites, 6 C ABI tests and 2 nesting probes).
+the current suite contains 37 CTest targets (29 C++ suites, 6 C ABI tests and 2 nesting probes).
 The final output line in each configuration is `100% tests passed out of 34`.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
