@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
+# The oldest macOS the Swift packages that link this library run on. Other platforms ignore it.
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version" FORCE)
+endif()
 project(AtomicGraph LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
