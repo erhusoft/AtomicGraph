@@ -39,10 +39,16 @@ void Graph::propagate(Id id) {
             }
         }
     };
-    auto mark = [&](Id next) {
-        if (!contains(next) || !nodes_.markVisited(next.index(), epoch)) return false;
+    auto mark = [&](Id next, bool mainThread) {
+        if (!contains(next)) return false;
         auto& n = nodes_.at(next.index());
-        bool wasDirty = n.dirty;
+        const bool direct = n.kind == NodeKind::direct;
+        const bool firstVisit = nodes_.markVisited(next.index(), epoch);
+        // The main-thread requirement can propagate into a reader already reached by another path.
+        const bool newlyMainThreadDirty = direct && mainThread && !n.mainThreadDirty;
+        if (!firstVisit && !newlyMainThreadDirty) return false;
+        const bool wasDirty = n.dirty;
+        n.mainThreadDirty |= newlyMainThreadDirty;
         n.dirty = true;
         markUnprefetched(next);
         if (!wasDirty) {
@@ -51,10 +57,16 @@ void Graph::propagate(Id id) {
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
             if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
         }
+        // Keep walking through readers that were already dirty so readers added since then are reached.
         return contains(next);
     };
     markUnprefetched(id);
-    std::vector<Id> pending{id}, offsets;
+    struct Pending {
+        Id source;
+        bool mainThread;
+    };
+    std::vector<Pending> pending{{id, node(id).mainThreadDirty}};
+    std::vector<Id> offsets;
     // Callbacks reached from mark() may change the graph, so each walk iterates a snapshot.
     // Reuse the snapshot buffers instead of copying each visited output list.
     std::vector<Id> offsetReaders;
@@ -65,14 +77,14 @@ void Graph::propagate(Id id) {
             if (contains(out) && node(out).kind == NodeKind::offset) offsets.push_back(out);
     };
     while (!pending.empty()) {
-        auto source = pending.back();
+        auto [source, mainThread] = pending.back();
         pending.pop_back();
         if (!contains(source)) continue;
         if (node(source).kind == NodeKind::offset) {
             const auto& outputs = node(source).outputs;
             offsetReaders.assign(outputs.begin(), outputs.end());
             for (auto it = offsetReaders.rbegin(); it != offsetReaders.rend(); ++it)
-                if (mark(*it)) pending.push_back(*it);
+                if (mark(*it, mainThread)) pending.push_back({*it, mainThread || node(*it).mainThreadDirty});
             continue;
         }
 
@@ -81,15 +93,18 @@ void Graph::propagate(Id id) {
         while (!offsets.empty()) {
             auto offset = offsets.back();
             offsets.pop_back();
-            if (mark(offset)) collectOffsets(offset);
+            if (mark(offset, mainThread)) collectOffsets(offset);
         }
 
         // Notify all immediate readers in reverse slot order before visiting descendants.
         if (!contains(source)) continue;
         const auto& outputs = node(source).terminalOutputs;
         readers.assign(outputs.begin(), outputs.end());
-        for (auto it = readers.rbegin(); it != readers.rend(); ++it)
-            if (mark(it->reader) && !node(it->reader).outputs.empty()) pending.push_back(it->reader);
+        for (auto it = readers.rbegin(); it != readers.rend(); ++it) {
+            const auto reader = it->reader;
+            if (mark(reader, mainThread) && !node(reader).outputs.empty())
+                pending.push_back({reader, mainThread || node(reader).mainThreadDirty});
+        }
     }
 }
 void Graph::update(Id target) {
@@ -159,7 +174,15 @@ void Graph::update(Id target) {
         stack.back().propagationEpoch = propagationEpoch_;
         maxDepth_ = std::max(maxDepth_, stack.size());
     };
-    auto pop = [&] { nodes_.setInStack(stack.back().id.index(), false); stack.pop_back(); };
+    auto pop = [&] {
+        const auto id = stack.back().id;
+        if (contains(id)) {
+            auto& attribute = node(id);
+            if (!attribute.dirty && !attribute.requiresMainThread) attribute.mainThreadDirty = false;
+        }
+        nodes_.setInStack(id.index(), false);
+        stack.pop_back();
+    };
     cancelActive_ = [&] { for (auto& f : stack) f.cancelled = true; };
     currentCancelled_ = [&] { return stack.back().cancelled; };
     push(target);

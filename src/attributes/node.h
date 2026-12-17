@@ -101,6 +101,7 @@ struct Node {
     OutputSlots terminalOutputs;
     std::uint64_t version = 0;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
+    bool requiresMainThread = false, mainThreadDirty = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
     bool hasOffsetReaders = false;
     /// Whether the last update was cancelled while retaining its provisional value.
