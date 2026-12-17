@@ -49,7 +49,6 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
             for (auto i = members.rbegin(); i != members.rend(); ++i) {
                 if (!isValid(next)) break;
                 if (contains(*i) && (node(*i).flags & flags) && node(*i).dirty) update(*i);
-                flushInvalidations();
             }
         }
         if (isValid(next) && (sg.dirtyDescendant & flags)) {
@@ -58,6 +57,7 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
                 (void)tag; if (isDirtySubgraph(child, flags)) stack.push_back(child);
             }
         }
+        // Native keeps invalidating attributes available until this subgraph's update ends.
         flushInvalidations();
     }
     flushInvalidations(); collectCache();

@@ -238,7 +238,9 @@ void Graph::update(Id target) {
         if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
         bool anySourceStillDirty = false;
-        for (auto& e : n.inputs) {
+        // Native prunes unused inputs from the end of the edge vector.
+        for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
+            auto& e = *it;
             if (!e.read && !e.always) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
                 releaseOutput(e);
