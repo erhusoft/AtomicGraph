@@ -1,6 +1,7 @@
 #include "rules/context.h"
 #include "tests/check.h"
 #include <string>
+#include <vector>
 
 struct Person {
     std::string name;
@@ -67,6 +68,31 @@ int main() {
         CHECK(!g.isLive(sgB));
         CHECK(g.isLive(sgA));
         CHECK(g.value(inputA) == 6);
+    }
+
+    {
+        Graph g;
+        auto& first = g.defaultContext();
+        auto second = g.makeSharedContext();
+        auto third = g.makeSharedContext();
+        std::vector<int> calls;
+        first.setUpdateCallback([&] { calls.push_back(1); });
+        second->setUpdateCallback([&] { calls.push_back(2); });
+        third->setUpdateCallback([&] { calls.push_back(3); });
+        auto drain = [&] {
+            third->setNeedsUpdate();
+            first.setNeedsUpdate();
+            second->setNeedsUpdate();
+            g.drainUpdateCallbacks();
+        };
+        drain();
+        CHECK((calls == std::vector<int>{1, 2, 3}));
+
+        calls.clear();
+        first.setUpdateCallbackOrderKey(1);
+        third->setUpdateCallbackOrderKey(0);
+        drain();
+        CHECK((calls == std::vector<int>{3, 1, 2}));
     }
 
     // 2. Subgraph::current & withCurrent & SubgraphLease
