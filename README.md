@@ -238,21 +238,23 @@ Recorded traces are also replayed on the engine: 15 traces (`animation`, `lazy`,
 
 | Trace | Categories in exact order |
 |---|---:|
-| `animation-1..3` | 47/53 |
-| `lazy-1..3` | 54/62 |
-| `list-1..3` | 51/66 |
-| `navigation-1` | 56/68 |
-| `navigation-2` | 55/68 |
-| `navigation-3` | 55/68 |
-| `transition-1..3` | 56/65 |
+| `animation-1..3` | 49/53 |
+| `lazy-1..3` | 58/62 |
+| `list-1..3` | 55/66 |
+| `navigation-1` | 59/68 |
+| `navigation-2` | 58/68 |
+| `navigation-3` | 58/68 |
+| `transition-1..3` | 60/65 |
 
 Nine further traces exercise rule callbacks, nested subgraphs and teardown (`callbacks`, `nested` and `teardown`, three runs each), also with 0 missing events, 0 extra events and 0 replayer problems:
 
 | Trace | Categories in exact order |
 |---|---:|
-| `callbacks-1..3` | 46/53 |
-| `nested-1..3` | 51/59 |
-| `teardown-1..3` | 53/65 |
+| `callbacks-1..3` | 48/53 |
+| `nested-1..3` | 53/59 |
+| `teardown-1..3` | 59/65 |
+
+The `edges add` sequence matches in all 87 transactions that contain edge additions across the 24 traces.
 
 ## Using the C ABI and bindings for other languages
 
