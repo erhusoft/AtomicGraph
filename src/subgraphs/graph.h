@@ -150,6 +150,8 @@ class Graph {
     void registerOutput(Id target, Id reader);
     /// Releases the output reference held by an input edge.
     void releaseOutput(const InputEdge& edge, Id reader);
+    /// Orders members of a removal batch before disconnecting their edges.
+    std::vector<Id> membersInDisconnectOrder(Id owner) const;
     /// Rebuilds the source view of an indirect or offset attribute.
     void rebuildView(Id id);
     /// Refreshes a view after its source or dependency changes.
