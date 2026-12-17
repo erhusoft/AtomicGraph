@@ -108,5 +108,35 @@ int main() {
         CHECK(!graph.isDirtySubgraph(parent, 1));
         CHECK(!graph.isDirtySubgraph(child, 1));
     }
+    for (bool requiresMainThread : {false, true}) {
+        atg::Graph graph;
+        const auto root = graph.root();
+        auto source = graph.input<int>(root, 0);
+        auto cleanRule = [&] {
+            auto rule = graph.rule<int>(root, [](atg::Context&) -> atg::RuleTask { co_return 0; });
+            CHECK(graph.value(rule) == 0);
+            return rule.id;
+        };
+        const auto first = cleanRule(), shared = cleanRule(), sibling = cleanRule();
+        const auto sharedLeaf = cleanRule(), siblingLeaf = cleanRule();
+        graph.addInput(first, source.id, true);
+        graph.addInput(shared, source.id, true);
+        graph.addInput(shared, first, true);
+        graph.addInput(sibling, first, true);
+        graph.addInput(sharedLeaf, shared, true);
+        graph.addInput(siblingLeaf, sibling, true);
+        if (requiresMainThread) graph.requireMainThread(first, true);
 
+        std::vector<atg::Id> order;
+        const auto trace = graph.addTrace([&](const atg::TraceEvent& event) {
+            if (event.kind == atg::TraceEventKind::markDirty && event.changed) order.push_back(event.primary);
+        });
+        graph.set(source, 1);
+        graph.removeTrace(trace);
+        if (requiresMainThread) {
+            CHECK(order == std::vector<atg::Id>{shared, first, sibling, sharedLeaf, siblingLeaf});
+        } else {
+            CHECK(order == std::vector<atg::Id>{shared, first, sibling, siblingLeaf, sharedLeaf});
+        }
+    }
 }

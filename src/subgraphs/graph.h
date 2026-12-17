@@ -562,6 +562,12 @@ public:
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, true, false, true, prefetches);
     }
+    /// Records a declared or discovered main-thread requirement on a reader.
+    void requireMainThread(Id reader, bool declared = false) {
+        auto& attribute = node(reader);
+        attribute.requiresMainThread = true;
+        attribute.mainThreadDirty |= declared;
+    }
     /// Stores an opaque body object on attribute `id`.
     void setBody(Id id, std::any body) { node(id).body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
