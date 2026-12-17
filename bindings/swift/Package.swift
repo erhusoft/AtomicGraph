@@ -28,7 +28,7 @@ let platformLinkerSettings: [LinkerSetting] = [
 
 let package = Package(
     name: "AtomicGraph",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "AtomicGraph", targets: ["AtomicGraph"]),
     ],
