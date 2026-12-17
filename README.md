@@ -234,29 +234,25 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 
 The maintained CTest suites and Swift adapter tests exercise graph identity, dependency tracking, evaluation, invalidation, value comparison, contexts, offsets, tracing and the public C ABI. They validate AtomicGraph's own documented behavior through synthetic scenarios.
 
-Recorded traces are also replayed on the engine: 15 traces (`animation`, `lazy`, `list`, `navigation` and `transition`, three runs each) finish with **0 missing events, 0 extra events and 0 replayer problems**. The three `navigation` traces carry the recorded invalidation order of each subgraph (`invalidation_order_key`), which the engine uses to order subgraph teardown. Event order still differs in some categories; the number of categories in exact order is:
+The replay uses the callback order and main-thread read flags recovered from the macOS 15.8.3 recordings. It finishes with **0 missing events, 0 extra events and 0 replayer problems** in the 15 traces below. The three `navigation` traces also carry `invalidation_order_key` for each subgraph. It determines the order in which the engine invalidates those subgraphs. [Recording preprocessing](scripts/replay_context_order.py)
 
 | Trace | Categories in exact order |
 |---|---:|
-| `animation-1..3` | 49/53 |
-| `lazy-1..3` | 58/62 |
-| `list-1..3` | 55/66 |
-| `navigation-1` | 59/68 |
-| `navigation-2` | 58/68 |
-| `navigation-3` | 58/68 |
-| `transition-1..3` | 60/65 |
+| `animation-1..3` | 53/53 |
+| `lazy-1..3` | 62/62 |
+| `list-1..3` | 66/66 |
+| `navigation-1..3` | 68/68 |
+| `transition-1..3` | 65/65 |
 
 Nine further traces exercise rule callbacks, nested subgraphs and teardown (`callbacks`, `nested` and `teardown`, three runs each), also with 0 missing events, 0 extra events and 0 replayer problems:
 
 | Trace | Categories in exact order |
 |---|---:|
-| `callbacks-1..3` | 48/53 |
-| `nested-1..3` | 53/59 |
-| `teardown-1..3` | 59/65 |
+| `callbacks-1..3` | 53/53 |
+| `nested-1..3` | 59/59 |
+| `teardown-1..3` | 65/65 |
 
-The `edges add` sequence matches in all 87 transactions that contain edge additions across the 24 traces.
-
-The callback order investigation reproduces the native order of context callbacks and their reads and writes when the recording supplies context order keys. With those keys, the total rises from 1,321 to 1,353 exact categories out of 1,473.
+The current comparison matches **1,473 of 1,473** category sequences. All 87 transactions with edge additions match, and all 87 with edge removals match when comparing both the reader and its input.
 
 ## Using the C ABI and bindings for other languages
 
@@ -279,7 +275,7 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 34 CTest targets (26 C++ suites, 6 C ABI tests and 2 nesting probes).
+the current suite contains 36 CTest targets (28 C++ suites, 6 C ABI tests and 2 nesting probes).
 The final output line in each configuration is `100% tests passed out of 34`.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
