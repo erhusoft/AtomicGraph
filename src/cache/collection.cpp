@@ -11,8 +11,9 @@ void Graph::parkIfUnreferenced(Id id) {
 }
 void Graph::removeAllInputs(Id id) {
     auto& n = node(id);
-    for (auto& edge : n.inputs) if (contains(edge.source)) {
+    for (const auto& edge : n.inputs) {
         releaseOutput(edge, id);
+        if (!contains(edge.source)) continue;
         std::erase(node(edge.source).outputs, id); parkIfUnreferenced(edge.source);
     }
     n.inputs.clear();
@@ -25,56 +26,100 @@ void Graph::freeNode(Id id) {
 void Graph::disconnectNode(Id id) {
     if (!contains(id)) return;
     auto& n = node(id);
-    if (!subgraph(n.owner).removing) {
+    const bool removing = subgraph(n.owner).removing;
+    if (!removing) {
         removeAllInputs(id);
     } else {
         for (const auto& edge : n.inputs) {
+            if (contains(edge.outputTarget) && !subgraph(node(edge.outputTarget).owner).removing)
+                releaseOutput(edge, id);
             if (!contains(edge.source) || subgraph(node(edge.source).owner).removing) continue;
-            releaseOutput(edge, id);
             std::erase(node(edge.source).outputs, id);
             parkIfUnreferenced(edge.source);
         }
     }
-    auto outputs = n.outputs;
-    for (auto consumer : outputs) if (contains(consumer)) {
-        auto& other = node(consumer);
-        if (subgraph(other.owner).removing) continue;
-        if (n.kind == NodeKind::offset && other.kind == NodeKind::indirect) {
+
+    auto disconnect = [&](Id input, Id reader, bool removesSurvivingProjection = false) {
+        if (!contains(input) || !contains(reader)) return;
+        auto& attribute = node(input);
+        auto& other = node(reader);
+        if (subgraph(other.owner).removing) return;
+        if (attribute.kind == NodeKind::offset && other.kind == NodeKind::indirect) {
             // Native offset removal stops at an intermediate offset in the
             // removal batch. A removed terminal producer still cleans up its
             // own outputs, including producers already queued for teardown.
-            auto source = n.source;
+            auto source = attribute.source;
             bool blocked = false;
             while (contains(source) && node(source).kind == NodeKind::offset) {
                 blocked |= subgraph(node(source).owner).removing;
                 source = node(source).source;
             }
-            if (blocked && contains(source) && !subgraph(node(source).owner).falling) continue;
+            if (blocked && contains(source) && !subgraph(node(source).owner).falling) return;
         }
         bool hadInput = false;
-        for (auto& e : other.inputs) if (e.source == id) { releaseOutput(e, consumer); hadInput = true; }
-        std::erase_if(other.inputs, [&](auto& e) { return e.source == id; });
-        if (hadInput && !traces_.empty() && other.kind == NodeKind::direct && other.owner != n.owner) {
-            emitTrace(TraceEventKind::removeEdge, consumer, id);
+        for (const auto& edge : other.inputs) {
+            if (edge.source != input) continue;
+            releaseOutput(edge, reader);
+            hadInput = true;
         }
-        if (other.owner != n.owner && other.kind != NodeKind::direct) {
-            if (other.kind == NodeKind::offset) detachOffsetReaders(consumer);
+        std::erase_if(other.inputs, [&](const auto& edge) { return edge.source == input; });
+        if (hadInput && !traces_.empty() && other.kind == NodeKind::direct
+            && (removesSurvivingProjection || other.owner != attribute.owner)) {
+            emitTrace(TraceEventKind::removeEdge, reader, input);
+        }
+        if (other.owner != attribute.owner && other.kind != NodeKind::direct) {
+            if (other.kind == NodeKind::offset) detachOffsetReaders(reader);
             bool isMutableIndirect = other.kind == NodeKind::indirect;
-            if (other.dependency == id) {
+            if (other.dependency == input) {
                 other.dependency = {};
                 if (isMutableIndirect && !traces_.empty()) {
-                    emitTrace(TraceEventKind::setDependency, consumer, Id{});
+                    emitTrace(TraceEventKind::setDependency, reader, Id{});
                 }
             }
-            if (other.source == id) {
-                other.source = other.initialSource != id && contains(other.initialSource)
+            if (other.source == input) {
+                other.source = other.initialSource != input && contains(other.initialSource)
                     && isValid(node(other.initialSource).owner) ? other.initialSource : Id{};
                 if (isMutableIndirect && !traces_.empty()) {
-                    emitTrace(TraceEventKind::setSource, consumer, other.source);
+                    emitTrace(TraceEventKind::setSource, reader, other.source);
                 }
             }
-            rebuildView(consumer); other.dirty = true;
+            rebuildView(reader); other.dirty = true;
         }
+        if (hadInput && input != id) std::erase(attribute.outputs, reader);
+    };
+
+    // A producer's slot list interleaves its direct readers with readers of its projections.
+    // Snapshot it because disconnecting an input can change these slots.
+    if (removing) {
+        const std::vector<OutputEdge> outputs(n.terminalOutputs.begin(), n.terminalOutputs.end());
+        for (const auto& [reader, input] : outputs) {
+            if (!contains(reader) || !contains(input)) continue;
+            if (node(reader).kind == NodeKind::direct) {
+                // The native slot identifies a reader. If several inputs resolve here,
+                // each slot removes the first remaining match in the reader's input vector.
+                const auto& inputs = node(reader).inputs;
+                auto first = std::find_if(inputs.begin(), inputs.end(), [&](const auto& edge) {
+                    return edge.outputTarget == id && contains(edge.source);
+                });
+                if (first != inputs.end()) {
+                    const auto source = first->source;
+                    // A projection can survive even though its value producer is removed.
+                    disconnect(source, reader, !subgraph(node(source).owner).removing);
+                }
+            } else if (subgraph(node(input).owner).removing) {
+                disconnect(input, reader);
+            }
+        }
+    }
+    const auto outputs = n.outputs;
+    for (auto reader : outputs) {
+        if (!contains(reader)) continue;
+        const auto& inputs = node(reader).inputs;
+        // The terminal producer handles this edge when it belongs to the same removal batch.
+        if (removing && std::any_of(inputs.begin(), inputs.end(), [&](const auto& edge) {
+            return edge.source == id && contains(edge.outputTarget) && subgraph(node(edge.outputTarget).owner).removing;
+        })) continue;
+        disconnect(id, reader);
     }
 }
 void Graph::destroyNode(Id id) {

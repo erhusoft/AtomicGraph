@@ -11,21 +11,25 @@ Id Graph::outputTarget(Id source) const {
     while (node(source).kind == NodeKind::offset) source = node(source).source;
     return source;
 }
-void Graph::registerOutput(Id target, Id reader) {
+void Graph::registerOutput(Id target, Id reader, Id input) {
     auto& source = node(target);
-    if (source.propagationOutputs.size() == source.outputCapacity) {
+    if (source.terminalOutputs.size() == source.outputCapacity) {
         source.outputCapacity = source.outputCapacity ? source.outputCapacity * 2 : 2;
         subgraph(source.owner).zone.reallocate(source.outputBlock, source.outputCapacity * 4, 4);
     }
-    source.propagationOutputs.push_back(reader);
+    source.terminalOutputs.push_back({reader, input});
 }
 void Graph::releaseOutput(const InputEdge& edge, Id reader) {
     if (!contains(edge.outputTarget)) return;
     auto& target = node(edge.outputTarget);
-    auto& outputs = target.propagationOutputs;
-    auto position = std::find(outputs.begin(), outputs.end(), reader);
+    auto& outputs = target.terminalOutputs;
+    auto position = std::find(outputs.begin(), outputs.end(), OutputEdge{reader, edge.source});
     if (position == outputs.end()) return;
-    *position = outputs.back();
+    // Native slots are keyed by reader. Keep the input associated with the surviving slot
+    // when two edges from the same reader into this producer use different projections.
+    auto first = std::find_if(outputs.begin(), position, [&](const auto& slot) { return slot.reader == reader; });
+    position->input = first->input;
+    *first = outputs.back();
     outputs.pop_back();
 }
 void Graph::rebuildView(Id id) {

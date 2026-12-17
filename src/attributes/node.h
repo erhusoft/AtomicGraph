@@ -21,6 +21,11 @@ struct InputEdge {
     bool read = false, changed = true, always = false, keepForNextRun = false, prefetches = true;
     Id outputTarget;
 };
+struct OutputEdge {
+    Id reader;
+    Id input;
+    bool operator==(const OutputEdge&) const = default;
+};
 /// Propagation slots of a producer, in slot order. Most producers have a single reader,
 /// so the first slot is stored inline and only larger lists allocate.
 class OutputSlots {
@@ -38,32 +43,32 @@ public:
 
     std::size_t size() const { return size_; }
     bool empty() const { return size_ == 0; }
-    Id* begin() { return data(); }
-    Id* end() { return data() + size_; }
-    const Id* begin() const { return data(); }
-    const Id* end() const { return data() + size_; }
-    Id& back() { return data()[size_ - 1]; }
+    OutputEdge* begin() { return data(); }
+    OutputEdge* end() { return data() + size_; }
+    const OutputEdge* begin() const { return data(); }
+    const OutputEdge* end() const { return data() + size_; }
+    OutputEdge& back() { return data()[size_ - 1]; }
     void pop_back() { --size_; }
-    void push_back(const Id& slot) {
+    void push_back(const OutputEdge& slot) {
         if (size_ == capacity()) grow();
         data()[size_++] = slot;
     }
 
 private:
-    Id* data() { return heap_ ? heap_.get() : &inline_; }
-    const Id* data() const { return heap_ ? heap_.get() : &inline_; }
+    OutputEdge* data() { return heap_ ? heap_.get() : &inline_; }
+    const OutputEdge* data() const { return heap_ ? heap_.get() : &inline_; }
     std::uint32_t capacity() const { return heap_ ? heapCapacity_ : 1; }
     void grow() {
         const std::uint32_t next = capacity() * 2;
-        auto storage = std::make_unique<Id[]>(next);
+        auto storage = std::make_unique<OutputEdge[]>(next);
         std::copy(begin(), end(), storage.get());
         heap_ = std::move(storage);
         heapCapacity_ = next;
     }
 
     std::uint32_t size_ = 0, heapCapacity_ = 0;
-    Id inline_{};
-    std::unique_ptr<Id[]> heap_;
+    OutputEdge inline_{};
+    std::unique_ptr<OutputEdge[]> heap_;
 };
 static_assert(sizeof(OutputSlots) <= 32);
 class Context;
@@ -93,7 +98,7 @@ struct Node {
     std::vector<InputEdge> inputs;
     std::vector<Id> outputs;
     // Consumers of this node or any of its immutable projections, in output-slot order.
-    OutputSlots propagationOutputs;
+    OutputSlots terminalOutputs;
     std::uint64_t version = 0;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
