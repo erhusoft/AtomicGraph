@@ -19,6 +19,7 @@ void Graph::detachOffsetReaders(Id id) {
             if (n.kind == NodeKind::offset) { stack.push_back(reader); continue; }
             if (n.kind == NodeKind::indirect) continue;
             bool hadInput = false;
+            settleInputs(n);
             for (auto& e : n.inputs) if (e.source == offset) { releaseOutput(e, reader); hadInput = true; }
             std::erase_if(n.inputs, [&](auto& e) { return e.source == offset; });
             if (hadInput && !traces_.empty()) emitTrace(TraceEventKind::removeEdge, reader, offset);

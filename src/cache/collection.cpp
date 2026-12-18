@@ -11,12 +11,13 @@ void Graph::parkIfUnreferenced(Id id) {
 }
 void Graph::removeAllInputs(Id id) {
     auto& n = node(id);
+    settleInputs(n);
     for (const auto& edge : n.inputs) {
         releaseOutput(edge, id);
         if (!contains(edge.source)) continue;
         std::erase(node(edge.source).outputs, id); parkIfUnreferenced(edge.source);
     }
-    n.inputs.clear();
+    n.inputs.clear(); n.inputRuns.clear();
 }
 void Graph::freeNode(Id id) {
     if (!contains(id)) return;
@@ -27,6 +28,7 @@ void Graph::disconnectNode(Id id) {
     if (!contains(id)) return;
     auto& n = node(id);
     const bool removing = subgraph(n.owner).removing;
+    settleInputs(n);
     if (!removing) {
         removeAllInputs(id);
     } else {
@@ -44,6 +46,7 @@ void Graph::disconnectNode(Id id) {
         auto& attribute = node(input);
         auto& other = node(reader);
         if (subgraph(other.owner).removing) return;
+        settleInputs(other);
         if (attribute.kind == NodeKind::offset && other.kind == NodeKind::indirect) {
             // Native offset removal stops at an intermediate offset in the
             // removal batch. A removed terminal producer still cleans up its
@@ -97,6 +100,7 @@ void Graph::disconnectNode(Id id) {
             if (node(reader).kind == NodeKind::direct) {
                 // The native slot identifies a reader. If several inputs resolve here,
                 // each slot removes the first remaining match in the reader's input vector.
+                settleInputs(node(reader));
                 const auto& inputs = node(reader).inputs;
                 auto first = std::find_if(inputs.begin(), inputs.end(), [&](const auto& edge) {
                     return edge.outputTarget == id && contains(edge.source);

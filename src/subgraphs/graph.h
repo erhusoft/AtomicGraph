@@ -143,7 +143,14 @@ class Graph {
     /// Allocates an attribute node in its owning subgraph.
     Id createNode(Id owner, Layout body, Layout value, bool allocateValue, std::size_t header = 28);
     /// Records a dependency edge and its read options.
-    void recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
+    /// Records an input edge and returns its index in the consumer's input vector.
+    std::size_t recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
+    /// Most sorted runs an input vector keeps before they are merged.
+    static constexpr std::size_t kMaxInputRuns = 32;
+    /// Returns the index of the edge from `source` among the inputs of `n`, or `npos`.
+    std::size_t findInput(const Node& n, Id source) const;
+    /// Merges the sorted runs of the inputs of `n` into one sorted vector.
+    void settleInputs(Node& n);
     /// Resolves the terminal producer for an attribute output.
     Id outputTarget(Id source) const;
     /// Registers a reader in the propagation output slots of its resolved source.

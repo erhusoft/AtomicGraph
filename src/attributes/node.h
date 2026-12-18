@@ -95,7 +95,9 @@ struct Node {
     std::function<bool(const std::any&, const std::any&)> equal;
     Block reservation, valueReservation, inputBlock, outputBlock;
     std::size_t inputCapacity = 0, outputCapacity = 0;
+    /// Input edges in runs sorted by source address; ``inputRuns`` holds where each run after the first starts.
     std::vector<InputEdge> inputs;
+    std::vector<std::uint32_t> inputRuns;
     std::vector<Id> outputs;
     // Consumers of this node or any of its immutable projections, in output-slot order.
     OutputSlots terminalOutputs;

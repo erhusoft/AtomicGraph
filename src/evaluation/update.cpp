@@ -3,6 +3,7 @@
 //  update.cpp
 //  Created by erhusoft on 2026-12-13.
 
+#include <string>
 #include "rules/context.h"
 #include <unordered_set>
 namespace atg {
@@ -148,6 +149,7 @@ void Graph::update(Id target) {
         // An indirect frame brings its dependency and its source up to date once each.
         bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
+        std::size_t waitingIndex = std::string::npos;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
         std::uint64_t changeCountBefore = 0;
@@ -212,6 +214,7 @@ void Graph::update(Id target) {
             }
             if (f.cancelled) { n.dirty = true; n.force = true; n.cancelledUpdate = true; pop(); continue; }
             bool pushed = false;
+            settleInputs(n);
             while (f.next < n.inputs.size()) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
                 // Resume past this input even if its update leaves it dirty.
@@ -265,17 +268,15 @@ void Graph::update(Id target) {
             f.task.emplace(n.evaluate(*f.context)); f.started = true;
         }
         if (f.waiting) {
-            auto offset = node(f.waiting).reservation.offset();
-            auto first = std::lower_bound(n.inputs.begin(), n.inputs.end(), offset,
-                [&](const auto& edge, auto value) { return node(edge.source).reservation.offset() < value; });
-            for (auto it = first; it != n.inputs.end() && node(it->source).reservation.offset() == offset; ++it) {
-                auto& e = *it;
-                if (e.source != f.waiting) continue;
+            // The edge recorded at the suspension is normally still where it was put.
+            auto index = f.waitingIndex;
+            if (index >= n.inputs.size() || n.inputs[index].source != f.waiting) index = findInput(n, f.waiting);
+            if (index != std::string::npos) {
+                auto& e = n.inputs[index];
                 e.changed |= e.seen != node(e.source).version;
                 e.seen = node(e.source).version;
-                break;
             }
-            f.waiting = {};
+            f.waiting = {}; f.waitingIndex = std::string::npos;
         }
         f.task->promise().requested = {};
         auto startNs = isProfilingActive() ? steadyNowNs() : 0;
@@ -290,7 +291,7 @@ void Graph::update(Id target) {
             auto source = promise.requested; node(source);
             if (promise.dependency) {
                 evaluating_ = f.id;
-                recordRead(f.id, source, true, false);
+                f.waitingIndex = recordRead(f.id, source, true, false);
                 evaluating_ = {};
             }
             f.waiting = source;
@@ -302,6 +303,7 @@ void Graph::update(Id target) {
         if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
         bool anySourceStillDirty = false;
+        settleInputs(n);
         // Native prunes unused inputs from the end of the edge vector.
         for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
             auto& e = *it;
