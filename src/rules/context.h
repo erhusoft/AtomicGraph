@@ -114,6 +114,7 @@ public:
     }
     /// Returns `true` if any recorded input (excluding `excluded`) changed since this rule last ran.
     bool anyInputsChanged(const std::vector<Id>& excluded = {}) const {
+        graph_.settleInputs(graph_.node(self_));
         for (auto& e : graph_.node(self_).inputs) {
             e.read = true;
             if (e.changed && std::find(excluded.begin(), excluded.end(), e.source) == excluded.end())

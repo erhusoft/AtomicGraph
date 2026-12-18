@@ -108,7 +108,8 @@ void Graph::prepareTrace(TraceId id) {
     }
     for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
         if (!nodes_.isLiveIndex(i)) continue;
-        const auto& n = nodes_.at(i);
+        auto& n = nodes_.at(i);
+        settleInputs(n);
         for (const auto& e : n.inputs) {
             send(TraceEventKind::addEdge, n.id, e.source);
         }
