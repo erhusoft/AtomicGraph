@@ -10,3 +10,8 @@ probes/
 *.core
 core
 core.*
+
+# Example app build outputs
+example/*/.build/
+example/*/dist/
+!example/*/Samples/**/Core/

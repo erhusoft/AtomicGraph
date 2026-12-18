@@ -236,6 +236,12 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 
 The maintained CTest suites and Swift adapter tests exercise graph identity, dependency tracking, evaluation, invalidation, value comparison, contexts, offsets, tracing and the public C ABI. They validate AtomicGraph's own documented behavior through synthetic scenarios.
 
+## Example application
+
+[`example/GraphViewStudio`](example/GraphViewStudio) is a macOS app built on the Swift adapter: it explores graphs,
+maps Swift code into call graphs and designs screen flows, with its view state held in AtomicGraph attributes and
+rules. It includes sample maps of 384 and 10,020 nodes. Its README explains how to build and run it.
+
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
@@ -268,11 +274,11 @@ Graphs are also created, used and destroyed concurrently on eight threads.
 ## Files and lines
 
 Counts exclude local probe material and generated build artifacts, which are
-ignored by git.
+ignored by git, and the example application in `example/`.
 
 | File | Lines |
 |---|---:|
-| `.gitignore` | 12 |
+| `.gitignore` | 17 |
 | `CMakeLists.txt` | 102 |
 | `LICENSE` | 202 |
 | `NATIVE-MAP.md` | 15 |
@@ -391,6 +397,7 @@ AtomicGraph/
 │   ├── invalidation/  offsets/  pages/  rules/  storage/
 │   └── subgraphs/  tracing/  tree/
 ├── bindings/swift/
+├── example/GraphViewStudio/
 ├── tests/
 ```
 
