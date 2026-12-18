@@ -234,35 +234,6 @@ Median via `./build-release/atg_bench` (macOS) and `atg_bench.exe` in a Windows 
 
 The maintained CTest suites and Swift adapter tests exercise graph identity, dependency tracking, evaluation, invalidation, value comparison, contexts, offsets, tracing and the public C ABI. They validate AtomicGraph's own documented behavior through synthetic scenarios.
 
-The replay uses the callback order and main-thread read flags recovered from the macOS 15.8.3 recordings. It finishes with **0 missing events, 0 extra events and 0 replayer problems** in the 15 traces below. The three `navigation` traces also carry `invalidation_order_key` for each subgraph. It determines the order in which the engine invalidates those subgraphs. [Recording preprocessing](scripts/replay_context_order.py)
-
-| Trace | Categories in exact order |
-|---|---:|
-| `animation-1..3` | 53/53 |
-| `lazy-1..3` | 62/62 |
-| `list-1..3` | 66/66 |
-| `navigation-1..3` | 68/68 |
-| `transition-1..3` | 65/65 |
-
-Nine further traces exercise rule callbacks, nested subgraphs and teardown (`callbacks`, `nested` and `teardown`, three runs each), also with 0 missing events, 0 extra events and 0 replayer problems:
-
-| Trace | Categories in exact order |
-|---|---:|
-| `callbacks-1..3` | 53/53 |
-| `nested-1..3` | 59/59 |
-| `teardown-1..3` | 65/65 |
-
-The current comparison matches **1,473 of 1,473** category sequences. All 87 transactions with edge additions match, and all 87 with edge removals match when comparing both the reader and its input.
-
-Three `stress` traces combine a 2,000-row lazy list, nested sheets, background work that returns to the main actor, an interrupted animation and a value larger than 256 bytes (about 1.85 million recorded events each). They finish with 0 missing events, 0 extra events and 0 replayer problems, and every edge addition and removal matches by reader and input:
-
-| Trace | Categories in exact order |
-|---|---:|
-| `stress-1`, `stress-2` | 142/143 |
-| `stress-3` | 143/143 |
-
-The traces showed that an indirect frame brings its source up to date only once. If the source's own run dirties one of its inputs, the source stays dirty, and so does the indirect. Its readers do not run in that update (`tests/indirect_source_once.cpp`). In `stress-1` and `stress-2`, the remaining sequence cleans the same nodes in another order: rows created after other rows were removed are interleaved with the old rows in native traces. This order has not been reproduced.
-
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
