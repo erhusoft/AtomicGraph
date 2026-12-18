@@ -145,6 +145,8 @@ void Graph::update(Id target) {
         Id id;
         std::size_t next = 0;
         bool changed = false, started = false, cancelled = false;
+        // An indirect frame brings its dependency and its source up to date once each.
+        bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
@@ -190,15 +192,21 @@ void Graph::update(Id target) {
         auto& f = stack.back(); auto& n = node(f.id);
         if (!f.started) {
             if (n.kind != NodeKind::direct) {
-                if (!f.cancelled && contains(n.dependency)
+                if (!f.cancelled && !f.dependencyUpdated && contains(n.dependency)
                     && (node(n.dependency).dirty || node(n.dependency).pendingView)) {
+                    f.dependencyUpdated = true;
                     push(n.dependency); continue;
                 }
-                if (!f.cancelled && contains(n.source)
+                if (!f.cancelled && !f.sourceUpdated && contains(n.source)
                     && (node(n.source).dirty || node(n.source).pendingView)) {
+                    f.sourceUpdated = true;
                     push(n.source); continue;
                 }
-                refreshView(f.id); n.dirty = f.cancelled; n.force = f.cancelled;
+                // A source left dirty by its own update is not pushed again: the view is as out of date as what it
+                // projects, and its readers see it dirty.
+                const bool projectsDirty = (contains(n.source) && node(n.source).dirty)
+                    || (contains(n.dependency) && node(n.dependency).dirty);
+                refreshView(f.id); n.dirty = f.cancelled || projectsDirty; n.force = f.cancelled;
                 n.cancelledUpdate = f.cancelled;
                 n.pendingView = false; pop(); continue;
             }
