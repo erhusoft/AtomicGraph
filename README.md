@@ -254,6 +254,15 @@ Nine further traces exercise rule callbacks, nested subgraphs and teardown (`cal
 
 The current comparison matches **1,473 of 1,473** category sequences. All 87 transactions with edge additions match, and all 87 with edge removals match when comparing both the reader and its input.
 
+Three `stress` traces combine a 2,000-row lazy list, nested sheets, background work that returns to the main actor, an interrupted animation and a value larger than 256 bytes (about 1.85 million recorded events each). They finish with 0 missing events, 0 extra events and 0 replayer problems, and every edge addition and removal matches by reader and input:
+
+| Trace | Categories in exact order |
+|---|---:|
+| `stress-1`, `stress-2` | 142/143 |
+| `stress-3` | 143/143 |
+
+The traces showed that an indirect frame brings its source up to date only once. If the source's own run dirties one of its inputs, the source stays dirty, and so does the indirect. Its readers do not run in that update (`tests/indirect_source_once.cpp`). In `stress-1` and `stress-2`, the remaining sequence cleans the same nodes in another order: rows created after other rows were removed are interleaved with the old rows in native traces. This order has not been reproduced.
+
 ## Using the C ABI and bindings for other languages
 
 The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/atomicgraph/atg_c.h) (pure C, no C++ or Swift types).
@@ -275,7 +284,7 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 37 CTest targets (29 C++ suites, 6 C ABI tests and 2 nesting probes).
+the current suite contains 38 CTest targets (30 C++ suites, 6 C ABI tests and 2 nesting probes).
 The final output line in each configuration is `100% tests passed out of 34`.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
