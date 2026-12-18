@@ -9,7 +9,9 @@ import Foundation
 final class ActiveEvalContext {
     private static let threadKey = "SwiftAttributeGraph.ActiveEvalContext"
 
-    let graph: Graph
+    /// The graph being evaluated. Not retained: Foundation may autorelease this context after the thread-local
+    /// lookup, and the graph is always alive while one of its rules runs.
+    unowned let graph: Graph
     let cCtx: OpaquePointer
     let selfId: atg_attr_id_t
     var pendingOutput: Any?

@@ -21,8 +21,9 @@ public struct AnyAttribute: Hashable, Sendable {
 
 /// Typed handle to a reactive attribute in a `Graph`.
 public struct Attribute<Value>: Hashable {
-    /// The graph that owns this attribute.
-    public let graph: Graph
+    /// The graph that owns this attribute. The handle does not keep it alive.
+    public var graph: Graph { link.graph }
+    private let link: GraphLink
     /// The attribute identifier within `graph`.
     public let id: atg_attr_id_t
 
@@ -32,7 +33,7 @@ public struct Attribute<Value>: Hashable {
     public var erased: AnyAttribute { identifier }
 
     init(graph: Graph, id: atg_attr_id_t) {
-        self.graph = graph
+        self.link = GraphLink(graph)
         self.id = id
     }
 
@@ -48,7 +49,7 @@ public struct Attribute<Value>: Hashable {
         withUnsafePointer(to: value) { ptr in
             atgCheck(atg_attr_create_input(sg.graph.handle, sg.id, tid, policy.cMode, ptr, &out))
         }
-        self.graph = sg.graph
+        self.link = GraphLink(sg.graph)
         self.id = out
     }
 
@@ -59,6 +60,7 @@ public struct Attribute<Value>: Hashable {
             if let ctx = ActiveEvalContext.current {
                 return ctx.read(self)
             }
+            let graph = self.graph
             let tid = graph.typeID(for: Value.self)
             let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
             defer { buf.deallocate() }
@@ -86,13 +88,13 @@ public struct Attribute<Value>: Hashable {
     /// - Parameter rhs: The second attribute handle.
     /// - Returns: Whether both handles identify the same attribute in the same graph.
     public static func == (lhs: Attribute<Value>, rhs: Attribute<Value>) -> Bool {
-        lhs.graph === rhs.graph && lhs.id == rhs.id
+        lhs.link.identity == rhs.link.identity && lhs.id == rhs.id
     }
 
     /// Hashes the graph identity and attribute identifier.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(graph))
+        hasher.combine(link.identity)
         hasher.combine(id)
     }
 
@@ -105,6 +107,7 @@ public struct Attribute<Value>: Hashable {
     }
 
     private func write(_ newValue: Value) -> Bool {
+        let graph = self.graph
         let tid = graph.typeID(for: Value.self)
         var changed = false
         withUnsafePointer(to: newValue) { ptr in

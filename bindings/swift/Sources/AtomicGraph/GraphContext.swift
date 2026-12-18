@@ -8,8 +8,11 @@ import Foundation
 
 /// Observation and invalidation context over a `Graph`.
 public final class GraphContext {
-    /// The graph observed by this context.
-    public let graph: Graph
+    /// The graph observed by this context. The context does not keep it alive.
+    public var graph: Graph { link.graph }
+    private let link: GraphLink
+    /// Keeps the C graph alive until this context's C handle is destroyed.
+    private let store: GraphStore
     let cCtx: OpaquePointer
     private let ownsCContext: Bool
 
@@ -18,7 +21,8 @@ public final class GraphContext {
     public init(graph: Graph) {
         var out: OpaquePointer?
         atgCheck(atg_context_create_shared(graph.handle, &out))
-        self.graph = graph
+        self.link = GraphLink(graph)
+        self.store = graph.store
         self.cCtx = out!
         self.ownsCContext = true
     }
