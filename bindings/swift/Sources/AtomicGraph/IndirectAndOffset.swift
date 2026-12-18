@@ -38,8 +38,9 @@ public struct PointerOffset<Root, Member>: Sendable {
 
 /// Mutable indirect attribute whose source can be redirected dynamically.
 public struct IndirectAttribute<Value>: Hashable {
-    /// The graph that owns this handle.
-    public let graph: Graph
+    /// The graph that owns this handle. The handle does not keep it alive.
+    public var graph: Graph { link.graph }
+    private let link: GraphLink
     /// The indirect attribute identifier within `graph`.
     public let id: atg_attr_id_t
 
@@ -54,7 +55,7 @@ public struct IndirectAttribute<Value>: Hashable {
         let sg = Subgraph.current ?? source.graph.rootSubgraph
         var out: atg_attr_id_t = 0
         atgCheck(atg_attr_create_indirect(sg.graph.handle, sg.id, source.id, MemoryLayout<Value>.size, &out))
-        self.graph = sg.graph
+        self.link = GraphLink(sg.graph)
         self.id = out
     }
 
@@ -92,21 +93,22 @@ public struct IndirectAttribute<Value>: Hashable {
     /// - Parameter rhs: The second indirect handle.
     /// - Returns: Whether both handles identify the same indirect attribute.
     public static func == (lhs: IndirectAttribute<Value>, rhs: IndirectAttribute<Value>) -> Bool {
-        lhs.graph === rhs.graph && lhs.id == rhs.id
+        lhs.link.identity == rhs.link.identity && lhs.id == rhs.id
     }
 
     /// Hashes the graph identity and handle identifier.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(graph))
+        hasher.combine(link.identity)
         hasher.combine(id)
     }
 }
 
 /// Weak reference to an `Attribute<Value>` that becomes `nil` when its subgraph or terminal source dies.
 public struct WeakAttribute<Value>: Hashable {
-    /// The graph that owns this handle.
-    public let graph: Graph
+    /// The graph that owns this handle. The handle does not keep it alive.
+    public var graph: Graph { link.graph }
+    private let link: GraphLink
     /// The weak-reference identifier within `graph`.
     public let weakId: atg_weak_attr_id_t
 
@@ -115,16 +117,17 @@ public struct WeakAttribute<Value>: Hashable {
     public init(_ attribute: Attribute<Value>) {
         var out: atg_weak_attr_id_t = 0
         atgCheck(atg_weak_create(attribute.graph.handle, attribute.id, &out))
-        self.graph = attribute.graph
+        self.link = GraphLink(attribute.graph)
         self.weakId = out
     }
 
-    /// Returns a copied value, or `nil` after the target or terminal source is invalidated.
+    /// Returns a copied value, or `nil` after the target or terminal source is invalidated or its graph is released.
     public var wrappedValue: Value? {
         if let ctx = ActiveEvalContext.current {
             guard let attr = attribute else { return nil }
             return ctx.read(attr)
         }
+        guard let graph = link.graphIfAlive else { return nil }
         let tid = graph.typeID(for: Value.self)
         let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
         var hasVal = false
@@ -141,8 +144,9 @@ public struct WeakAttribute<Value>: Hashable {
     /// An alias for `wrappedValue`.
     public var value: Value? { wrappedValue }
 
-    /// Resolves the weak reference to a live attribute, or returns `nil`.
+    /// Resolves the weak reference to a live attribute, or returns `nil`, also after its graph is released.
     public var attribute: Attribute<Value>? {
+        guard let graph = link.graphIfAlive else { return nil }
         var resolved: atg_attr_id_t = 0
         atgCheck(atg_weak_resolve(graph.handle, weakId, &resolved))
         return resolved != 0 ? Attribute(graph: graph, id: resolved) : nil
@@ -153,13 +157,13 @@ public struct WeakAttribute<Value>: Hashable {
     /// - Parameter rhs: The second weak handle.
     /// - Returns: Whether both handles identify the same weak reference.
     public static func == (lhs: WeakAttribute<Value>, rhs: WeakAttribute<Value>) -> Bool {
-        lhs.graph === rhs.graph && lhs.weakId == rhs.weakId
+        lhs.link.identity == rhs.link.identity && lhs.weakId == rhs.weakId
     }
 
     /// Hashes the graph identity and handle identifier.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(graph))
+        hasher.combine(link.identity)
         hasher.combine(weakId)
     }
 }

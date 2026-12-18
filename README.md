@@ -192,6 +192,8 @@ changed when the files were split.
 | `IndirectAndOffset.swift` | `IndirectAttribute`, `WeakAttribute`, `PointerOffset` |
 | `TypeBridge.swift` | Type registry and value policies |
 
+Attribute, weak attribute, indirect and subgraph handles do not keep their `Graph` alive: keep a strong reference to the `Graph` (or to a `Graph(shared:)` view) for as long as its handles are used. A handle created in a released `Graph(shared:)` view resolves to another live graph that shares its storage; releasing a view also invalidates the subgraphs created in its context. Once every graph sharing the storage is released, a `WeakAttribute` returns `nil` and any other handle stops the program if used. A `GraphContext` keeps the underlying C graph alive, not the `Graph` object.
+
 ## Delivery by steps
 
 The failures were run before implementing the corresponding API; later
@@ -275,13 +277,13 @@ ignored by git.
 | `LICENSE` | 202 |
 | `README.md` | 426 |
 | `bindings/swift/Package.swift` | 50 |
-| `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 220 |
-| `bindings/swift/Sources/AtomicGraph/Graph.swift` | 350 |
-| `bindings/swift/Sources/AtomicGraph/GraphContext.swift` | 92 |
-| `bindings/swift/Sources/AtomicGraph/IndirectAndOffset.swift` | 199 |
-| `bindings/swift/Sources/AtomicGraph/Rule.swift` | 380 |
+| `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
+| `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
+| `bindings/swift/Sources/AtomicGraph/GraphContext.swift` | 96 |
+| `bindings/swift/Sources/AtomicGraph/IndirectAndOffset.swift` | 203 |
+| `bindings/swift/Sources/AtomicGraph/Rule.swift` | 382 |
 | `bindings/swift/Sources/AtomicGraph/RuleContext.swift` | 128 |
-| `bindings/swift/Sources/AtomicGraph/Subgraph.swift` | 202 |
+| `bindings/swift/Sources/AtomicGraph/Subgraph.swift` | 203 |
 | `bindings/swift/Sources/AtomicGraph/Trace.swift` | 59 |
 | `bindings/swift/Sources/AtomicGraph/TypeBridge.swift` | 118 |
 | `bindings/swift/Sources/CAtomicGraph/include/CAtomicGraph.h` | 6 |
@@ -290,6 +292,7 @@ ignored by git.
 | `bindings/swift/Tests/AtomicGraphTests/Block2AdapterTests.swift` | 100 |
 | `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
 | `bindings/swift/Tests/AtomicGraphTests/Block4AdapterTests.swift` | 110 |
+| `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 103 |
 | `include/atomicgraph/atg_c.h` | 1092 |
 | `src/attributes/any_attribute.h` | 111 |
 | `src/attributes/attribute.h` | 146 |
@@ -392,7 +395,7 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **34/34 CTest** in each configuration and **16/16 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **34/34 CTest** in each configuration and **22/22 Swift tests**.
 - **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 9 newer targets and the current Swift adapter have not been run on Windows) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.

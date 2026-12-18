@@ -32,45 +32,112 @@ private enum GraphRegistry {
     }
 }
 
-/// Reactive attribute graph backed by `AtomicGraph` (C11 ABI).
-public final class Graph {
+/// Owns a C graph handle shared by a primary graph, its shared views and their contexts.
+///
+/// The handle is destroyed only when the last owner releases this store, so a C context is always destroyed
+/// before its graph. Attribute and subgraph handles never retain the store, which keeps rules that read
+/// attributes from forming reference cycles with their graph.
+final class GraphStore {
     let handle: OpaquePointer
-    let types: TypeRegistry
+    let types = TypeRegistry()
+    private let tag: UInt16
+    private let lock = NSLock()
+    /// Live `Graph` objects backed by this store, primary first; never retained.
+    private var graphs: [WeakGraph] = []
+
+    init() {
+        var ptr: OpaquePointer?
+        atgCheck(atg_graph_create(&ptr))
+        let h = ptr!
+        var rootId: atg_subgraph_id_t = 0
+        atgCheck(atg_graph_root_subgraph(h, &rootId))
+        handle = h
+        tag = UInt16(truncatingIfNeeded: rootId >> 32)
+        GraphRegistry.register(tag: tag, handle: h)
+    }
+
+    deinit {
+        GraphRegistry.unregister(tag: tag)
+        atg_graph_destroy(handle)
+    }
+
+    func register(_ graph: Graph) {
+        lock.lock()
+        graphs.removeAll { $0.object == nil }
+        graphs.append(WeakGraph(graph))
+        lock.unlock()
+    }
+
+    /// Any live `Graph` backed by this store, preferring the earliest registered one.
+    var anyLiveGraph: Graph? {
+        lock.lock()
+        defer { lock.unlock() }
+        for entry in graphs {
+            if let graph = entry.object { return graph }
+        }
+        return nil
+    }
+}
+
+private struct WeakGraph {
+    weak var object: Graph?
+    init(_ graph: Graph) { object = graph }
+}
+
+/// Non-owning link from a handle to the graph it was created in.
+///
+/// When that graph is a released `Graph(shared:)` view, the link resolves to another live graph that shares its
+/// storage. Handles compare and hash by the original graph's identity, which stays valid after it is released.
+struct GraphLink {
+    private weak var object: Graph?
+    private weak var store: GraphStore?
+    let identity: ObjectIdentifier
+
+    init(_ graph: Graph) {
+        object = graph
+        store = graph.store
+        identity = ObjectIdentifier(graph)
+    }
+
+    /// The linked graph or another live graph sharing its storage, or `nil` once all of them were released.
+    var graphIfAlive: Graph? { object ?? store?.anyLiveGraph }
+
+    /// The linked graph; using a handle after every graph sharing its storage was released stops the program.
+    var graph: Graph {
+        if let object { return object }
+        guard let fallback = store?.anyLiveGraph else {
+            preconditionFailure("AtomicGraph: handle used after its Graph was released")
+        }
+        return fallback
+    }
+}
+
+/// Reactive attribute graph backed by `AtomicGraph` (C11 ABI).
+///
+/// Attribute, weak attribute, indirect and subgraph handles do not keep their graph alive:
+/// keep a strong reference to the `Graph` for as long as its handles are used.
+public final class Graph {
+    let store: GraphStore
     private let sharedParent: Graph?
-    private let graphTag: UInt16
     var ruleBoxes: [atg_attr_id_t: AnyObject] = [:]
 
+    var handle: OpaquePointer { store.handle }
+    var types: TypeRegistry { store.types }
     var isSharedView: Bool { sharedParent != nil }
 
     /// Creates an empty graph and takes ownership of its C ABI handle.
     public init() {
-        var ptr: OpaquePointer?
-        atgCheck(atg_graph_create(&ptr))
-        let h = ptr!
-        self.handle = h
-        self.types = TypeRegistry()
+        self.store = GraphStore()
         self.sharedParent = nil
-        var rootId: atg_subgraph_id_t = 0
-        atgCheck(atg_graph_root_subgraph(h, &rootId))
-        let tag = UInt16(truncatingIfNeeded: rootId >> 32)
-        self.graphTag = tag
-        GraphRegistry.register(tag: tag, handle: h)
+        store.register(self)
     }
 
     /// Creates a graph sharing storage with `shared`.
     /// - Parameter shared: The existing graph to share with.
     public init(shared: Graph) {
         self.sharedParent = shared
-        self.handle = shared.handle
-        self.types = shared.types
-        self.graphTag = shared.graphTag
-    }
-
-    deinit {
-        if sharedParent == nil {
-            GraphRegistry.unregister(tag: graphTag)
-            atg_graph_destroy(handle)
-        }
+        self.store = shared.store
+        store.register(self)
     }
 
     static func handle(forAttrId id: atg_attr_id_t) -> OpaquePointer? {
