@@ -125,14 +125,19 @@ void Graph::notifyCrossContextInvalidation(Id source, Id consumer) {
     auto targetContext = subgraph(node(consumer).owner).context;
     if (targetContext == sourceContext) return;
     if (defaultContext_ && defaultContext_->subgraphContext_ == targetContext) {
-        if (!defaultContext_->invalidated_ && defaultContext_->invalidationCallback_)
+        if (!defaultContext_->invalidated_ && defaultContext_->invalidationCallback_) {
+            if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
             defaultContext_->invalidationCallback_(source);
+            if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
+        }
         return;
     }
     for (auto& w : sharedContexts_) {
         if (auto ctx = w.lock()) {
             if (ctx->subgraphContext_ == targetContext && !ctx->invalidated_ && ctx->invalidationCallback_) {
+                if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
                 ctx->invalidationCallback_(source);
+                if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
                 return;
             }
         }
@@ -237,6 +242,7 @@ bool Graph::hasDeadlinePassed() {
     if (!deadline_) return false;
     bool passed = std::chrono::steady_clock::now() > *deadline_;
     if (passed && !traces_.empty()) emitTrace(TraceEventKind::passedDeadline);
+    if (passed && traceTable_ && traceTable_->passedDeadline) traceTable_->passedDeadline();
     return passed;
 }
 
@@ -301,8 +307,10 @@ void Graph::validate(Id id) const {
 void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, bool invalidating) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
     auto& n = node(id);
+    if (traceTable_ && traceTable_->beginModifyNode) traceTable_->beginModifyNode(id);
     mutator(n.body);
     if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
+    if (traceTable_ && traceTable_->endModifyNode) traceTable_->endModifyNode(id);
     if (invalidating) {
         bool wasDirty = n.dirty;
         n.dirty = true;

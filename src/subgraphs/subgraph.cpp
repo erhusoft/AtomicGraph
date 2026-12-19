@@ -66,6 +66,7 @@ Id Graph::makeSubgraph(Id parent, std::optional<std::uint32_t> context) {
     if (root_) { ++liveSubgraphs_; ++createdSubgraphs_; }
     if (parent) addChild(parent, id);
     if (!traces_.empty()) emitTrace(TraceEventKind::createSubgraph, id, parent);
+    if (traceTable_ && traceTable_->subgraphCreated) traceTable_->subgraphCreated(id);
     return id;
 }
 Id Graph::makeStandaloneSubgraph(std::optional<std::uint32_t> context, Id treeOwner) {
@@ -81,6 +82,7 @@ Id Graph::makeStandaloneSubgraph(std::optional<std::uint32_t> context, Id treeOw
     slot.object->treeOwner = treeOwner;
     if (root_) { ++liveSubgraphs_; ++createdSubgraphs_; }
     if (!traces_.empty()) emitTrace(TraceEventKind::createSubgraph, id, {});
+    if (traceTable_ && traceTable_->subgraphCreated) traceTable_->subgraphCreated(id);
     return id;
 }
 void Graph::addChild(Id parent, Id child, std::uint8_t tag) {
@@ -98,6 +100,7 @@ void Graph::addChild(Id parent, Id child, std::uint8_t tag) {
         throw std::logic_error("Duplicate parent");
     p.children.emplace_back(child, static_cast<std::uint8_t>(tag & 3)); c.parents.push_back(parent);
     if (!traces_.empty()) emitTrace(TraceEventKind::addChild, parent, child);
+    if (traceTable_ && traceTable_->subgraphAddChild) traceTable_->subgraphAddChild(parent, child);
     addSummary(parent, c.summary);
     auto dirty = static_cast<std::uint8_t>(c.dirtyOwn | c.dirtyDescendant);
     if ((p.dirtyDescendant & dirty) != dirty) {
@@ -120,6 +123,7 @@ void Graph::removeChild(Id parent, Id child) {
     *i = p.children.back(); p.children.pop_back();
     std::erase(c.parents, parent);
     if (!traces_.empty()) emitTrace(TraceEventKind::removeChild, parent, child);
+    if (traceTable_ && traceTable_->subgraphRemoveChild) traceTable_->subgraphRemoveChild(parent, child);
 }
 std::vector<std::pair<Id, std::uint8_t>> Graph::children(Id id) const {
     return subgraph(id).children;

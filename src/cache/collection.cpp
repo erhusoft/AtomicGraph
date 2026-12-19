@@ -66,24 +66,29 @@ void Graph::disconnectNode(Id id) {
             hadInput = true;
         }
         std::erase_if(other.inputs, [&](const auto& edge) { return edge.source == input; });
-        if (hadInput && !traces_.empty() && other.kind == NodeKind::direct
-            && (removesSurvivingProjection || other.owner != attribute.owner)) {
+        const bool reportsRemoval = removesSurvivingProjection || other.owner != attribute.owner;
+        if (hadInput && !traces_.empty() && other.kind == NodeKind::direct && reportsRemoval) {
             emitTrace(TraceEventKind::removeEdge, reader, input);
+        }
+        if (hadInput && traceTable_ && traceTable_->nodeRemoveEdge && other.kind == NodeKind::direct && reportsRemoval) {
+            traceTable_->nodeRemoveEdge(reader, input);
         }
         if (other.owner != attribute.owner && other.kind != NodeKind::direct) {
             if (other.kind == NodeKind::offset) detachOffsetReaders(reader);
             bool isMutableIndirect = other.kind == NodeKind::indirect;
             if (other.dependency == input) {
                 other.dependency = {};
-                if (isMutableIndirect && !traces_.empty()) {
-                    emitTrace(TraceEventKind::setDependency, reader, Id{});
+                if (isMutableIndirect) {
+                    if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, reader, Id{});
+                    if (traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(reader, Id{});
                 }
             }
             if (other.source == input) {
                 other.source = other.initialSource != input && contains(other.initialSource)
                     && isValid(node(other.initialSource).owner) ? other.initialSource : Id{};
-                if (isMutableIndirect && !traces_.empty()) {
-                    emitTrace(TraceEventKind::setSource, reader, other.source);
+                if (isMutableIndirect) {
+                    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, reader, other.source);
+                    if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(reader, other.source);
                 }
             }
             rebuildView(reader); other.dirty = true;

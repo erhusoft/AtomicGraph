@@ -6,6 +6,97 @@
 #include "c_abi/atg_c_internal.h"
 #include "debug/server.h"
 
+namespace atg_c_abi {
+// Builds the engine table from the C table, binding the context into each slot.
+// Identity parameters convert to their raw uint64 ABI representation.
+atg::TraceTable makeNativeTable(const atg_trace_table_t& table, void* user_ctx) {
+    atg::TraceTable out;
+    out.version = table.version;
+#define ATG_VOID(c, cpp) if (table.c) out.cpp = [user_ctx, fn = table.c] { fn(user_ctx); };
+#define ATG_ID(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a) { fn(user_ctx, a.raw()); };
+#define ATG_ID_BOOL(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a, bool b) { fn(user_ctx, a.raw(), b); };
+#define ATG_ID_U64(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a, std::uint64_t b) { fn(user_ctx, a.raw(), b); };
+#define ATG_ID_ID(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a, atg::Id b) { fn(user_ctx, a.raw(), b.raw()); };
+
+#define ATG_ID_ID_BOOL(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a, atg::Id b, bool p) { \
+        fn(user_ctx, a.raw(), b.raw(), p); };
+#define ATG_STR(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](const char* n) { fn(user_ctx, n); };
+#define ATG_ID_STR(c, cpp) \
+    if (table.c) out.cpp = [user_ctx, fn = table.c](atg::Id a, const char* n) { fn(user_ctx, a.raw(), n); };
+    ATG_VOID(begin_trace, beginTrace)
+    ATG_VOID(end_trace, endTrace)
+    ATG_ID_U64(begin_subgraph_update, beginSubgraphUpdate)
+    ATG_ID(end_subgraph_update, endSubgraphUpdate)
+    ATG_ID(begin_node_update, beginNodeUpdate)
+    ATG_ID_BOOL(end_node_update, endNodeUpdate)
+    ATG_ID(begin_value_update, beginValueUpdate)
+    ATG_ID_BOOL(end_value_update, endValueUpdate)
+    ATG_VOID(begin_graph_update, beginGraphUpdate)
+    ATG_VOID(end_graph_update, endGraphUpdate)
+    ATG_ID(begin_graph_invalidation, beginGraphInvalidation)
+    ATG_ID(end_graph_invalidation, endGraphInvalidation)
+    ATG_ID(begin_modify_node, beginModifyNode)
+    ATG_ID(end_modify_node, endModifyNode)
+    ATG_ID_STR(begin_event, beginEvent)
+    ATG_ID_STR(end_event, endEvent)
+    ATG_VOID(graph_created, graphCreated)
+    ATG_VOID(graph_destroy, graphDestroy)
+    ATG_VOID(graph_needs_update, graphNeedsUpdate)
+    ATG_ID(subgraph_created, subgraphCreated)
+    ATG_ID(subgraph_destroy, subgraphDestroy)
+    ATG_ID_ID(subgraph_add_child, subgraphAddChild)
+    ATG_ID_ID(subgraph_remove_child, subgraphRemoveChild)
+    ATG_ID(node_added, nodeAdded)
+    if (table.node_add_edge) {
+        out.nodeAddEdge = [user_ctx, fn = table.node_add_edge](atg::Id a, atg::Id b, std::uint8_t c) {
+            fn(user_ctx, a.raw(), b.raw(), c);
+        };
+    }
+    ATG_ID_ID(node_remove_edge, nodeRemoveEdge)
+    ATG_ID_ID_BOOL(node_set_edge_pending, nodeSetEdgePending)
+    ATG_ID_BOOL(node_set_dirty, nodeSetDirty)
+    ATG_ID_BOOL(node_set_pending, nodeSetPending)
+    if (table.node_set_value) {
+        out.nodeSetValue = [user_ctx, fn = table.node_set_value](atg::Id a, const std::any& v) {
+            fn(user_ctx, a.raw(), &v);
+        };
+    }
+    ATG_ID(node_mark_value, nodeMarkValue)
+    ATG_ID(indirect_node_added, indirectNodeAdded)
+    ATG_ID_ID(indirect_node_set_source, indirectNodeSetSource)
+    ATG_ID_ID(indirect_node_set_dependency, indirectNodeSetDependency)
+    ATG_STR(profile_mark, profileMark)
+    ATG_STR(custom_event, customEvent)
+    if (table.named_event) {
+        out.namedEvent = [user_ctx, fn = table.named_event](atg::NamedEventId e, atg::Id a) {
+            fn(user_ctx, e, a.raw());
+        };
+    }
+    if (table.set_deadline) {
+        out.setDeadline = [user_ctx, fn = table.set_deadline](std::uint64_t ns) { fn(user_ctx, ns); };
+    }
+    ATG_VOID(passed_deadline, passedDeadline)
+    ATG_ID(compare_failed, compareFailed)
+#undef ATG_VOID
+#undef ATG_ID
+#undef ATG_ID_BOOL
+#undef ATG_ID_U64
+#undef ATG_ID_ID
+#undef ATG_ID_ID_U8
+#undef ATG_ID_ID_BOOL
+#undef ATG_STR
+#undef ATG_ID_STR
+    return out;
+}
+
+} // namespace atg_c_abi
+
 extern "C" {
 
 void atg_string_free(atg_string_t str) {
@@ -440,6 +531,35 @@ atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled) {
     try {
         auto n = atg::DebugServer::poll(timeout_ms);
         if (out_handled) *out_handled = n;
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_set_trace_table(
+    atg_graph_t* graph, const atg_trace_table_t* table, void* user_ctx, atg_destroy_ctx_fn destroy_ctx) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        // Replacing (or clearing) the table releases the previous holder, which invokes
+        // its destroy callback exactly once.
+        graph->nativeTableHolder.reset();
+        if (!table) {
+            graph->graph.clearTraceTable();
+            return ATG_OK;
+        }
+        struct Holder {
+            atg_destroy_ctx_fn destroy;
+            void* user_ctx;
+            ~Holder() {
+                if (destroy && user_ctx) destroy(user_ctx);
+            }
+        };
+        auto holder = std::make_shared<Holder>();
+        holder->destroy = destroy_ctx;
+        holder->user_ctx = user_ctx;
+        graph->graph.setTraceTable(makeNativeTable(*table, user_ctx));
+        graph->nativeTableHolder = holder;
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

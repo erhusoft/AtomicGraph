@@ -128,11 +128,19 @@ class Graph {
     std::vector<TraceEvent> tracingBuffer_;
     TraceId tracingListener_ = 0;
     TraceEventMask tracingMask_ = kTraceEventMaskAll;
+    std::unique_ptr<TraceTable> traceTable_;
     bool shouldRecordTree_ = false;
     TreeElementId nextTreeElementId_ = 1;
     std::unordered_map<TreeElementId, TreeElement> treeElements_;
     /// Notifies trace listeners subscribed to a graph event.
     void emitTrace(TraceEventKind kind, Id primary = {}, Id secondary = {}, bool changed = false, std::string name = {});
+
+    /// Fires a trace-table slot when the table is installed and the slot is set.
+    template<class Slot, class... Args> void emitNative(Slot& slot, Args&&... args) {
+        if (traceTable_ && slot) slot(std::forward<Args>(args)...);
+    }
+    /// Returns the installed trace table or null.
+    TraceTable* nativeTrace() { return traceTable_.get(); }
     /// Accumulates the execution time of an attribute evaluation.
     void recordProfile(Id id, std::uint64_t durationNs);
     /// Removes recorded tree elements owned by a subgraph.
@@ -322,6 +330,7 @@ public:
         if (invalidated_) throw std::logic_error("Graph invalidated");
         needsUpdate_ = true;
         if (emit && !traces_.empty()) emitTrace(TraceEventKind::setNeedsUpdate);
+        if (emit && traceTable_ && traceTable_->graphNeedsUpdate) traceTable_->graphNeedsUpdate();
     }
     /// Attaches a trace listener filtered by `mask` and returns a removable ``TraceId``.
     TraceId addTrace(std::function<void(const TraceEvent&)> callback, TraceEventMask mask = kTraceEventMaskAll);
@@ -383,6 +392,13 @@ public:
     bool traceEventEnabled(TraceEventKind kind) const;
     /// Emits a caller-built event to trace listeners and the continuous recorder.
     void addTraceEvent(TraceEvent event);
+    /// Installs a native-schema trace table (a copy); slots fire from the same
+    /// semantic sites as the corresponding native events.
+    void setTraceTable(TraceTable table) { traceTable_ = std::make_unique<TraceTable>(std::move(table)); }
+    /// Removes the installed trace table.
+    void clearTraceTable() { traceTable_.reset(); }
+    /// Returns `true` while a trace table is installed.
+    bool hasTraceTable() const { return traceTable_ != nullptr; }
     /// Enables or disables automatic recording of attributes into active ``TreeElement``s.
     void setShouldRecordTree(bool enabled) { shouldRecordTree_ = enabled; }
     /// Returns `true` if tree recording is enabled.
@@ -494,6 +510,10 @@ public:
         } guard{deadline_, deadline_};
         deadline_ = deadline;
         if (!traces_.empty()) emitTrace(TraceEventKind::setDeadline);
+        if (traceTable_ && traceTable_->setDeadline) {
+            traceTable_->setDeadline(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         deadline.time_since_epoch()).count());
+        }
         return std::forward<F>(body)();
     }
     /// Returns `true` if a cooperative deadline is active and has passed.
@@ -742,6 +762,8 @@ public:
         if (initialized) { n.value = std::move(*initial); n.version = 1; }
         n.reused = false;
         n.evaluate = std::move(function); n.dirty = !initialized; n.force = !initialized;
+        if (traceTable_ && traceTable_->nodeAdded) traceTable_->nodeAdded(id);
+        if (initialized && traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
         return {id};
     }
     /// Creates a rule attribute in `owner` evaluated by coroutine `function`.
@@ -762,6 +784,8 @@ public:
         n.equal = [](const std::any& a, const std::any& b) {
             return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
         };
+        if (traceTable_ && traceTable_->nodeAdded) traceTable_->nodeAdded(id);
+        if (!n.reused && traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
         return {id};
     }
     /// Creates a mutable input attribute in the thread-local current subgraph.

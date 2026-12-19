@@ -17,7 +17,9 @@ template<class T> Attribute<T> Graph::indirect(Id owner, Attribute<T> source) {
     n.valueLayout = Layout::of<T>();
     n.project = [](const std::any& value) { return value; };
     n.equal = original.equal; n.pendingView = true;
-    rebuildView(id); return {id};
+    rebuildView(id);
+    if (traceTable_ && traceTable_->indirectNodeAdded) traceTable_->indirectNodeAdded(id);
+    return {id};
 }
 /// Creates an attribute projecting a typed field at a byte offset.
 template<class S, class T>

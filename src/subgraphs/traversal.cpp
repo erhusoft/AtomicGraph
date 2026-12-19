@@ -34,8 +34,11 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
 void Graph::updateSubgraph(Id root, std::uint8_t flags) {
     if (!updating_ && isValid(root)) drainUpdateCallbacks();
     std::vector<Id> stack;
+    bool beganSubgraphUpdate = false;
     if (isDirtySubgraph(root, flags)) {
         if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateSubgraph, root, {}, false, std::to_string(flags));
+        if (traceTable_ && traceTable_->beginSubgraphUpdate) traceTable_->beginSubgraphUpdate(root, flags);
+        beganSubgraphUpdate = true;
         stack.push_back(root);
     }
     std::unordered_set<std::uint64_t> scheduled;
@@ -61,5 +64,6 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
         flushInvalidations();
     }
     flushInvalidations(); collectCache();
+    if (beganSubgraphUpdate && traceTable_ && traceTable_->endSubgraphUpdate) traceTable_->endSubgraphUpdate(root);
 }
 }

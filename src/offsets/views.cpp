@@ -69,6 +69,7 @@ void Graph::setSource(Id id, Id source) {
         for (auto& e : node(next).inputs) stack.push_back(e.source);
     }
     if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
+    if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(id, source);
     if (n.source == source) return;
     n.source = source; n.dirty = true; n.force = true;
     rebuildView(id);
@@ -93,6 +94,7 @@ void Graph::setDependency(Id id, Id dependency) {
     if (n.dependency == dependency) return;
     n.dependency = dependency; n.dirty = true; n.force = true;
     if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, id, dependency);
+    if (traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(id, dependency);
     rebuildView(id); propagate(id);
 }
 }

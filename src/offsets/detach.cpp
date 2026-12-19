@@ -23,6 +23,7 @@ void Graph::detachOffsetReaders(Id id) {
             for (auto& e : n.inputs) if (e.source == offset) { releaseOutput(e, reader); hadInput = true; }
             std::erase_if(n.inputs, [&](auto& e) { return e.source == offset; });
             if (hadInput && !traces_.empty()) emitTrace(TraceEventKind::removeEdge, reader, offset);
+            if (hadInput && traceTable_ && traceTable_->nodeRemoveEdge) traceTable_->nodeRemoveEdge(reader, offset);
             std::erase(node(offset).outputs, reader);
             parkIfUnreferenced(offset);
         }

@@ -140,8 +140,9 @@ void Graph::recordNamedEvent(std::string name, Id subject) {
 }
 
 void Graph::recordNamedEvent(NamedEventId eventId, Id subject) {
-    if (traces_.empty()) return;
+    if (traces_.empty() && !(traceTable_ && traceTable_->namedEvent)) return;
     auto info = namedEventInfo(eventId);
+    if (traceTable_ && traceTable_->namedEvent) traceTable_->namedEvent(eventId, subject);
     if (!info) return;
     emitTrace(TraceEventKind::namedEvent, subject, {}, false, info->first + ":" + info->second);
 }
@@ -163,6 +164,7 @@ void Graph::resetGlobalProfile() { gGlobalProfileEpoch.fetch_add(1, std::memory_
 
 void Graph::markProfile(std::string label) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (traceTable_ && traceTable_->profileMark) traceTable_->profileMark(label.c_str());
     profileMarks_.push_back(ProfileMark{steadyNowNs(), std::move(label)});
 }
 

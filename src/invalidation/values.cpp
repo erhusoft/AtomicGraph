@@ -14,8 +14,16 @@ void Graph::invalidateValue(Id id) {
     if (n.kind == NodeKind::direct && !n.evaluate) {
         ++n.version;
         ++changeCount_;
-    } else if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) {
-        emitTrace(TraceEventKind::markDirty, id, {}, true);
+        if (traceTable_ && traceTable_->nodeMarkValue) traceTable_->nodeMarkValue(id);
+    } else {
+        if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) {
+            emitTrace(TraceEventKind::markDirty, id, {}, true);
+        }
+        // Native only reports setDirty/setPending for rule attributes holding a value.
+        if (traceTable_ && n.evaluate && n.value.has_value()) {
+            if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(id, true);
+            if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(id, true);
+        }
     }
     markDirtyFlags(n.owner, n.flags); propagate(id);
 }

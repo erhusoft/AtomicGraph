@@ -18,6 +18,8 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     n.selfModified = selfCommit;
     recordViewChanges(id);
     if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
+    // The pointer addresses the stored std::any, which outlives the callback.
+    if (traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
     if (!n.valueObservers.empty()) {
         auto observers = n.valueObservers;
         for (auto& [obsId, cb] : observers) {
@@ -55,6 +57,12 @@ void Graph::propagate(Id id) {
             ++invalidationCount_;
             markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
+            // Native only reports setDirty/setPending for rule attributes holding a value.
+            if (traceTable_ && n.evaluate && n.value.has_value()) {
+                if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(next, true);
+                if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(next, true);
+            }
+            if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(next, from, true);
             // The invalidation callback of a crossing context receives the invalidated
             // source attribute, not the dirtied reader (native behavior).
             if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(from, next);
@@ -131,18 +139,23 @@ void Graph::update(Id target) {
         return;
     }
     updating_ = true;
+    bool graphUpdateTraced = defaultContext_ && defaultContext_->updateCallback_ != nullptr;
     if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdate, target);
+    if (graphUpdateTraced && traceTable_ && traceTable_->beginGraphUpdate) traceTable_->beginGraphUpdate();
     struct Reset {
         Graph& graph;
         Id target;
         bool& flag;
         std::function<void()>& cancel;
         std::function<bool()>& query;
+        bool& graphUpdateTraced;
         ~Reset() {
             flag = false; cancel = {}; query = {};
             if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
+            if (graphUpdateTraced && graph.traceTable_ && graph.traceTable_->endGraphUpdate)
+                graph.traceTable_->endGraphUpdate();
         }
-    } reset{*this, target, updating_, cancelActive_, currentCancelled_};
+    } reset{*this, target, updating_, cancelActive_, currentCancelled_, graphUpdateTraced};
     struct Frame {
         Id id;
         std::size_t next = 0;
@@ -213,7 +226,11 @@ void Graph::update(Id target) {
                 n.cancelledUpdate = f.cancelled;
                 n.pendingView = false; pop(); continue;
             }
-            if (f.cancelled) { n.dirty = true; n.force = true; n.cancelledUpdate = true; pop(); continue; }
+            if (f.cancelled) {
+                n.dirty = true; n.force = true; n.cancelledUpdate = true;
+                if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, false);
+                pop(); continue;
+            }
             bool pushed = false;
             settleInputs(n);
             while (f.next < n.inputs.size()) {
@@ -266,6 +283,7 @@ void Graph::update(Id target) {
             f.changeCountBefore = changeCount_;
             if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
             f.context = std::make_unique<Context>(*this, f.id);
+            if (traceTable_ && traceTable_->beginNodeUpdate) traceTable_->beginNodeUpdate(f.id);
             f.task.emplace(n.evaluate(*f.context)); f.started = true;
         }
         if (f.waiting) {
@@ -300,7 +318,10 @@ void Graph::update(Id target) {
             continue;
         }
         bool committed = false;
+        if (traceTable_ && traceTable_->beginValueUpdate) traceTable_->beginValueUpdate(f.id);
         if (promise.result) committed = commitValue(f.id, std::move(*promise.result), true);
+        if (traceTable_ && traceTable_->endValueUpdate) traceTable_->endValueUpdate(f.id, committed);
+        if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, committed);
         if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
         bool anySourceStillDirty = false;
@@ -310,6 +331,7 @@ void Graph::update(Id target) {
             auto& e = *it;
             if (!e.read && !e.always) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
+                if (traceTable_ && traceTable_->nodeRemoveEdge) traceTable_->nodeRemoveEdge(f.id, e.source);
                 releaseOutput(e, f.id);
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
@@ -318,7 +340,10 @@ void Graph::update(Id target) {
                     && (node(e.source).cancelledUpdate || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
                 // A dirty source preserves its existing changed bit; it does not force a change.
-                if (!srcDirty) e.changed = false;
+                if (!srcDirty) {
+                    e.changed = false;
+                    if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
+                }
                 e.seen = node(e.source).version;
             }
         }

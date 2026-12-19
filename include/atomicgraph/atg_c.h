@@ -782,6 +782,58 @@ typedef uint32_t atg_named_event_id_t;
 /// Bit mask selecting trace event kinds.
 typedef uint32_t atg_trace_mask_t;
 
+/// Native-schema trace table (mirrors the native AGTraceType slot layout). Slots
+/// left null are not called; each callback receives `context` first. Input option
+/// bits: bit 0 unprefetched, bit 2 always-enabled.
+typedef struct atg_trace_table_t {
+    uint64_t version;
+    void (*begin_trace)(void* context);
+    void (*end_trace)(void* context);
+    void (*begin_subgraph_update)(void* context, atg_subgraph_id_t subgraph, uint64_t flags);
+    void (*end_subgraph_update)(void* context, atg_subgraph_id_t subgraph);
+    void (*begin_node_update)(void* context, atg_attr_id_t attr);
+    void (*end_node_update)(void* context, atg_attr_id_t attr, bool changed);
+    void (*begin_value_update)(void* context, atg_attr_id_t attr);
+    void (*end_value_update)(void* context, atg_attr_id_t attr, bool changed);
+    void (*begin_graph_update)(void* context);
+    void (*end_graph_update)(void* context);
+    void (*begin_graph_invalidation)(void* context, atg_attr_id_t attr);
+    void (*end_graph_invalidation)(void* context, atg_attr_id_t attr);
+    void (*begin_modify_node)(void* context, atg_attr_id_t attr);
+    void (*end_modify_node)(void* context, atg_attr_id_t attr);
+    void (*begin_event)(void* context, atg_attr_id_t attr, const char* event_name);
+    void (*end_event)(void* context, atg_attr_id_t attr, const char* event_name);
+    void (*graph_created)(void* context);
+    void (*graph_destroy)(void* context);
+    void (*graph_needs_update)(void* context);
+    void (*subgraph_created)(void* context, atg_subgraph_id_t subgraph);
+    void (*subgraph_destroy)(void* context, atg_subgraph_id_t subgraph);
+    void (*subgraph_add_child)(void* context, atg_subgraph_id_t subgraph, atg_subgraph_id_t child);
+    void (*subgraph_remove_child)(void* context, atg_subgraph_id_t subgraph, atg_subgraph_id_t child);
+    void (*node_added)(void* context, atg_attr_id_t attr);
+    void (*node_add_edge)(void* context, atg_attr_id_t attr, atg_attr_id_t input, uint8_t input_options);
+    void (*node_remove_edge)(void* context, atg_attr_id_t attr, atg_attr_id_t input);
+    void (*node_set_edge_pending)(void* context, atg_attr_id_t attr, atg_attr_id_t input, bool pending);
+    void (*node_set_dirty)(void* context, atg_attr_id_t attr, bool dirty);
+    void (*node_set_pending)(void* context, atg_attr_id_t attr, bool pending);
+    void (*node_set_value)(void* context, atg_attr_id_t attr, const void* value);
+    void (*node_mark_value)(void* context, atg_attr_id_t attr);
+    void (*indirect_node_added)(void* context, atg_attr_id_t attr);
+    void (*indirect_node_set_source)(void* context, atg_attr_id_t attr, atg_attr_id_t source);
+    void (*indirect_node_set_dependency)(void* context, atg_attr_id_t attr, atg_attr_id_t dependency);
+    void (*profile_mark)(void* context, const char* event_name);
+    void (*custom_event)(void* context, const char* event_name);
+    void (*named_event)(void* context, uint32_t event_id, atg_attr_id_t subject);
+    void (*set_deadline)(void* context, uint64_t deadline_ns);
+    void (*passed_deadline)(void* context);
+    void (*compare_failed)(void* context, atg_attr_id_t attr);
+} atg_trace_table_t;
+
+/// Installs a native-schema trace table (copied); a null `table` removes it.
+/// - Parameter user_ctx: Passed as the first argument of every callback.
+atg_status_t atg_graph_set_trace_table(
+    atg_graph_t* graph, const atg_trace_table_t* table, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
+
 #define ATG_TRACE_MASK_ALL (~(atg_trace_mask_t)0u)
 
 /* Heap-allocated UTF-8 string owned by the caller; release via atg_string_free. */

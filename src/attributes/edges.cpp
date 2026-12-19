@@ -64,6 +64,16 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     }
     s.hasOffsetReaders |= n.kind == NodeKind::offset;
     if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::addEdge, consumer, source);
+    if (traceTable_ && traceTable_->nodeAddEdge) {
+        std::uint8_t options = 0;
+        if (!prefetches) options |= traceInputUnprefetched;
+        if (always) options |= traceInputAlwaysEnabled;
+        traceTable_->nodeAddEdge(consumer, source, options);
+        // A fresh edge starts pending when its changed bit starts set (explicit edges
+        // on dirty readers and every body-created edge).
+        const bool freshPending = externalAdd ? n.dirty : true;
+        if (freshPending && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(consumer, source, true);
+    }
     return index;
 }
 std::vector<Id> Graph::inputs(Id id) const {

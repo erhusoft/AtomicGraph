@@ -263,6 +263,8 @@ using namespace atg_c_abi;
 struct atg_graph {
     // Declared before `graph` so TypeRecord lifetimes outlive all CValue instances in `graph`.
     std::vector<std::shared_ptr<atg_c_abi::TypeRecord>> types;
+    // Type-erased owner of the installed native trace table context.
+    std::shared_ptr<void> nativeTableHolder;
     std::unordered_map<std::uint64_t, atg_type_id_t> attrTypes;
     std::unordered_map<std::uint64_t, atg_compare_mode_t> attrModes;
     std::unordered_set<std::uint64_t> readOnlyAttrs;

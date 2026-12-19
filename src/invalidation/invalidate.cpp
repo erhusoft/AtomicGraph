@@ -93,6 +93,7 @@ void Graph::invalidate(Id id) {
     subgraph(id).invalidationTraced = true;
     pendingInvalidations_.push_back(id);
     if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
+    if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
     if (!updating_ && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
 }
 void Graph::flushInvalidations() {
@@ -113,6 +114,7 @@ void Graph::flushInvalidations() {
             if (!sg.invalidationTraced) {
                 sg.invalidationTraced = true;
                 if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
+                if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
             }
             stack.push_back(id);
         };

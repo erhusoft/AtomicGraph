@@ -5,6 +5,7 @@
 
 #pragma once
 #include "identity/id.h"
+#include <any>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,66 @@ using TraceEventMask = std::uint32_t;
 inline constexpr TraceEventMask kTraceEventMaskAll = ~std::uint32_t{0};
 /// Identifier returned by ``Graph::registerNamedEvent`` for subsystem-scoped custom events.
 using NamedEventId = std::uint32_t;
+
+/// Input edge option bits reported by ``TraceTable::nodeAddEdge`` (native
+/// `IAGInputOptions` bit positions).
+enum TraceInputOptions : std::uint8_t {
+    /// The edge is read without prefetching its source on demand.
+    traceInputUnprefetched = 1 << 0,
+    /// The edge survives body re-evaluation even when the body stops reading it.
+    traceInputAlwaysEnabled = 1 << 2,
+};
+
+/// Versioned trace table with the native AttributeGraph slot layout. Each slot
+/// fires independently of the AtomicGraph event listeners when non-null, from
+/// the same semantic site as the corresponding native event. Slots marked
+/// *reserved* have no emission site yet (no behavioral counterpart in this
+/// engine) but keep the struct layout stable.
+struct TraceTable {
+    /// Table version (which slot groups are populated).
+    std::uint64_t version = 0;
+    /// *Reserved:* installed on the graph. No emission site yet.
+    std::function<void()> beginTrace, endTrace;
+
+    std::function<void(Id, std::uint64_t)> beginSubgraphUpdate;
+    std::function<void(Id)> endSubgraphUpdate;
+    std::function<void(Id)> beginNodeUpdate;
+    std::function<void(Id, bool)> endNodeUpdate;
+    std::function<void(Id)> beginValueUpdate;
+    std::function<void(Id, bool)> endValueUpdate;
+    std::function<void()> beginGraphUpdate, endGraphUpdate;
+    std::function<void(Id)> beginGraphInvalidation, endGraphInvalidation;
+    std::function<void(Id)> beginModifyNode, endModifyNode;
+    /// *Reserved:* custom event spans. No emission site yet.
+    std::function<void(Id, const char*)> beginEvent, endEvent;
+
+    /// *Reserved:* graph lifetime. Graphs may outlive table installation.
+    std::function<void()> graphCreated, graphDestroy;
+    std::function<void()> graphNeedsUpdate;
+    std::function<void(Id)> subgraphCreated, subgraphDestroy;
+    std::function<void(Id, Id)> subgraphAddChild, subgraphRemoveChild;
+
+    std::function<void(Id)> nodeAdded;
+    std::function<void(Id, Id, std::uint8_t)> nodeAddEdge;
+    std::function<void(Id, Id)> nodeRemoveEdge;
+    std::function<void(Id, Id, bool)> nodeSetEdgePending;
+    std::function<void(Id, bool)> nodeSetDirty;
+    std::function<void(Id, bool)> nodeSetPending;
+    /// `value` is the stored `std::any` (typed access via `std::any_cast`).
+    std::function<void(Id, const std::any&)> nodeSetValue;
+    std::function<void(Id)> nodeMarkValue;
+    std::function<void(Id)> indirectNodeAdded;
+    std::function<void(Id, Id)> indirectNodeSetSource, indirectNodeSetDependency;
+
+    std::function<void(const char*)> profileMark;
+    /// *Reserved:* custom data-carrying events. No emission site yet.
+    std::function<void(const char*)> customEvent;
+    std::function<void(NamedEventId, Id)> namedEvent;
+    std::function<void(std::uint64_t)> setDeadline;
+    std::function<void()> passedDeadline;
+    /// *Reserved:* comparison failure state. No emission site yet.
+    std::function<void(Id)> compareFailed;
+};
 
 /// Event kinds emitted to attached trace listeners.
 enum class TraceEventKind {
