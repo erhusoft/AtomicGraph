@@ -34,7 +34,37 @@ std::vector<Id> Graph::findAttributes(const SearchOptions& options) const {
     return result;
 }
 
+namespace {
+// Serializes a stored value for description output. Known scalars print their
+// value; other types report their kind because bodies are not inspected. The
+// truncation limit applies to the value's own text before any decoration.
+std::string serializeDescriptionValue(const std::any& value, std::size_t limit,
+                                     const std::function<std::string(const std::any&)>* hook) {
+    std::string text;
+    bool quote = false;
+    if (auto v = std::any_cast<int>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<unsigned>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<long long>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<std::uint64_t>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<std::int64_t>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<bool>(&value)) text = *v ? "true" : "false";
+    else if (auto v = std::any_cast<double>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<float>(&value)) text = std::to_string(*v);
+    else if (auto v = std::any_cast<std::string>(&value)) { text = *v; quote = true; }
+    else if (hook != nullptr && *hook != nullptr) {
+        text = (*hook)(value);
+        if (text.empty()) text = "<" + std::string(value.type().name()) + ">";
+    } else text = "<" + std::string(value.type().name()) + ">";
+    if (limit != 0 && text.size() > limit) text.resize(limit);
+    return quote ? '"' + text + '"' : text;
+}
+}
+
 std::string Graph::description() const {
+    return description(DescriptionOptions{});
+}
+
+std::string Graph::description(const DescriptionOptions& options) const {
     if (invalidated_) return "Graph(invalidated)";
     std::ostringstream out;
     out << "Graph(id=" << graphCounterID_
@@ -44,6 +74,7 @@ std::string Graph::description() const {
         << ", transactions=" << transactionCount_
         << ", updates=" << updateCount_
         << ", changes=" << changeCount_ << ")\n";
+    const std::function<std::string(const std::any&)> hook = descriptionValueFormatter_;
     for (const auto& slot : subgraphs_) {
         if (!slot.object) continue;
         const auto& sg = *slot.object;
@@ -62,7 +93,11 @@ std::string Graph::description() const {
                 << ", v=" << n.version
                 << ", flags=" << static_cast<unsigned>(n.flags)
                 << ", in=" << n.inputs.size()
-                << ", out=" << n.outputs.size() << "]\n";
+                << ", out=" << n.outputs.size();
+            if (options.includeValues && n.value.has_value()) {
+                out << ", value=" << serializeDescriptionValue(n.value, options.truncationLimit, &hook);
+            }
+            out << "]\n";
         }
     }
     return out.str();

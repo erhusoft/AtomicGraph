@@ -91,6 +91,19 @@ atg_status_t atg_attr_set_value(
         return translateException(ex);
     }
 }
+atg_status_t atg_attr_with_update(atg_graph_t* graph, atg_attr_id_t attr, atg_callback_fn cb, void* user_ctx) {
+    if (!graph || !cb) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        struct Ctx {
+            atg_callback_fn cb;
+            void* user_ctx;
+        } ctx{cb, user_ctx};
+        graph->graph.withUpdate(toId(attr), [&ctx] { ctx.cb(ctx.user_ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
 
 atg_status_t atg_attr_create_indirect(
     atg_graph_t* graph,

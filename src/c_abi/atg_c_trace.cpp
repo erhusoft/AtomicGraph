@@ -89,6 +89,85 @@ atg_status_t atg_trace_prepare(atg_graph_t* graph, atg_unique_id_t token) {
         return translateException(ex);
     }
 }
+atg_status_t atg_trace_start(atg_graph_t* graph, const char* path, atg_trace_mask_t mask) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.startTracing(path ? std::string(path) : std::string(), static_cast<atg::TraceEventMask>(mask));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_stop(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.stopTracing();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_sync(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.syncTracing();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_reset(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.resetTracing();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_is_active(atg_graph_t* graph, bool* out_active) {
+    if (!graph || !out_active) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_active = graph->graph.isTracingActive();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_copy_path(atg_graph_t* graph, atg_string_t* out_str) {
+    if (!graph || !out_str) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_str = makeOwnedString(graph->graph.tracingPath());
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_trace_event_enabled(atg_graph_t* graph, atg_trace_mask_t event_mask, bool* out_enabled) {
+    if (!graph || !out_enabled) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        if (!graph->graph.isTracingActive()) {
+            *out_enabled = false;
+            return ATG_OK;
+        }
+        const auto raw = static_cast<unsigned>(event_mask);
+        int kindIndex = -1;
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            if (raw & (1u << bit)) { kindIndex = static_cast<int>(bit); break; }
+        }
+        if (kindIndex < 0) return setError(ATG_ERR_INVALID_ARG, "empty event mask");
+        *out_enabled = graph->graph.traceEventEnabled(static_cast<atg::TraceEventKind>(kindIndex));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
 
 atg_status_t atg_trace_register_named_event(
     const char* subsystem, const char* name, atg_named_event_id_t* out_event_id) {
@@ -159,6 +238,25 @@ atg_status_t atg_profile_mark(atg_graph_t* graph, const char* label) {
     if (!graph || !label) return setError(ATG_ERR_INVALID_ARG, "null argument");
     try {
         graph->graph.markProfile(label);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+atg_status_t atg_profile_begin_event(atg_graph_t* graph, const char* label) {
+    if (!graph || !label) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.beginProfileEvent(label);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_profile_end_event(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.endProfileEvent();
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -255,6 +353,19 @@ atg_status_t atg_graph_copy_description(
         default: return setError(ATG_ERR_INVALID_ARG, "unknown description format");
         }
         *out_str = makeOwnedString(text);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+atg_status_t atg_graph_copy_description_ex(
+    const atg_graph_t* graph, int include_values, size_t truncation_limit, atg_string_t* out_str) {
+    if (!graph || !out_str) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        atg::DescriptionOptions options;
+        options.includeValues = include_values != 0;
+        options.truncationLimit = truncation_limit;
+        *out_str = makeOwnedString(graph->graph.description(options));
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

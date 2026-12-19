@@ -22,4 +22,13 @@ struct SearchOptions {
     /// If set, only match attributes of this ``NodeKind``.
     std::optional<NodeKind> kind;
 };
+
+/// Output options for ``Graph::description``.
+struct DescriptionOptions {
+    /// Appends each attribute's stored value to its line (known scalars are
+    /// serialized; other types report their kind).
+    bool includeValues = false;
+    /// Truncates serialized values to this many characters (0 = no limit).
+    std::size_t truncationLimit = 0;
+};
 }

@@ -6,6 +6,7 @@
 #include "subgraphs/graph.h"
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 namespace atg {
@@ -165,6 +166,20 @@ void Graph::markProfile(std::string label) {
     profileMarks_.push_back(ProfileMark{steadyNowNs(), std::move(label)});
 }
 
+void Graph::beginProfileEvent(std::string label) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    openProfileSpans_.push_back(ProfileSpan{steadyNowNs(), 0, std::move(label)});
+}
+
+void Graph::endProfileEvent() {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (openProfileSpans_.empty()) throw std::logic_error("No open profile event");
+    auto span = std::move(openProfileSpans_.back());
+    openProfileSpans_.pop_back();
+    span.endNs = steadyNowNs();
+    profileSpans_.push_back(std::move(span));
+}
+
 void Graph::recordProfile(Id id, std::uint64_t durationNs) {
     auto& p = profiles_[id.raw()];
     p.id = id;
@@ -187,6 +202,58 @@ ProfileSnapshot Graph::profileSnapshot() const {
         snap.attributes.push_back(profile);
     }
     snap.marks = profileMarks_;
+    snap.spans = profileSpans_;
     return snap;
+}
+
+void Graph::startTracing(std::string path, TraceEventMask mask) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (tracingActive_) throw std::logic_error("Tracing already active");
+    if (path.empty()) {
+        static std::atomic<std::uint64_t> nextFileId{1};
+        path = (std::filesystem::temp_directory_path() /
+                ("atg_trace_" + std::to_string(graphCounterID_) + "_" +
+                 std::to_string(nextFileId.fetch_add(1)) + ".ag-trace"))
+                   .string();
+    }
+    tracingPath_ = std::move(path);
+    tracingMask_ = mask;
+    tracingBuffer_.clear();
+    tracingListener_ = addTrace([this](const TraceEvent& event) { tracingBuffer_.push_back(event); }, mask);
+    tracingActive_ = true;
+}
+
+void Graph::syncTracing() {
+    if (!tracingActive_) throw std::logic_error("Tracing is not active");
+    if (!writeTraceFile(tracingPath_, tracingBuffer_)) throw std::runtime_error("Failed to write trace file");
+}
+
+void Graph::resetTracing() {
+    if (!tracingActive_) throw std::logic_error("Tracing is not active");
+    tracingBuffer_.clear();
+}
+
+void Graph::stopTracing() {
+    if (!tracingActive_) return;
+    if (!writeTraceFile(tracingPath_, tracingBuffer_)) throw std::runtime_error("Failed to write trace file");
+    removeTrace(tracingListener_);
+    tracingBuffer_.clear();
+    tracingActive_ = false;
+}
+
+bool Graph::traceEventEnabled(TraceEventKind kind) const {
+    return tracingActive_ && (tracingMask_ & traceEventBit(kind)) != 0;
+}
+
+void Graph::addTraceEvent(TraceEvent event) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    event.timestampNs = steadyNowNs();
+    event.graphID = graphCounterID_;
+    if (traces_.empty()) return;
+    auto bit = traceEventBit(event.kind);
+    auto snapshot = traces_;
+    for (auto& entry : snapshot) {
+        if (entry.callback && (entry.mask & bit) != 0) entry.callback(event);
+    }
 }
 }

@@ -4,6 +4,7 @@
 //  Created by erhusoft on 2026-12-13.
 
 #include "c_abi/atg_c_internal.h"
+#include <cstring>
 
 extern "C" {
 
@@ -20,6 +21,18 @@ atg_status_t atg_graph_create(atg_graph_t** out_graph) {
     if (!out_graph) return setError(ATG_ERR_INVALID_ARG, "out_graph is null");
     try {
         *out_graph = new atg_graph();
+        // Serialize ABI values (CValue) in descriptions as their integer bytes.
+        (*out_graph)->graph.setDescriptionValueFormatter([](const std::any& value) -> std::string {
+            auto record = std::any_cast<const CValue>(&value);
+            if (record == nullptr || !record->type || record->type->size == 0 || record->ptr == nullptr)
+                return "";
+            if (record->type->size <= 8) {
+                std::int64_t raw = 0;
+                std::memcpy(&raw, record->ptr, record->type->size);
+                return std::to_string(raw);
+            }
+            return "<" + std::to_string(record->type->size) + " bytes>";
+        });
         gLastError.clear();
         return ATG_OK;
     } catch (const std::exception& ex) {

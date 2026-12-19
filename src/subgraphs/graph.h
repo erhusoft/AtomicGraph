@@ -120,6 +120,14 @@ class Graph {
     bool profiling_ = false;
     std::unordered_map<std::uint64_t, AttributeProfile> profiles_;
     std::vector<ProfileMark> profileMarks_;
+    std::vector<ProfileSpan> profileSpans_;
+    std::vector<ProfileSpan> openProfileSpans_;
+    std::function<std::string(const std::any&)> descriptionValueFormatter_;
+    bool tracingActive_ = false;
+    std::string tracingPath_;
+    std::vector<TraceEvent> tracingBuffer_;
+    TraceId tracingListener_ = 0;
+    TraceEventMask tracingMask_ = kTraceEventMaskAll;
     bool shouldRecordTree_ = false;
     TreeElementId nextTreeElementId_ = 1;
     std::unordered_map<TreeElementId, TreeElement> treeElements_;
@@ -349,10 +357,32 @@ public:
     static void resetGlobalProfile();
     /// Records a timestamped profile mark on this graph.
     void markProfile(std::string label);
+    /// Opens a timed profile event span with `label`; closed by ``endProfileEvent``.
+    void beginProfileEvent(std::string label);
+    /// Closes the innermost open profile event span; throws if no span is open.
+    void endProfileEvent();
     /// Returns a ``ProfileSnapshot`` containing current counters and per-attribute timing profiles.
     ProfileSnapshot profileSnapshot() const;
-    /// Clears accumulated per-attribute profiling statistics and marks.
-    void resetProfile() { profiles_.clear(); profileMarks_.clear(); }
+    /// Clears accumulated per-attribute profiling statistics, marks, and spans.
+    void resetProfile() { profiles_.clear(); profileMarks_.clear(); profileSpans_.clear(); openProfileSpans_.clear(); }
+    /// Starts the continuous trace recorder, capturing events matching `mask` into `path`
+    /// (written on ``syncTracing`` / ``stopTracing``). An empty path picks a file in the
+    /// system temp directory. Throws if tracing is already active.
+    void startTracing(std::string path = {}, TraceEventMask mask = kTraceEventMaskAll);
+    /// Returns `true` while the continuous trace recorder is running.
+    bool isTracingActive() const { return tracingActive_; }
+    /// Returns the file path the continuous recorder writes to.
+    const std::string& tracingPath() const { return tracingPath_; }
+    /// Rewrites the recorder's file from the buffered events.
+    void syncTracing();
+    /// Discards the recorder's buffered events.
+    void resetTracing();
+    /// Flushes the buffered events to the recorder's file and stops recording.
+    void stopTracing();
+    /// Returns `true` while tracing is active and `kind` matches the recorder's event mask.
+    bool traceEventEnabled(TraceEventKind kind) const;
+    /// Emits a caller-built event to trace listeners and the continuous recorder.
+    void addTraceEvent(TraceEvent event);
     /// Enables or disables automatic recording of attributes into active ``TreeElement``s.
     void setShouldRecordTree(bool enabled) { shouldRecordTree_ = enabled; }
     /// Returns `true` if tree recording is enabled.
@@ -380,6 +410,14 @@ public:
                             const std::function<bool(Id)>& predicate);
     /// Returns a human-readable text description of the graph's counters, subgraphs, and attributes.
     std::string description() const;
+    /// Installs a hook serializing stored values for ``description`` (used by adapters
+    /// whose value types the engine does not know; returning an empty string falls back
+    /// to the engine's default rendering).
+    void setDescriptionValueFormatter(std::function<std::string(const std::any&)> formatter) {
+        descriptionValueFormatter_ = std::move(formatter);
+    }
+    /// Returns the description with ``DescriptionOptions`` applied (values included, truncation).
+    std::string description(const DescriptionOptions& options) const;
     /// Exports the graph's subgraphs and attribute dependencies in Graphviz DOT format.
     std::string dotDescription() const;
     /// Exports the graph's counters, subgraphs, nodes, and edges as a JSON string.

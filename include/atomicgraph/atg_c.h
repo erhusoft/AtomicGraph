@@ -753,6 +753,13 @@ atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t at
 /// - Parameter attr: The attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
+
+/// Executes a callback with `attr` installed as the current attribute outside its
+/// own evaluation (`AnyRuleContext.update`).
+/// - Parameter cb: Called once with `user_ctx` while the attribute is current.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_with_update(
+    atg_graph_t* graph, atg_attr_id_t attr, atg_callback_fn cb, void* user_ctx);
 /// Invalidates cached values across the graph.
 /// - Parameter graph: The graph used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -855,6 +862,22 @@ atg_status_t atg_trace_remove(atg_graph_t* graph, atg_unique_id_t token);
 /// - Parameter token: The registration token.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_trace_prepare(atg_graph_t* graph, atg_unique_id_t token);
+
+/// Starts the continuous trace recorder into `path` (or a temp file when null),
+/// capturing events matching `mask`.
+atg_status_t atg_trace_start(atg_graph_t* graph, const char* path, atg_trace_mask_t mask);
+/// Flushes the recorder buffer to its file and stops recording.
+atg_status_t atg_trace_stop(atg_graph_t* graph);
+/// Rewrites the recorder file from the buffered events.
+atg_status_t atg_trace_sync(atg_graph_t* graph);
+/// Discards the recorder's buffered events.
+atg_status_t atg_trace_reset(atg_graph_t* graph);
+/// Reports whether the continuous trace recorder is running.
+atg_status_t atg_trace_is_active(atg_graph_t* graph, bool* out_active);
+/// Copies the recorder's file path; release with `atg_string_free`.
+atg_status_t atg_trace_copy_path(atg_graph_t* graph, atg_string_t* out_str);
+/// Reports whether `event_mask` (a single event bit) is captured while tracing.
+atg_status_t atg_trace_event_enabled(atg_graph_t* graph, atg_trace_mask_t event_mask, bool* out_enabled);
 /// Registers an event name for later trace records.
 /// - Parameter subsystem: The event subsystem name.
 /// - Parameter name: The event name or output path.
@@ -909,6 +932,11 @@ void atg_profile_reset_global(void);
 /// - Parameter label: The mark label.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_profile_mark(atg_graph_t* graph, const char* label);
+
+/// Opens a timed profile event span with `label`; closed by `atg_profile_end_event`.
+atg_status_t atg_profile_begin_event(atg_graph_t* graph, const char* label);
+/// Closes the innermost open profile event span.
+atg_status_t atg_profile_end_event(atg_graph_t* graph);
 /// Gets the numbers of profiled attributes and marks.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter out_attr_count: Receives the number of profiled attributes.
@@ -984,6 +1012,11 @@ typedef enum atg_description_format_t {
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_copy_description(
     const atg_graph_t* graph, atg_description_format_t format, atg_string_t* out_str);
+
+/// Copies a text description including stored values, truncating each value to
+/// `truncation_limit` characters (0 = no limit).
+atg_status_t atg_graph_copy_description_ex(
+    const atg_graph_t* graph, int include_values, size_t truncation_limit, atg_string_t* out_str);
 /// Writes a graph archive to a JSON file.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter path: The destination file path.

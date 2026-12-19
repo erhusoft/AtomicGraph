@@ -124,6 +124,17 @@ struct ProfileMark {
     std::string label;
 };
 
+/// Timed event span recorded between ``Graph::beginProfileEvent`` and
+/// ``Graph::endProfileEvent``.
+struct ProfileSpan {
+    /// Monotonic steady-clock timestamp in nanoseconds when the span began.
+    std::uint64_t beginNs = 0;
+    /// Monotonic steady-clock timestamp in nanoseconds when the span ended.
+    std::uint64_t endNs = 0;
+    /// User-supplied label for the span.
+    std::string label;
+};
+
 /// Point-in-time profiling snapshot of a ``Graph`` (`Graph+Profiling`).
 struct ProfileSnapshot {
     /// Process-wide identifier of the graph.
@@ -142,6 +153,8 @@ struct ProfileSnapshot {
     std::vector<AttributeProfile> attributes;
     /// Profile marks recorded via ``Graph::markProfile``.
     std::vector<ProfileMark> marks;
+    /// Closed event spans recorded via ``Graph::beginProfileEvent`` / ``Graph::endProfileEvent``.
+    std::vector<ProfileSpan> spans;
 };
 
 /// Writes `events` to `path` in a deterministic line-oriented `.ag-trace` format.
