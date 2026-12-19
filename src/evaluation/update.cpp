@@ -6,6 +6,18 @@
 #include <string>
 #include "rules/context.h"
 #include <unordered_set>
+
+namespace {
+// ATG_TRACE_NODE=1116 logs every dirty-bit transition for the tracked node indices.
+bool nodeTracked(std::uint32_t idx) {
+    static const char* env = std::getenv("ATG_TRACE_NODE");
+    if (!env) return false;
+    // Comma-separated list of node indices.
+    std::string list(env);
+    return list.find(std::to_string(idx)) != std::string::npos;
+}
+} // namespace
+
 namespace atg {
 bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     auto& n = node(id);
@@ -51,6 +63,8 @@ void Graph::propagate(Id id) {
         if (!firstVisit && !newlyMainThreadDirty) return false;
         const bool wasDirty = n.dirty;
         n.mainThreadDirty |= newlyMainThreadDirty;
+        if (nodeTracked(next.index()))
+            std::fprintf(stderr, "[node %u] DIRTY set by mark-propagate (wasDirty=%d)\n", next.index(), wasDirty);
         n.dirty = true;
         markUnprefetched(next);
         if (!wasDirty) {
@@ -227,6 +241,8 @@ void Graph::update(Id target) {
                 // projects, and its readers see it dirty.
                 const bool projectsDirty = (contains(n.source) && node(n.source).dirty)
                     || (contains(n.dependency) && node(n.dependency).dirty);
+                if (nodeTracked(f.id.index()))
+                    std::fprintf(stderr, "[node %u] dirty->%d by refresh-view\n", f.id.index(), (int)(f.cancelled || projectsDirty));
                 refreshView(f.id); n.dirty = f.cancelled || projectsDirty; n.force = f.cancelled;
                 n.cancelledUpdate = f.cancelled;
                 n.pendingView = false; pop(); continue;
@@ -265,7 +281,7 @@ void Graph::update(Id target) {
             if (pushed) continue;
             if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
                 bool wasDirty = n.dirty;
-                n.dirty = n.evaluate && f.propagationEpoch != propagationEpoch_
+                bool newDirty = n.evaluate && f.propagationEpoch != propagationEpoch_
                     && std::any_of(n.inputs.begin(), n.inputs.end(), [&](const auto& edge) {
                         return edge.prefetches && contains(edge.source) && node(edge.source).dirty;
                     });
@@ -275,6 +291,9 @@ void Graph::update(Id target) {
                     emitTrace(TraceEventKind::updateAttribute, f.id, {}, false);
                 }
                 if (initialExternal) n.needsInitialUpdate = false;
+                if (wasDirty != newDirty && nodeTracked(f.id.index()))
+                    std::fprintf(stderr, "[node %u] dirty %d->%d by skip-branch-validate\n", f.id.index(), wasDirty, newDirty);
+                n.dirty = newDirty;
                 n.force = false;
                 n.cancelledUpdate = false;
                 if (wasDirty && !n.dirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
@@ -354,6 +373,8 @@ void Graph::update(Id target) {
         }
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
         bool wasDirty = n.dirty;
+        if (nodeTracked(f.id.index()) && wasDirty != (f.cancelled || anySourceStillDirty))
+            std::fprintf(stderr, "[node %u] dirty->%d by frame-complete\n", f.id.index(), (int)(f.cancelled || anySourceStillDirty));
         n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; n.bodyModified = false;
         n.cancelledUpdate = f.cancelled;
         if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
