@@ -67,8 +67,13 @@ void Graph::propagate(Id id) {
             // source attribute, not the dirtied reader (native behavior).
             if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(from, next);
         }
-        // Keep walking through readers that were already dirty so readers added since then are reached.
-        return contains(next);
+        // Native stops the walk at already-dirty nodes: only newly dirtied readers,
+        // main-thread flag transitions, and MUTABLE INDIRECTS continue the traversal
+        // (Compute's propagate_dirty sets their output edges unconditionally). Subtrees
+        // beyond an already-dirty regular node re-validate on demand when read, so
+        // eager marking through them is redundant and diverges from native order.
+        const bool mutableIndirect = n.kind == NodeKind::indirect;
+        return contains(next) && (mutableIndirect || !wasDirty || newlyMainThreadDirty);
     };
     markUnprefetched(id);
     struct Pending {

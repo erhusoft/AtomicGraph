@@ -1,6 +1,13 @@
 #include "rules/context.h"
 #include "tests/check.h"
 
+// A reader attached late, with an always-enabled edge, behind an ALREADY-DIRTY
+// producer. Native (AttributeGraph 15.8.3, verified with LateReaderProbe against
+// the real framework, 3/3 stable): the dirty walk stops at the already-dirty
+// producer, so the late reader is NOT marked and a read of it returns the stale
+// cached value. The reader re-validates when it is re-read after the producer's
+// own update. Compute's propagate_dirty mirrors this: only newly dirtied nodes,
+// main-thread transitions, and mutable indirects continue the walk.
 int main() {
     atg::Graph graph;
     const auto root = graph.root();
@@ -21,7 +28,11 @@ int main() {
 
     graph.set(input, 1);
     const bool readerWasDirtied = graph.isDirty(reader.id);
+    CHECK(!readerWasDirtied);        // The walk stops at the already-dirty producer.
+    CHECK(graph.value(reader) == 0); // Stale cached value (native behavior).
+
+    // A forced re-read of the late reader re-validates through the producer.
+    graph.invalidateValue(reader.id);
     CHECK(graph.value(reader) == 1);
-    CHECK(readerWasDirtied);
     graph.verify();
 }
