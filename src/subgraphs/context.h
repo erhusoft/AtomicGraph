@@ -61,6 +61,8 @@ public:
     void setUpdateCallback(std::function<void()> callback);
     /// Orders replay callbacks by recorded context order. Contexts without a key keep creation order.
     void setUpdateCallbackOrderKey(std::uint64_t key) { updateCallbackOrderKey_ = key; }
+    /// Removes a previously recorded callback order key.
+    void clearUpdateCallbackOrderKey() { updateCallbackOrderKey_.reset(); }
     /// Registers a callback invoked during dirty propagation when another context dirties a
     /// clean consumer with outputs belonging to this context.
     void setInvalidationCallback(std::function<void(Id)> callback);
