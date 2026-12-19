@@ -181,6 +181,71 @@ std::string Graph::jsonDescription() const {
     return out.str();
 }
 
+std::string Graph::graphDictDescription(bool includeValues) const {
+    if (invalidated_) return "{}";
+    std::ostringstream out;
+    out << R"({"version":2,"counters":{"bytes":0,"max_bytes":0},"graphs":[{"id":)" << graphCounterID_;
+    out << R"(,"counters":{"nodes":)" << (nodeCount_ - liveIndirectNodes_);
+    out << R"(,"created_nodes":)" << createdNodeCount_;
+    out << R"(,"max_nodes":)" << nodeCount_;
+    out << R"(,"subgraphs":)" << liveSubgraphs_;
+    out << R"(,"created_subgraphs":)" << liveSubgraphs_;
+    out << R"(,"max_subgraphs":)" << liveSubgraphs_;
+    out << R"(,"updates":)" << updateCount_;
+    out << R"(,"changes":)" << changeCount_;
+    out << R"(,"transactions":)" << transactionCount_ << "}";
+
+    out << R"(,"types":[],"nodes":[)";
+    bool firstNd = true;
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_.isLiveIndex(i)) continue;
+        const auto& nd = nodes_.at(i);
+        if (!firstNd) out << ',';
+        firstNd = false;
+        out << R"({"id":)" << i << R"(,"type":0,"flags":)" << static_cast<unsigned>(nd.flags);
+        out << R"(,"desc":")" << kindName(nd.kind) << '"';
+        if (includeValues && nd.value.has_value()) {
+            out << R"(,"value":")" << serializeDescriptionValue(nd.value, 64, nullptr) << '"';
+        }
+        out << '}';
+    }
+    out << "],\"edges\":[";
+    bool firstEd = true;
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_.isLiveIndex(i)) continue;
+        const auto& nd = nodes_.at(i);
+        for (const auto& ed : nd.inputs) {
+            if (!contains(ed.source)) continue;
+            if (!firstEd) out << ',';
+            firstEd = false;
+            out << R"({"src":)" << ed.source.index() << R"(,"dst":)" << i << '}';
+        }
+    }
+    out << "],\"subgraphs\":[";
+    bool firstSg2 = true;
+    for (const auto& slot : subgraphs_) {
+        if (!slot.object) continue;
+        const auto& sg = *slot.object;
+        if (!firstSg2) out << ',';
+        firstSg2 = false;
+        out << R"({"id":)" << sg.id.index() << R"(,"context_id":)" << sg.context;
+        if (!sg.children.empty()) {
+            out << R"(,"children":[)";
+            for (std::size_t c = 0; c < sg.children.size(); ++c) {
+                if (c) out << ',';
+                out << sg.children[c].first.index();
+            }
+            out << ']';
+        }
+        out << '}';
+    }
+    out << "],\"transaction_count\":" << transactionCount_;
+    out << ",\"update_count\":" << updateCount_;
+    out << ",\"change_count\":" << changeCount_;
+    out << "}]}";
+    return out.str();
+}
+
 bool Graph::archiveJSON(const std::string& path) const {
     auto json = jsonDescription();
     std::ofstream out(path, std::ios::out | std::ios::trunc);

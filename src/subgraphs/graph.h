@@ -426,6 +426,8 @@ public:
                             const std::function<bool(Id)>& predicate);
     /// Returns a human-readable text description of the graph's counters, subgraphs, and attributes.
     std::string description() const;
+    /// Returns the native graph/dict v2 JSON description (debug server format).
+    std::string graphDictDescription(bool includeValues = false) const;
     /// Installs a hook serializing stored values for ``description`` (used by adapters
     /// whose value types the engine does not know; returning an empty string falls back
     /// to the engine's default rendering).
