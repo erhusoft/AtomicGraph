@@ -30,7 +30,6 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
 void Graph::propagate(Id id) {
     // Native propagation marks every active frame, including suspended update contexts.
     ++propagationEpoch_;
-    auto sourceContext = subgraph(node(id).owner).context;
     auto epoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
         for (auto out : node(src).outputs) {
@@ -40,7 +39,7 @@ void Graph::propagate(Id id) {
             }
         }
     };
-    auto mark = [&](Id next, bool mainThread) {
+    auto mark = [&](Id next, bool mainThread, Id from) {
         if (!contains(next)) return false;
         auto& n = nodes_.at(next.index());
         const bool direct = n.kind == NodeKind::direct;
@@ -56,7 +55,9 @@ void Graph::propagate(Id id) {
             ++invalidationCount_;
             markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
-            if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(next, sourceContext);
+            // The invalidation callback of a crossing context receives the invalidated
+            // source attribute, not the dirtied reader (native behavior).
+            if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(from, next);
         }
         // Keep walking through readers that were already dirty so readers added since then are reached.
         return contains(next);
@@ -85,7 +86,7 @@ void Graph::propagate(Id id) {
             const auto& outputs = node(source).outputs;
             offsetReaders.assign(outputs.begin(), outputs.end());
             for (auto it = offsetReaders.rbegin(); it != offsetReaders.rend(); ++it)
-                if (mark(*it, mainThread)) pending.push_back({*it, mainThread || node(*it).mainThreadDirty});
+                if (mark(*it, mainThread, source)) pending.push_back({*it, mainThread || node(*it).mainThreadDirty});
             continue;
         }
 
@@ -94,7 +95,7 @@ void Graph::propagate(Id id) {
         while (!offsets.empty()) {
             auto offset = offsets.back();
             offsets.pop_back();
-            if (mark(offset, mainThread)) collectOffsets(offset);
+            if (mark(offset, mainThread, source)) collectOffsets(offset);
         }
 
         // Notify all immediate readers in reverse slot order before visiting descendants.
@@ -103,7 +104,7 @@ void Graph::propagate(Id id) {
         readers.assign(outputs.begin(), outputs.end());
         for (auto it = readers.rbegin(); it != readers.rend(); ++it) {
             const auto reader = it->reader;
-            if (mark(reader, mainThread) && !node(reader).outputs.empty())
+            if (mark(reader, mainThread, source) && !node(reader).outputs.empty())
                 pending.push_back({reader, mainThread || node(reader).mainThreadDirty});
         }
     }

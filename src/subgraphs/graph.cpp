@@ -6,6 +6,7 @@
 #include "subgraphs/graph.h"
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <unordered_set>
 namespace atg {
 namespace {
@@ -118,19 +119,20 @@ void Graph::invalidateContext(std::uint32_t sgContext) {
     }
 }
 
-void Graph::notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext) {
-    if (!contains(consumer)) return;
+void Graph::notifyCrossContextInvalidation(Id source, Id consumer) {
+    if (!source || !contains(consumer)) return;
+    auto sourceContext = subgraph(node(source).owner).context;
     auto targetContext = subgraph(node(consumer).owner).context;
     if (targetContext == sourceContext) return;
     if (defaultContext_ && defaultContext_->subgraphContext_ == targetContext) {
         if (!defaultContext_->invalidated_ && defaultContext_->invalidationCallback_)
-            defaultContext_->invalidationCallback_(consumer);
+            defaultContext_->invalidationCallback_(source);
         return;
     }
     for (auto& w : sharedContexts_) {
         if (auto ctx = w.lock()) {
             if (ctx->subgraphContext_ == targetContext && !ctx->invalidated_ && ctx->invalidationCallback_) {
-                ctx->invalidationCallback_(consumer);
+                ctx->invalidationCallback_(source);
                 return;
             }
         }
@@ -310,6 +312,54 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
         markDirtyFlags(n.owner, n.flags);
         propagate(id);
     }
+}
+
+// Projection and indirect attributes resolve to their backing attribute, transitively,
+// before a search visits them. An indirect without a source resolves to itself.
+Id Graph::resolveForSearch(Id id) const {
+    while (contains(id)) {
+        const auto& n = nodes_.at(id.index());
+        if (n.kind == NodeKind::direct) return id;
+        if (!n.source || !contains(n.source) || n.source == id) return id;
+        id = n.source;
+    }
+    return id;
+}
+
+bool Graph::breadthFirstSearch(Id start, std::uint32_t options, const std::function<bool(Id)>& predicate) {
+    if (invalidated_) throw std::logic_error("Graph invalidated");
+    if (!start || !contains(start)) throw std::invalid_argument("Invalid attribute for breadthFirstSearch");
+    const Id resolved = resolveForSearch(start);
+    if (!resolved || !contains(resolved)) return false;
+    const auto epoch = nodes_.nextVisitEpoch();
+    nodes_.markVisited(resolved.index(), epoch);
+    std::deque<Id> queue{resolved};
+    while (!queue.empty()) {
+        const Id candidate = queue.front();
+        queue.pop_front();
+        if (!contains(candidate)) continue;
+        const auto& node = nodes_.at(candidate.index());
+        if (node.kind != NodeKind::indirect && predicate(candidate)) return true;
+        const auto candidateContext = subgraph(node.owner).context;
+        auto enqueue = [&](Id neighbor) {
+            if (!neighbor || !contains(neighbor)) return;
+            if (!(options & traverseGraphContexts) && subgraph(nodes_.at(neighbor.index()).owner).context != candidateContext)
+                return;
+            if (!nodes_.markVisited(neighbor.index(), epoch)) return;
+            queue.push_back(neighbor);
+        };
+        if (options & searchInputs) {
+            if (node.kind == NodeKind::indirect) {
+                enqueue(resolveForSearch(node.source));
+            } else {
+                for (const auto& edge : node.inputs) enqueue(resolveForSearch(edge.source));
+            }
+        }
+        if (options & searchOutputs) {
+            for (const auto& reader : node.outputs) enqueue(reader);
+        }
+    }
+    return false;
 }
 
 Id Graph::createCustomOffset(

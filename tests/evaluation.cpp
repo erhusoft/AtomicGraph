@@ -33,18 +33,26 @@ int main() {
     CHECK(g.inputs(branch.id) == std::vector<atg::Id>({selector.id, b.id}));
     g.set(a, 9);
     CHECK(!g.isDirty(branch.id));
+    // A stateful rule created with an initial value is up to date with that value: the
+    // body runs only after invalidation, as in native AttributeGraph (macOS 15.8.3).
     auto sum = g.stateful<int>(root, [=](atg::Context& c) -> atg::RuleTask {
         auto next = co_await c.read(a);
         co_return c.previous<int>().value_or(0) + next;
     }, 0);
-    CHECK(g.value(sum) == 9);
-    g.set(a, 3); g.set(a, 4);
-    CHECK(g.value(sum) == 13);
+    CHECK(g.value(sum) == 0);
+    g.set(a, 3);
+    CHECK(g.value(sum) == 0); // The body never ran, so no dependency on `a` was recorded.
+    g.invalidateValue(sum.id);
+    CHECK(g.value(sum) == 3); // previous(0) + a(3): the body runs after invalidation.
+    g.set(a, 4);
+    CHECK(g.value(sum) == 7);
     auto keep = g.stateful<int>(root, [=](atg::Context& c) -> atg::RuleTask {
         co_await c.read(a); co_return atg::keepValue;
     }, 7);
+    CHECK(g.value(keep) == 7); // The initial value is returned without running the body.
+    g.invalidateValue(keep.id);
     auto version = g.version(keep.id);
-    CHECK(g.value(keep) == 7 && g.version(keep.id) == version);
+    CHECK(g.value(keep) == 7 && g.version(keep.id) == version); // keepValue keeps the committed value.
     auto missing = g.stateful<int>(root, [](atg::Context&) -> atg::RuleTask {
         co_return atg::keepValue;
     });

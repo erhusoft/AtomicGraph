@@ -243,7 +243,7 @@ static void test_weak_contexts_observers_and_dag(void) {
     int32_t rv2 = 8;
     bool changed = false;
     C_CHECK(atg_attr_set_value(g, root_in, i32_type, &rv2, &changed) == ATG_OK && changed);
-    C_CHECK(inv_ctx->count == 1 && inv_ctx->last_attr == ctx_rule);
+    C_CHECK(inv_ctx->count == 1 && inv_ctx->last_attr == root_in);
 
     bool is_dirty = false;
     C_CHECK(atg_subgraph_is_dirty(g, c_sg1, 0x04u, &is_dirty) == ATG_OK && is_dirty);

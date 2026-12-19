@@ -56,11 +56,12 @@ int main() {
         CHECK(sharedSawUpdating);
         CHECK(defSawThreadUpdating);
 
-        // Cross-context invalidation callback
+        // Cross-context invalidation callback: receives the invalidated source attribute
+        // (native AttributeGraph behavior), not the dirtied reader.
         Id notified;
         shared->setInvalidationCallback([&](Id id) { notified = id; });
         g.set(inputA, 6);
-        CHECK(notified == midB.id);
+        CHECK(notified == inputA.id);
 
         // Invalidating shared context frees only sgB, leaving sgA alive
         shared->invalidate();

@@ -54,6 +54,16 @@ enum class CounterQueryType {
     invalidations,
 };
 
+/// Direction and scope flags for ``Graph::breadthFirstSearch`` (native `AGSearchOptions` bits).
+enum GraphSearchOptions : std::uint32_t {
+    /// Follow input dependency edges from each visited attribute.
+    searchInputs = 1 << 0,
+    /// Follow output dependency edges from each visited attribute.
+    searchOutputs = 1 << 1,
+    /// Visit neighbors in other graph contexts of the same storage.
+    traverseGraphContexts = 1 << 2,
+};
+
 /// Single-threaded reactive attribute graph owning all nodes, subgraphs, and contexts.
 ///
 /// Rules suspend on reads via C++20 coroutines (`co_await c.read(attr)`) over an explicit
@@ -127,7 +137,10 @@ class Graph {
     void invalidateContext(std::uint32_t sgContext);
     void sortSubgraphsForInvalidation(std::vector<Id>& ids) const;
     /// Notifies a consumer context of a source invalidation.
-    void notifyCrossContextInvalidation(Id consumer, std::uint32_t sourceContext);
+    void notifyCrossContextInvalidation(Id source, Id consumer);
+    /// Resolves a projection (offset) or indirect attribute to its backing attribute
+    /// for breadth-first searches.
+    Id resolveForSearch(Id id) const;
     /// Clears pending update flags on graph contexts.
     void clearContextNeedsUpdate();
     /// Returns the current subgraph or rejects a missing scope.
@@ -358,6 +371,13 @@ public:
     void visitTree(Id subgraph, const std::function<void(const TreeElement&, std::size_t)>& visitor) const;
     /// Searches live attributes matching `options` (`SearchOptions`).
     std::vector<Id> findAttributes(const SearchOptions& options = {}) const;
+    /// Breadth-first search over dependency edges starting at `start`.
+    /// Projection (offset) and indirect attributes resolve to their backing attribute
+    /// before being visited; the start attribute is visited first and only reachable
+    /// attributes sharing its graph context are traversed unless `traverseGraphContexts`
+    /// is set (native `AGGraphSearch` behavior).
+    bool breadthFirstSearch(Id start, std::uint32_t options,
+                            const std::function<bool(Id)>& predicate);
     /// Returns a human-readable text description of the graph's counters, subgraphs, and attributes.
     std::string description() const;
     /// Exports the graph's subgraphs and attribute dependencies in Graphviz DOT format.
@@ -677,9 +697,13 @@ public:
         n.equal = [](const std::any& a, const std::any& b) {
             return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
         };
-        if (initial && !n.reused) { n.value = std::move(*initial); n.version = 1; }
+        // A rule created with an initial value is up to date with that value: reading it
+        // returns the initial value without running the body, and the body runs only
+        // after invalidation (native AttributeGraph behavior).
+        const bool initialized = initial.has_value() && !n.reused;
+        if (initialized) { n.value = std::move(*initial); n.version = 1; }
         n.reused = false;
-        n.evaluate = std::move(function); n.dirty = true; n.force = true;
+        n.evaluate = std::move(function); n.dirty = !initialized; n.force = !initialized;
         return {id};
     }
     /// Creates a rule attribute in `owner` evaluated by coroutine `function`.
