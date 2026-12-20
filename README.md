@@ -157,8 +157,9 @@ the edges of released sources and keep their cached values.
 ### Introspection, tracing, and explicit dependency APIs
 
 - **Native-schema trace table (`TraceTable`):** `Graph::setTraceTable` / `Graph::hasTraceTable` (`src/tracing/trace.h`) and C ABI `atg_graph_set_trace_table` (`atg_trace_table_t` in `include/atomicgraph/atg_c.h`) install a versioned callback table mirroring the native slot layout (node/indirect lifecycle, edge options `traceInputUnprefetched`/`traceInputAlwaysEnabled`, edge pending, dirty/pending gating, node/value/subgraph/graph update spans, cross-context invalidation spans, profile marks, deadlines, and named events). Slots fire independently of `addTrace` listeners when non-null.
-- **Breadth-first dependency search (`breadthFirstSearch`):** `Graph::breadthFirstSearch(start, options, predicate)` walks dependency edges in breadth order using `GraphSearchOptions` (`searchInputs`, `searchOutputs`, `traverseGraphContexts`). Projections and indirects resolve transitively to their backing attribute before being visited.
-- **Graph/dict v2 JSON description (`graphDictDescription`):** `Graph::graphDictDescription(includeValues)` serializes the graph in the version-2 `graph/dict` JSON schema (`version`, global `counters`, and `graphs` entries with detailed `counters`, `types`, `nodes` with optional `value`, `edges`, `subgraphs`, and `transaction_count`/`update_count`/`change_count`).
+- **Breadth-first dependency search (`breadthFirstSearch`):** `Graph::breadthFirstSearch(start, options, predicate)` walks dependency edges in breadth order using `GraphSearchOptions` (`searchInputs`, `searchOutputs`, `traverseGraphContexts`). Projections and indirects resolve transitively to their backing attribute before being visited. The C ABI exposes the same traversal through `atg_graph_breadth_first_search`.
+- **Graph/dict v2 JSON description (`graphDictDescription`):** `Graph::graphDictDescription(includeValues)` serializes the graph in the version-2 `graph/dict` JSON schema (`version`, global `counters`, and `graphs` entries with detailed `counters`, `types`, `nodes` with optional `value`, `edges`, `subgraphs`, and `transaction_count`/`update_count`/`change_count`). Use `atg_graph_copy_dict_description` from C. The TCP debug server serves `GRAPH/DICT <token>` through `atg_debug_server_poll_graph` with stored values omitted.
+- **C ABI deadline and introspection:** The 11 wrappers cover deadline set/get/check and conditional cancellation, current-attribute modification, update suspension, main-thread handlers, attribute owner graph and subgraph, attribute reservation/flags/version, and breadth-first traversal. See [the C ABI declarations](include/atomicgraph/atg_c.h) and [the introspection suite](tests/c_abi_introspection.c).
 - **External current-attribute scope (`withUpdate`):** `Graph::withUpdate(id, fn)` and C ABI `atg_attr_with_update(graph, attr, cb, user_ctx)` run a callback with `attr` installed as the active current attribute outside its own evaluation (`AnyRuleContext.update`). Dynamic reads recorded under `withUpdate` survive one subsequent evaluation before pruning.
 - **Description options (`DescriptionOptions`):** `Graph::description(DescriptionOptions)` supports `includeValues` and `truncationLimit`, with custom formatting via `Graph::setDescriptionValueFormatter`. The C ABI exposes this through `atg_graph_copy_description_ex(graph, include_values, truncation_limit, out_str)`.
 - **Profile spans:** `Graph::beginProfileEvent(label)` and `Graph::endProfileEvent()` record timed `ProfileSpan` entries in `ProfileSnapshot::spans` alongside `ProfileMark` entries (`atg_profile_begin_event` / `atg_profile_end_event` in the C ABI).
@@ -269,9 +270,9 @@ The public boundary for any language is [`include/atomicgraph/atg_c.h`](include/
 Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
-The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 48 CTest targets (38 C++ suites, 8 C ABI tests and 2 nesting probes).
-The final output line in each configuration is `100% tests passed out of 48`.
+The lifecycle extensions passed 8/8 in all three configurations.
+The current suite contains 49 CTest targets (38 C++ suites, 9 C ABI tests and 2 nesting probes).
+Debug, ASan, UBSan and Release each passed 49/49 tests.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
 edge tracking, cache reuse, contexts, and indirect and offset attributes.
@@ -286,9 +287,9 @@ ignored by git.
 | File | Lines |
 |---|---:|
 | `.gitignore` | 12 |
-| `CMakeLists.txt` | 124 |
+| `CMakeLists.txt` | 127 |
 | `LICENSE` | 202 |
-| `README.md` | 444 |
+| `README.md` | 446 |
 | `bindings/swift/Package.swift` | 50 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
@@ -306,24 +307,24 @@ ignored by git.
 | `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
 | `bindings/swift/Tests/AtomicGraphTests/Block4AdapterTests.swift` | 110 |
 | `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 103 |
-| `include/atomicgraph/atg_c.h` | 1185 |
+| `include/atomicgraph/atg_c.h` | 1247 |
 | `src/attributes/any_attribute.h` | 111 |
 | `src/attributes/attribute.h` | 157 |
 | `src/attributes/edges.cpp` | 126 |
 | `src/attributes/node.h` | 117 |
-| `src/c_abi/atg_c_attr.cpp` | 425 |
+| `src/c_abi/atg_c_attr.cpp` | 463 |
 | `src/c_abi/atg_c_eval.cpp` | 288 |
-| `src/c_abi/atg_c_graph.cpp` | 267 |
-| `src/c_abi/atg_c_internal.h` | 292 |
+| `src/c_abi/atg_c_graph.cpp` | 393 |
+| `src/c_abi/atg_c_internal.h` | 295 |
 | `src/c_abi/atg_c_subgraph.cpp` | 189 |
-| `src/c_abi/atg_c_trace.cpp` | 569 |
+| `src/c_abi/atg_c_trace.cpp` | 592 |
 | `src/cache/access.h` | 38 |
 | `src/cache/collection.cpp` | 148 |
 | `src/cache/node_cache.h` | 137 |
 | `src/debug/description.cpp` | 256 |
 | `src/debug/description.h` | 34 |
-| `src/debug/server.cpp` | 228 |
-| `src/debug/server.h` | 37 |
+| `src/debug/server.cpp` | 310 |
+| `src/debug/server.h` | 41 |
 | `src/debug/verify.cpp` | 118 |
 | `src/evaluation/update.cpp` | 399 |
 | `src/identity/id.h` | 49 |
@@ -343,7 +344,7 @@ ignored by git.
 | `src/subgraphs/context.h` | 79 |
 | `src/subgraphs/flags.cpp` | 47 |
 | `src/subgraphs/graph.cpp` | 403 |
-| `src/subgraphs/graph.h` | 868 |
+| `src/subgraphs/graph.h` | 871 |
 | `src/subgraphs/scope.h` | 63 |
 | `src/subgraphs/subgraph.cpp` | 164 |
 | `src/subgraphs/subgraph.h` | 57 |
@@ -355,11 +356,12 @@ ignored by git.
 | `tests/base.cpp` | 7 |
 | `tests/bench.cpp` | 191 |
 | `tests/c_abi_adapter_support.c` | 114 |
-| `tests/c_abi_batch_b.c` | 220 |
+| `tests/c_abi_batch_b.c` | 230 |
 | `tests/c_abi_block1.c` | 614 |
 | `tests/c_abi_block2.c` | 283 |
 | `tests/c_abi_block3.c` | 189 |
 | `tests/c_abi_cold_layout.c` | 63 |
+| `tests/c_abi_introspection.c` | 233 |
 | `tests/c_abi_native_trace.c` | 115 |
 | `tests/c_abi_parity_fixes.c` | 191 |
 | `tests/cancellation.cpp` | 102 |
@@ -379,7 +381,7 @@ ignored by git.
 | `tests/hito5_core_extras.cpp` | 172 |
 | `tests/hito6_subgraph_indirect.cpp` | 126 |
 | `tests/hito7_trace_profile_archive.cpp` | 131 |
-| `tests/hito8_debug_server.cpp` | 85 |
+| `tests/hito8_debug_server.cpp` | 121 |
 | `tests/identity.cpp` | 17 |
 | `tests/indirect_source_once.cpp` | 62 |
 | `tests/input_runs.cpp` | 62 |
@@ -423,8 +425,8 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **48/48 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
-- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 9 newer targets and the current Swift adapter have not been run on Windows) and **10/10 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **49/49 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
+- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the 25-target snapshot) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.
 
