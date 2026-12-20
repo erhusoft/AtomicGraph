@@ -21,6 +21,21 @@ static void count_with_update(void* user_ctx) {
     ++with_update_calls;
 }
 
+typedef struct add_in_ctx_t {
+    atg_attr_id_t src;
+    atg_type_id_t type;
+    int32_t runs;
+} add_in_ctx_t;
+
+static void add_in_rule_eval(atg_eval_ctx_t* ctx, void* raw) {
+    add_in_ctx_t* c = (add_in_ctx_t*)raw;
+    c->runs++;
+    int32_t v = 0;
+    CHECK(atg_eval_read(ctx, c->src, c->type, &v) == ATG_OK);
+    int32_t out = v + 1;
+    CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
+}
+
 int main(void) {
     atg_graph_t* g = NULL;
     CHECK(atg_graph_create(&g) == ATG_OK);
@@ -87,6 +102,30 @@ int main(void) {
     CHECK(atg_trace_reset(g) == ATG_OK);
     CHECK(atg_trace_stop(g) == ATG_OK);
     CHECK(atg_trace_is_active(g, &active) == ATG_OK && !active);
+
+    /* 5. Explicit add_input (non-always prunes after next eval; always persists). */
+    int32_t dep_val = 100;
+    atg_attr_id_t dep = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_input(g, root, i32_type, ATG_COMPARE_BITWISE, &dep_val, &dep) == ATG_OK);
+    add_in_ctx_t rctx = { .src = input, .type = i32_type, .runs = 0 };
+    atg_rule_desc_t rdesc = {
+        .struct_size = sizeof(atg_rule_desc_t),
+        .value_type = i32_type,
+        .compare_mode = ATG_COMPARE_BITWISE,
+        .eval = add_in_rule_eval,
+        .rule_ctx = &rctx
+    };
+    atg_attr_id_t rule_id = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_rule(g, root, &rdesc, &rule_id) == ATG_OK);
+    int32_t out_val = 0;
+    CHECK(atg_attr_get_value(g, rule_id, i32_type, &out_val) == ATG_OK && out_val == 10 && rctx.runs == 1);
+    CHECK(atg_attr_add_input(g, rule_id, dep, false) == ATG_OK);
+    dep_val = 101;
+    CHECK(atg_attr_set_value(g, dep, i32_type, &dep_val, NULL) == ATG_OK);
+    CHECK(atg_attr_get_value(g, rule_id, i32_type, &out_val) == ATG_OK && rctx.runs == 2);
+    dep_val = 102;
+    CHECK(atg_attr_set_value(g, dep, i32_type, &dep_val, NULL) == ATG_OK);
+    CHECK(atg_attr_get_value(g, rule_id, i32_type, &out_val) == ATG_OK && rctx.runs == 2);
 
     atg_graph_destroy(g);
     g = NULL;

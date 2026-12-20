@@ -44,6 +44,7 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
 void Graph::propagate(Id id) {
     // Native propagation marks every active frame, including suspended update contexts.
     ++propagationEpoch_;
+    ++invalidationNotifyEpoch_;
     auto epoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
         for (auto out : node(src).outputs) {
@@ -77,9 +78,6 @@ void Graph::propagate(Id id) {
                 if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(next, true);
             }
             if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(next, from, true);
-            // The invalidation callback of a crossing context receives the invalidated
-            // source attribute, not the dirtied reader (native behavior).
-            if (contains(next) && !node(next).outputs.empty()) notifyCrossContextInvalidation(from, next);
         }
         // Native stops the walk at already-dirty nodes: only newly dirtied readers,
         // main-thread flag transitions, and MUTABLE INDIRECTS continue the traversal
@@ -87,6 +85,14 @@ void Graph::propagate(Id id) {
         // beyond an already-dirty regular node re-validate on demand when read, so
         // eager marking through them is redundant and diverges from native order.
         const bool mutableIndirect = n.kind == NodeKind::indirect;
+        // Native fires the cross-context invalidation callback synchronously inside
+        // propagate_dirty for newly dirtied direct nodes and for mutable indirects
+        // (even when already dirty) that carry a cross-context input and have outputs,
+        // delivering the root invalidated attribute `id`.
+        if (contains(next) && (mutableIndirect || !wasDirty)
+            && !node(next).outputs.empty() && node(next).hasCrossContextInput) {
+            notifyCrossContextInvalidation(id, next);
+        }
         return contains(next) && (mutableIndirect || !wasDirty || newlyMainThreadDirty);
     };
     markUnprefetched(id);

@@ -106,6 +106,7 @@ class Graph {
     std::uint64_t changeCount_ = 0;
     std::uint64_t invalidationCount_ = 0;
     std::uint64_t propagationEpoch_ = 0;
+    std::uint64_t invalidationNotifyEpoch_ = 1;
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;
@@ -550,6 +551,8 @@ public:
     void prefetchValue(Id id);
     /// Drains pending context update callbacks if `id` is rule-backed and then prefetches `id`.
     void prepareExternalRead(Id id);
+    /// Advances the invalidation-notification epoch on an external read (`AGGraphGetValue`).
+    void noteExternalRead() { ++invalidationNotifyEpoch_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
     ObserverId onValueChanged(Id id, std::function<void()> callback);
     /// Removes a previously registered value-change observer from attribute `id`.
@@ -677,6 +680,7 @@ public:
     template<class T> T value(Attribute<T> a) {
         if (invalidated_) throw std::logic_error("Graph invalidated");
         if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+        noteExternalRead();
         auto& n = node(a.id);
         if (n.kind == NodeKind::direct) {
             if (n.evaluate) {

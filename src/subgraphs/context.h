@@ -29,6 +29,7 @@ class GraphContext {
     std::function<void()> updateCallback_;
     std::optional<std::uint64_t> updateCallbackOrderKey_;
     std::function<void(Id)> invalidationCallback_;
+    std::uint64_t lastInvalidationEpoch_ = 0;
     bool needsUpdate_ = false;
     bool counterNeedsUpdate_ = false;
     bool invalidated_ = false;

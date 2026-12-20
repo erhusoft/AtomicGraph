@@ -313,6 +313,17 @@ atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr) {
     }
 }
 
+atg_status_t atg_attr_add_input(
+    atg_graph_t* graph, atg_attr_id_t consumer, atg_attr_id_t source, bool always) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.addInput(toId(consumer), toId(source), always);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_attr_validate(const atg_graph_t* graph, atg_attr_id_t attr) {
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     try {
