@@ -165,6 +165,7 @@ the edges of released sources and keep their cached values.
 - **Live trace recorder:** `Graph::startTracing(path, mask)`, `stopTracing()`, `syncTracing()`, `resetTracing()`, `isTracingActive()`, `tracingPath()`, and `traceEventEnabled(kind)` continuously buffer and flush `.ag-trace` files (`atg_trace_start`, `atg_trace_stop`, `atg_trace_sync`, `atg_trace_reset`, `atg_trace_is_active`, `atg_trace_copy_path`, and `atg_trace_event_enabled` in the C ABI).
 - **Context callback ordering (`clearUpdateCallbackOrderKey`):** `GraphContext::setUpdateCallbackOrderKey(key)` orders pending update callbacks across shared contexts during drain; `GraphContext::clearUpdateCallbackOrderKey()` resets a context back to creation order.
 - **Explicit input registration (`atg_attr_add_input`):** `atg_attr_add_input(graph, consumer, source, always)` exposes `Graph::addInput` across the C ABI. Non-`always` explicit edges prune on the next evaluation if unread, while `always` edges survive pruning.
+- **Main-thread reference tracking (`ValueState::mainRef`, `inputOptionsSyncMainRef`):** `ValueState` exposes `mainThread`, `mainRef`, and `requiresMainThread` alongside `dirty`, `pending`, `valueExists`, and `selfModified`. Non-POD rules inherit `mainRef` from main-thread producers; reading a `mainRef` source with `ValueOptions::inputOptionsSyncMainRef` marks the reader `requiresMainThread` and sets `ChangedValueFlags::requiresMainThread`.
 
 ## Source layout by responsibility
 
@@ -287,7 +288,7 @@ ignored by git.
 | `.gitignore` | 12 |
 | `CMakeLists.txt` | 124 |
 | `LICENSE` | 202 |
-| `README.md` | 443 |
+| `README.md` | 444 |
 | `bindings/swift/Package.swift` | 50 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
