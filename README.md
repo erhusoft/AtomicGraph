@@ -154,6 +154,18 @@ an explicit update, another invalidation or the end of a deferral.
 Notifications see all values that are still alive. External readers lose
 the edges of released sources and keep their cached values.
 
+### Introspection, tracing, and explicit dependency APIs
+
+- **Native-schema trace table (`TraceTable`):** `Graph::setTraceTable` / `Graph::hasTraceTable` (`src/tracing/trace.h`) and C ABI `atg_graph_set_trace_table` (`atg_trace_table_t` in `include/atomicgraph/atg_c.h`) install a versioned callback table mirroring the native slot layout (node/indirect lifecycle, edge options `traceInputUnprefetched`/`traceInputAlwaysEnabled`, edge pending, dirty/pending gating, node/value/subgraph/graph update spans, cross-context invalidation spans, profile marks, deadlines, and named events). Slots fire independently of `addTrace` listeners when non-null.
+- **Breadth-first dependency search (`breadthFirstSearch`):** `Graph::breadthFirstSearch(start, options, predicate)` walks dependency edges in breadth order using `GraphSearchOptions` (`searchInputs`, `searchOutputs`, `traverseGraphContexts`). Projections and indirects resolve transitively to their backing attribute before being visited.
+- **Graph/dict v2 JSON description (`graphDictDescription`):** `Graph::graphDictDescription(includeValues)` serializes the graph in the version-2 `graph/dict` JSON schema (`version`, global `counters`, and `graphs` entries with detailed `counters`, `types`, `nodes` with optional `value`, `edges`, `subgraphs`, and `transaction_count`/`update_count`/`change_count`).
+- **External current-attribute scope (`withUpdate`):** `Graph::withUpdate(id, fn)` and C ABI `atg_attr_with_update(graph, attr, cb, user_ctx)` run a callback with `attr` installed as the active current attribute outside its own evaluation (`AnyRuleContext.update`). Dynamic reads recorded under `withUpdate` survive one subsequent evaluation before pruning.
+- **Description options (`DescriptionOptions`):** `Graph::description(DescriptionOptions)` supports `includeValues` and `truncationLimit`, with custom formatting via `Graph::setDescriptionValueFormatter`. The C ABI exposes this through `atg_graph_copy_description_ex(graph, include_values, truncation_limit, out_str)`.
+- **Profile spans:** `Graph::beginProfileEvent(label)` and `Graph::endProfileEvent()` record timed `ProfileSpan` entries in `ProfileSnapshot::spans` alongside `ProfileMark` entries (`atg_profile_begin_event` / `atg_profile_end_event` in the C ABI).
+- **Live trace recorder:** `Graph::startTracing(path, mask)`, `stopTracing()`, `syncTracing()`, `resetTracing()`, `isTracingActive()`, `tracingPath()`, and `traceEventEnabled(kind)` continuously buffer and flush `.ag-trace` files (`atg_trace_start`, `atg_trace_stop`, `atg_trace_sync`, `atg_trace_reset`, `atg_trace_is_active`, `atg_trace_copy_path`, and `atg_trace_event_enabled` in the C ABI).
+- **Context callback ordering (`clearUpdateCallbackOrderKey`):** `GraphContext::setUpdateCallbackOrderKey(key)` orders pending update callbacks across shared contexts during drain; `GraphContext::clearUpdateCallbackOrderKey()` resets a context back to creation order.
+- **Explicit input registration (`atg_attr_add_input`):** `atg_attr_add_input(graph, consumer, source, always)` exposes `Graph::addInput` across the C ABI. Non-`always` explicit edges prune on the next evaluation if unread, while `always` edges survive pruning.
+
 ## Source layout by responsibility
 
 Each layer is split so that one file owns one concern. No public signature
@@ -163,9 +175,9 @@ changed when the files were split.
 
 | File | Responsibility |
 |---|---|
-| `subgraphs/graph.h` / `graph.cpp` | `Graph` class: construction, contexts, node access, counters, observers, cancellation, `mutateBody`, `validate` |
+| `subgraphs/graph.h` / `graph.cpp` | `Graph` class: construction, contexts, node access, counters, observers, cancellation, `breadthFirstSearch`, `withUpdate`, `mutateBody`, `validate` |
 | `subgraphs/subgraph.h` / `subgraph.cpp` | `Subgraph` data, `SubgraphLease`, current-subgraph scope, creation, DAG edges, parent/child/ancestor queries |
-| `subgraphs/context.*`, `flags.cpp`, `traversal.cpp`, `scope.h` | `GraphContext`, flag summaries, update traversal, scopes |
+| `subgraphs/context.*`, `flags.cpp`, `traversal.cpp`, `scope.h` | `GraphContext` (including callback order keys `setUpdateCallbackOrderKey`/`clearUpdateCallbackOrderKey`), flag summaries, update traversal, scopes |
 
 **C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header (ABI version 1.5). A type can be registered with `ATG_TYPE_FLAG_LAYOUT_PENDING`: until the adapter calls `atg_type_set_ready`, the engine compares it by bytes, as native does while the layout of a type is still being built. Building the layout and deciding when it is ready belong to the language adapter. A type registered with `ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE` needs no call: its first comparison in each mode is bytewise and the later ones apply that mode. Inside a rule, `atg_eval_read_changed` reports whether a dependency changed and `atg_eval_any_inputs_changed` whether any input outside an excluded list did.
 
@@ -174,9 +186,9 @@ changed when the files were split.
 | `atg_c_internal.h` | Private: error translation, `TypeRecord`, `CValue`, handle structs and shared helpers |
 | `atg_c_graph.cpp` | ABI version, graph lifecycle, type registration, shared contexts, counters, deferred invalidation |
 | `atg_c_subgraph.cpp` | Subgraph lifecycle, DAG edges, observers, dirty/update queries |
-| `atg_c_attr.cpp` | Input/indirect/offset/weak attributes, values, flags, cached reads |
+| `atg_c_attr.cpp` | Input/indirect/offset/weak attributes, explicit `atg_attr_add_input`, `atg_attr_with_update`, values, flags, cached reads |
 | `atg_c_eval.cpp` | Rule and resumable-rule creation, evaluation context (`atg_eval_*`), cancellation |
-| `atg_c_trace.cpp` | Tracing, profiling, tree recording, description/archive/search, debug server |
+| `atg_c_trace.cpp` | Tracing listeners, native `atg_trace_table_t`, live trace recorder, profiling & spans, tree recording, description/archive/search, debug server |
 
 **Swift adapter (`bindings/swift/Sources/AtomicGraph/`)**
 
@@ -257,8 +269,8 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 38 CTest targets (30 C++ suites, 6 C ABI tests and 2 nesting probes).
-The final output line in each configuration is `100% tests passed out of 34`.
+the current suite contains 47 CTest targets (37 C++ suites, 8 C ABI tests and 2 nesting probes).
+The final output line in each configuration is `100% tests passed out of 47`.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
 edge tracking, cache reuse, contexts, and indirect and offset attributes.
@@ -273,9 +285,9 @@ ignored by git.
 | File | Lines |
 |---|---:|
 | `.gitignore` | 12 |
-| `CMakeLists.txt` | 102 |
+| `CMakeLists.txt` | 123 |
 | `LICENSE` | 202 |
-| `README.md` | 426 |
+| `README.md` | 442 |
 | `bindings/swift/Package.swift` | 50 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
@@ -293,87 +305,101 @@ ignored by git.
 | `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
 | `bindings/swift/Tests/AtomicGraphTests/Block4AdapterTests.swift` | 110 |
 | `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 103 |
-| `include/atomicgraph/atg_c.h` | 1092 |
+| `include/atomicgraph/atg_c.h` | 1185 |
 | `src/attributes/any_attribute.h` | 111 |
 | `src/attributes/attribute.h` | 146 |
-| `src/attributes/edges.cpp` | 43 |
-| `src/attributes/node.h` | 58 |
-| `src/c_abi/atg_c_attr.cpp` | 401 |
+| `src/attributes/edges.cpp` | 103 |
+| `src/attributes/node.h` | 117 |
+| `src/c_abi/atg_c_attr.cpp` | 425 |
 | `src/c_abi/atg_c_eval.cpp` | 284 |
-| `src/c_abi/atg_c_graph.cpp` | 254 |
-| `src/c_abi/atg_c_internal.h` | 290 |
+| `src/c_abi/atg_c_graph.cpp` | 267 |
+| `src/c_abi/atg_c_internal.h` | 292 |
 | `src/c_abi/atg_c_subgraph.cpp` | 189 |
-| `src/c_abi/atg_c_trace.cpp` | 338 |
+| `src/c_abi/atg_c_trace.cpp` | 569 |
 | `src/cache/access.h` | 38 |
-| `src/cache/collection.cpp` | 94 |
+| `src/cache/collection.cpp` | 148 |
 | `src/cache/node_cache.h` | 137 |
-| `src/debug/description.cpp` | 156 |
-| `src/debug/description.h` | 25 |
+| `src/debug/description.cpp` | 256 |
+| `src/debug/description.h` | 34 |
 | `src/debug/server.cpp` | 228 |
 | `src/debug/server.h` | 37 |
-| `src/debug/verify.cpp` | 91 |
-| `src/evaluation/update.cpp` | 264 |
+| `src/debug/verify.cpp` | 118 |
+| `src/evaluation/update.cpp` | 390 |
 | `src/identity/id.h` | 49 |
-| `src/invalidation/invalidate.cpp` | 157 |
-| `src/invalidation/values.cpp` | 32 |
-| `src/offsets/access.h` | 68 |
+| `src/invalidation/invalidate.cpp` | 209 |
+| `src/invalidation/values.cpp` | 40 |
+| `src/offsets/access.h` | 70 |
 | `src/offsets/changes.cpp` | 24 |
-| `src/offsets/detach.cpp` | 30 |
-| `src/offsets/views.cpp` | 88 |
-| `src/pages/pool.h` | 37 |
+| `src/offsets/detach.cpp` | 32 |
+| `src/offsets/views.cpp` | 100 |
+| `src/pages/pool.h` | 125 |
 | `src/pages/zone.h` | 127 |
 | `src/rules/combinators.h` | 86 |
-| `src/rules/context.h` | 129 |
+| `src/rules/context.h` | 130 |
 | `src/rules/task.h` | 73 |
 | `src/storage/node_table.h` | 117 |
 | `src/subgraphs/context.cpp` | 63 |
-| `src/subgraphs/context.h` | 72 |
+| `src/subgraphs/context.h` | 79 |
 | `src/subgraphs/flags.cpp` | 47 |
-| `src/subgraphs/graph.cpp` | 331 |
-| `src/subgraphs/graph.h` | 728 |
+| `src/subgraphs/graph.cpp` | 400 |
+| `src/subgraphs/graph.h` | 835 |
 | `src/subgraphs/scope.h` | 63 |
-| `src/subgraphs/subgraph.cpp` | 160 |
+| `src/subgraphs/subgraph.cpp` | 164 |
 | `src/subgraphs/subgraph.h` | 57 |
-| `src/subgraphs/traversal.cpp` | 65 |
-| `src/tracing/trace.cpp` | 191 |
-| `src/tracing/trace.h` | 155 |
+| `src/subgraphs/traversal.cpp` | 69 |
+| `src/tracing/trace.cpp` | 261 |
+| `src/tracing/trace.h` | 229 |
 | `src/tree/tree.cpp` | 81 |
 | `src/tree/tree.h` | 48 |
 | `tests/base.cpp` | 7 |
 | `tests/bench.cpp` | 191 |
 | `tests/c_abi_adapter_support.c` | 114 |
+| `tests/c_abi_batch_b.c` | 135 |
 | `tests/c_abi_block1.c` | 614 |
 | `tests/c_abi_block2.c` | 283 |
 | `tests/c_abi_block3.c` | 189 |
 | `tests/c_abi_cold_layout.c` | 63 |
+| `tests/c_abi_native_trace.c` | 115 |
 | `tests/c_abi_parity_fixes.c` | 191 |
 | `tests/cancellation.cpp` | 32 |
 | `tests/check.h` | 12 |
+| `tests/compute_parity.cpp` | 593 |
 | `tests/concurrent_graphs.cpp` | 29 |
-| `tests/contexts_scopes_combinators.cpp` | 213 |
+| `tests/contexts_scopes_combinators.cpp` | 240 |
 | `tests/counters_state_handles.cpp` | 216 |
-| `tests/dependencies.cpp` | 130 |
-| `tests/evaluation.cpp` | 165 |
+| `tests/cross_context_invalidation.cpp` | 217 |
+| `tests/dependencies.cpp` | 173 |
+| `tests/dirty_walk_stop.cpp` | 69 |
+| `tests/disconnect_order.cpp` | 68 |
+| `tests/evaluation.cpp` | 173 |
 | `tests/falling_owner_frames.cpp` | 40 |
 | `tests/falling_owner_reads.cpp` | 106 |
+| `tests/graph_dict_v2.cpp` | 50 |
 | `tests/hito5_core_extras.cpp` | 172 |
 | `tests/hito6_subgraph_indirect.cpp` | 126 |
 | `tests/hito7_trace_profile_archive.cpp` | 131 |
 | `tests/hito8_debug_server.cpp` | 85 |
 | `tests/identity.cpp` | 17 |
+| `tests/indirect_source_once.cpp` | 62 |
+| `tests/input_runs.cpp` | 62 |
 | `tests/invalid_owner_dirty.cpp` | 31 |
 | `tests/invalidation_cache.cpp` | 159 |
 | `tests/invalidation_order.cpp` | 56 |
-| `tests/lifecycle.cpp` | 138 |
+| `tests/late_reader.cpp` | 38 |
+| `tests/lifecycle.cpp` | 170 |
 | `tests/native_nesting_probe.cpp` | 72 |
+| `tests/native_trace_table.cpp` | 410 |
 | `tests/offsets.cpp` | 116 |
+| `tests/output_slots.cpp` | 96 |
+| `tests/page_cursor.cpp` | 101 |
 | `tests/pages.cpp` | 48 |
 | `tests/parity_7934bf0.cpp` | 133 |
 | `tests/ranges.cpp` | 40 |
 | `tests/reservations.cpp` | 36 |
 | `tests/subgraphs.cpp` | 44 |
 | `tests/tracing_tree_debug.cpp` | 145 |
-| `tests/updates.cpp` | 111 |
+| `tests/update_introspection.cpp` | 143 |
+| `tests/updates.cpp` | 142 |
 | `tests/verify.py` | 25 |
 
 ## Folder tree
@@ -395,7 +421,7 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **34/34 CTest** in each configuration and **22/22 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **47/47 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
 - **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 9 newer targets and the current Swift adapter have not been run on Windows) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.
