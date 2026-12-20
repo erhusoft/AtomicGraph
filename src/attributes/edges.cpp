@@ -34,8 +34,21 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     auto& n = node(consumer); auto& s = node(source);
     if (n.kind != NodeKind::direct && !always) throw std::logic_error("Non-direct reader");
     if (consumer == source) throw std::logic_error("Cyclic edge");
+    const auto consumerContext = subgraph(n.owner).context;
+    if (n.kind == NodeKind::indirect) {
+        if (subgraph(s.owner).context != consumerContext) n.hasCrossContextInput = true;
+    } else if (n.kind == NodeKind::direct) {
+        Id terminal = source;
+        while (contains(terminal) && node(terminal).kind != NodeKind::direct && contains(node(terminal).source))
+            terminal = node(terminal).source;
+        if (contains(terminal) && subgraph(node(terminal).owner).context != consumerContext)
+            n.hasCrossContextInput = true;
+    }
     auto srcOffset = s.reservation.offset();
     bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || consumer == outsideRunNode_));
+    // Dynamic reads recorded outside a rule's own evaluation (withUpdate) survive one
+    // subsequent evaluation; explicit addInput edges (read == false) prune normally.
+    bool keepOnce = externalAdd && read;
     // A source above the last edge extends the last run; any other starts a run. Either may already have an
     // edge, unless the inputs are a single run and the source is above all of them.
     const bool extends = n.inputs.empty() || node(n.inputs.back().source).reservation.offset() < srcOffset;
@@ -45,7 +58,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
         if (auto found = findInput(n, source); found != std::string::npos) {
             auto& e = n.inputs[found];
             e.read |= read; e.always |= always; e.prefetches |= prefetches;
-            if (externalAdd) e.keepForNextRun = true;
+            if (keepOnce) e.keepForNextRun = true;
             return found;
         }
     }
@@ -55,7 +68,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     }
     const auto target = reserveOutput ? outputTarget(source) : Id{};
     if (target) registerOutput(target, consumer, source);
-    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, externalAdd, prefetches, target};
+    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, keepOnce, prefetches, target};
     auto index = n.inputs.size();
     n.inputs.push_back(edge); s.outputs.push_back(consumer);
     if (!extends) {

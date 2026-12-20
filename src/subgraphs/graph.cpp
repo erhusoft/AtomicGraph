@@ -124,20 +124,22 @@ void Graph::notifyCrossContextInvalidation(Id source, Id consumer) {
     auto sourceContext = subgraph(node(source).owner).context;
     auto targetContext = subgraph(node(consumer).owner).context;
     if (targetContext == sourceContext) return;
+    auto deliver = [&](GraphContext& ctx) {
+        if (ctx.invalidated_ || !ctx.invalidationCallback_) return;
+        if (ctx.lastInvalidationEpoch_ == invalidationNotifyEpoch_) return;
+        ctx.lastInvalidationEpoch_ = invalidationNotifyEpoch_;
+        if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
+        ctx.invalidationCallback_(source);
+        if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
+    };
     if (defaultContext_ && defaultContext_->subgraphContext_ == targetContext) {
-        if (!defaultContext_->invalidated_ && defaultContext_->invalidationCallback_) {
-            if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
-            defaultContext_->invalidationCallback_(source);
-            if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
-        }
+        deliver(*defaultContext_);
         return;
     }
     for (auto& w : sharedContexts_) {
         if (auto ctx = w.lock()) {
-            if (ctx->subgraphContext_ == targetContext && !ctx->invalidated_ && ctx->invalidationCallback_) {
-                if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
-                ctx->invalidationCallback_(source);
-                if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
+            if (ctx->subgraphContext_ == targetContext) {
+                deliver(*ctx);
                 return;
             }
         }
@@ -263,6 +265,7 @@ void Graph::prefetchValue(Id id) {
 void Graph::prepareExternalRead(Id id) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    noteExternalRead();
     const auto& n = node(id);
     if (n.kind == NodeKind::direct) {
         if (n.evaluate) {

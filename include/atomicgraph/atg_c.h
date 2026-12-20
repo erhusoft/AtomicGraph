@@ -753,6 +753,14 @@ atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t at
 /// - Parameter attr: The attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
+/// Explicitly registers a dependency edge from `source` to `consumer`.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter consumer: The direct attribute that depends on `source`.
+/// - Parameter source: The dependency attribute identifier.
+/// - Parameter always: Whether the edge survives pruning when unread during evaluation.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_add_input(
+    atg_graph_t* graph, atg_attr_id_t consumer, atg_attr_id_t source, bool always);
 
 /// Executes a callback with `attr` installed as the current attribute outside its
 /// own evaluation (`AnyRuleContext.update`).
