@@ -208,6 +208,9 @@ ValueState Graph::valueState(Id id) const {
     if (n.dirty) s = s | ValueState::dirty;
     if (n.force) s = s | ValueState::pending;
     if (n.value.has_value()) s = s | ValueState::valueExists;
+    if (n.mainThreadDirty) s = s | ValueState::mainThread;
+    if (n.mainRef) s = s | ValueState::mainRef;
+    if (n.requiresMainThread) s = s | ValueState::requiresMainThread;
     if (n.selfModified) s = s | ValueState::selfModified;
     return s;
 }

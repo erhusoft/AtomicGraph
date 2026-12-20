@@ -174,7 +174,9 @@ class Graph {
     Id createNode(Id owner, Layout body, Layout value, bool allocateValue, std::size_t header = 28);
     /// Records a dependency edge and its read options.
     /// Records an input edge and returns its index in the consumer's input vector.
-    std::size_t recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true);
+    std::size_t recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput = true, bool prefetches = true, bool syncMainRef = false);
+    /// Propagates `mainRef` and `syncMainRef` requirements from `source` to `consumer`.
+    void propagateMainRef(Id consumer, Id source, bool syncMainRef);
     /// Most sorted runs an input vector keeps before they are merged.
     static constexpr std::size_t kMaxInputRuns = 32;
     /// Returns the index of the edge from `source` among the inputs of `n`, or `npos`.
@@ -648,15 +650,23 @@ public:
         recordRead(consumer, source, false, always);
     }
     /// Records a dynamic read edge (`read = true`, pruned if unread in a later evaluation).
-    void recordDynamicRead(Id consumer, Id source, bool prefetches = true) {
+    void recordDynamicRead(Id consumer, Id source, bool prefetches = true, bool syncMainRef = false) {
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
-        recordRead(consumer, source, true, false, true, prefetches);
+        recordRead(consumer, source, true, false, true, prefetches, syncMainRef);
+    }
+    /// Returns `true` if `source` (resolved through views) carries a main-thread reference.
+    bool hasMainRef(Id source) const {
+        Id terminal = source;
+        while (contains(terminal) && node(terminal).kind != NodeKind::direct && contains(node(terminal).source))
+            terminal = node(terminal).source;
+        return contains(terminal) && node(terminal).mainRef;
     }
     /// Records a declared or discovered main-thread requirement on a reader.
     void requireMainThread(Id reader, bool declared = false) {
         auto& attribute = node(reader);
         attribute.requiresMainThread = true;
         attribute.mainThreadDirty |= declared;
+        if (declared && !attribute.valueLayout.isPOD) attribute.mainRef = true;
     }
     /// Stores an opaque body object on attribute `id`.
     void setBody(Id id, std::any body) { node(id).body = std::move(body); }
@@ -727,11 +737,13 @@ public:
     }
     /// Reads an attribute and reports whether that read recomputed its value.
     template<class T> ChangedValue<T> changedValue(Attribute<T> a, ValueOptions options = ValueOptions::none) {
-        (void)options;
         auto before = node(a.id).version;
         auto v = value(a);
         bool ch = node(a.id).version != before;
-        return {std::move(v), ch, ch ? ChangedValueFlags::changed : ChangedValueFlags::none};
+        auto flags = ch ? ChangedValueFlags::changed : ChangedValueFlags::none;
+        if (hasFlag(options, ValueOptions::inputOptionsSyncMainRef) && hasMainRef(a.id))
+            flags = flags | ChangedValueFlags::requiresMainThread;
+        return {std::move(v), ch, flags};
     }
     /// Reads a live weak attribute and reports whether its value changed.
     template<class T> std::optional<ChangedValue<T>> changedValue(WeakAttribute<T> weak, ValueOptions options = ValueOptions::none) {

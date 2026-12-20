@@ -31,6 +31,7 @@ public:
         std::exception_ptr error;
         Id requested;
         bool dependency = true;
+        bool syncMainRef = false;
 /// Returns the task owning this coroutine frame.
         RuleTask get_return_object() {
             return RuleTask{std::coroutine_handle<promise_type>::from_promise(*this)};

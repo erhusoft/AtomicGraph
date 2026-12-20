@@ -29,7 +29,7 @@ atg_status_t atg_attr_create_rule(
 
         atg_rule_eval_fn evalFn = desc->eval;
         atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align};
+        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
 
         auto attr = graph->graph.stateful<CValue>(
             toId(subgraph),
@@ -78,7 +78,7 @@ atg_status_t atg_attr_create_resumable_rule(
 
         atg_resumable_rule_fn resumeFn = desc->resume;
         atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align};
+        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
 
         auto attr = graph->graph.stateful<CValue>(
             toId(subgraph),

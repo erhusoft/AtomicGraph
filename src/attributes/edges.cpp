@@ -30,19 +30,37 @@ void Graph::settleInputs(Node& n) {
     std::inplace_merge(n.inputs.begin(), tail, n.inputs.end(), before);
     n.inputRuns.clear();
 }
-std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput, bool prefetches) {
+void Graph::propagateMainRef(Id consumer, Id source, bool syncMainRef) {
+    if (!contains(consumer) || !contains(source)) return;
+    auto& n = node(consumer);
+    if (n.kind != NodeKind::direct) return;
+    if (!hasMainRef(source)) return;
+    if (!n.valueLayout.isPOD) n.mainRef = true;
+    if (syncMainRef) n.requiresMainThread = true;
+}
+std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput, bool prefetches, bool syncMainRef) {
     auto& n = node(consumer); auto& s = node(source);
     if (n.kind != NodeKind::direct && !always) throw std::logic_error("Non-direct reader");
     if (consumer == source) throw std::logic_error("Cyclic edge");
     const auto consumerContext = subgraph(n.owner).context;
     if (n.kind == NodeKind::indirect) {
-        if (subgraph(s.owner).context != consumerContext) n.hasCrossContextInput = true;
+        // Offsets are transparent: resolve through offsets to the owning direct or mutable indirect.
+        Id terminal = outputTarget(source);
+        if (contains(terminal) && subgraph(node(terminal).owner).context != consumerContext)
+            n.hasCrossContextInput = true;
     } else if (n.kind == NodeKind::direct) {
         Id terminal = source;
         while (contains(terminal) && node(terminal).kind != NodeKind::direct && contains(node(terminal).source))
             terminal = node(terminal).source;
-        if (contains(terminal) && subgraph(node(terminal).owner).context != consumerContext)
-            n.hasCrossContextInput = true;
+        if (contains(terminal)) {
+            const auto& termNode = node(terminal);
+            if (subgraph(termNode.owner).context != consumerContext)
+                n.hasCrossContextInput = true;
+            if (termNode.mainRef) {
+                if (!n.valueLayout.isPOD) n.mainRef = true;
+                if (syncMainRef) n.requiresMainThread = true;
+            }
+        }
     }
     auto srcOffset = s.reservation.offset();
     bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || consumer == outsideRunNode_));

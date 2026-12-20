@@ -103,7 +103,7 @@ struct Node {
     OutputSlots terminalOutputs;
     std::uint64_t version = 0;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
-    bool requiresMainThread = false, mainThreadDirty = false;
+    bool requiresMainThread = false, mainThreadDirty = false, mainRef = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
     bool hasOffsetReaders = false;
     /// Sticky bit set when this node records an input (or indirect source) from another graph context.

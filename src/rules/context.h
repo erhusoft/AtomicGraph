@@ -20,44 +20,54 @@ public:
         Graph& graph;
         Attribute<T> attribute;
         bool dependency;
+        bool syncMainRef = false;
         /// Always suspends so the graph can update the requested dependency.
         bool await_ready() const noexcept { return false; }
         /// Records the requested dependency on the suspended rule.
         void await_suspend(RuleTask::Handle h) const noexcept {
             h.promise().requested = attribute.id;
             h.promise().dependency = dependency;
+            h.promise().syncMainRef = syncMainRef;
         }
         /// Returns the updated value after graph evaluation resumes.
         T await_resume() const { return graph.stored(attribute); }
     };
     /// Reads `attribute` inside a rule; set `dependency = false` to suppress edge registration.
     template<class T> Read<T> read(Attribute<T> attribute, bool dependency = true) {
-        return {graph_, attribute, dependency};
+        return {graph_, attribute, dependency, false};
     }
     /// Reads `attribute` using ``ValueOptions`` (``ValueOptions::incrementGraphVersion`` suppresses edge registration).
     template<class T> Read<T> read(Attribute<T> attribute, ValueOptions options) {
-        return {graph_, attribute, !hasFlag(options, ValueOptions::incrementGraphVersion)};
+        return {graph_, attribute,
+                !hasFlag(options, ValueOptions::incrementGraphVersion),
+                hasFlag(options, ValueOptions::inputOptionsSyncMainRef)};
     }
     /// Awaitable returning ``ChangedValue<T>`` with both the value and whether it changed since the last run.
     template<class T> struct ReadChanged {
         Context& context;
         Attribute<T> attribute;
         bool dependency;
+        bool syncMainRef = false;
         bool await_ready() const noexcept { return false; }
         void await_suspend(RuleTask::Handle h) const noexcept {
             h.promise().requested = attribute.id;
             h.promise().dependency = dependency;
+            h.promise().syncMainRef = syncMainRef;
         }
         /// Returns the value together with its change state.
         ChangedValue<T> await_resume() const {
             bool ch = dependency ? context.hasChanged(attribute.id) : false;
-            return {context.graph_.stored(attribute), ch,
-                    ch ? ChangedValueFlags::changed : ChangedValueFlags::none};
+            auto flags = ch ? ChangedValueFlags::changed : ChangedValueFlags::none;
+            if (syncMainRef && context.graph_.hasMainRef(attribute.id))
+                flags = flags | ChangedValueFlags::requiresMainThread;
+            return {context.graph_.stored(attribute), ch, flags};
         }
     };
     /// Reads `attribute` and reports whether its value changed since this rule last ran.
     template<class T> ReadChanged<T> readChanged(Attribute<T> attribute, ValueOptions options = ValueOptions::none) {
-        return {*this, attribute, !hasFlag(options, ValueOptions::incrementGraphVersion)};
+        return {*this, attribute,
+                !hasFlag(options, ValueOptions::incrementGraphVersion),
+                hasFlag(options, ValueOptions::inputOptionsSyncMainRef)};
     }
     /// Awaitable reading a ``WeakAttribute<T>``, returning `std::nullopt` without suspending if the target is dead.
     template<class T> struct ReadWeak {

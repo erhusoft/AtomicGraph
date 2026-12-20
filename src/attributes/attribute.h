@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 namespace atg {
 /// Typed handle to an attribute storing values of type `T` inside a ``Graph``.
 ///
@@ -62,6 +63,12 @@ enum class ValueState : std::uint8_t {
     pending = 1 << 1,
     /// The attribute currently holds a materialized value.
     valueExists = 1 << 3,
+    /// The attribute is currently dirty on the main thread (or declared main-thread).
+    mainThread = 1 << 4,
+    /// The attribute's value may hold a reference created on the main thread.
+    mainRef = 1 << 5,
+    /// The attribute requires main-thread execution (declared or discovered via `syncMainRef`).
+    requiresMainThread = 1 << 6,
     /// The value was last committed by the attribute's own rule.
     selfModified = 1 << 7,
 };
@@ -138,9 +145,13 @@ struct Layout {
     std::size_t alignment = 1;
     /// When `true` (or when `size > 128`), the zone reserves an 8-byte boxed pointer slot.
     bool boxed = false;
+    /// Whether the value type is plain-old-data (trivially copyable, holding no references).
+    bool isPOD = true;
     /// Returns the effective zone reservation layout (boxed pointer if `boxed` or `size > 128`).
     Layout reservation() const { return boxed || size > 128 ? Layout{8, 8} : *this; }
     /// Returns the layout matching `sizeof(T)` and `alignof(T)`.
-    template<class T> static constexpr Layout of() { return {sizeof(T), alignof(T)}; }
+    template<class T> static constexpr Layout of() {
+        return {sizeof(T), alignof(T), false, std::is_trivially_copyable_v<T>};
+    }
 };
 }

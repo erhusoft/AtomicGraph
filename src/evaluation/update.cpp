@@ -189,6 +189,7 @@ void Graph::update(Id target) {
         bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
         std::size_t waitingIndex = std::string::npos;
+        bool waitingSyncMainRef = false;
         std::unique_ptr<Context> context;
         std::optional<RuleTask> task;
         std::uint64_t changeCountBefore = 0;
@@ -325,9 +326,11 @@ void Graph::update(Id target) {
                 e.changed |= e.seen != node(e.source).version;
                 e.seen = node(e.source).version;
             }
-            f.waiting = {}; f.waitingIndex = std::string::npos;
+            propagateMainRef(f.id, f.waiting, f.waitingSyncMainRef);
+            f.waiting = {}; f.waitingIndex = std::string::npos; f.waitingSyncMainRef = false;
         }
         f.task->promise().requested = {};
+        f.task->promise().syncMainRef = false;
         auto startNs = isProfilingActive() ? steadyNowNs() : 0;
         evaluating_ = f.id;
         f.task->resume();
@@ -340,10 +343,11 @@ void Graph::update(Id target) {
             auto source = promise.requested; node(source);
             if (promise.dependency) {
                 evaluating_ = f.id;
-                f.waitingIndex = recordRead(f.id, source, true, false);
+                f.waitingIndex = recordRead(f.id, source, true, false, true, true, promise.syncMainRef);
                 evaluating_ = {};
             }
             f.waiting = source;
+            f.waitingSyncMainRef = promise.syncMainRef;
             if (node(source).dirty || node(source).pendingView) push(source);
             continue;
         }

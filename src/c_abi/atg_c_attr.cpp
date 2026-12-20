@@ -22,7 +22,7 @@ atg_status_t atg_attr_create_input(
         return setError(ATG_ERR_INVALID_ARG, "initial_value is null");
     try {
         CValue val(type, compare_mode, initial_value);
-        atg::Layout valLayout{type->size, type->align};
+        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
         auto attr = graph->graph.input<CValue>(toId(subgraph), std::move(val), atg::Layout{}, valLayout);
         graph->attrTypes[attr.id.raw()] = value_type;
         graph->attrModes[attr.id.raw()] = compare_mode;
@@ -210,7 +210,7 @@ atg_status_t atg_attr_create_offset(
     if (byte_offset > srcType->size || fldType->size > srcType->size - byte_offset)
         return setError(ATG_ERR_OUT_OF_RANGE, "offset range exceeds source layout");
     try {
-        atg::Layout valLayout{fldType->size, fldType->align};
+        atg::Layout valLayout{fldType->size, fldType->align, false, fldType->isPOD()};
         auto id = graph->graph.createCustomOffset(
             toId(subgraph),
             toId(source),
@@ -368,7 +368,7 @@ atg_status_t atg_attr_read_cached(
 
         atg_rule_eval_fn evalFn = desc->eval;
         atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align};
+        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
 
         auto attr = graph->graph.cached<CValue>(
             toId(subgraph),

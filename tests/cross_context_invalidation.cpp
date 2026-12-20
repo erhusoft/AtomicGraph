@@ -213,5 +213,61 @@ int main() {
         CHECK(g.value(r) == 2 && runs == 4);
     }
 
+    // 5. Mutable indirect over cross-context offset chain (matches Apple AG 15.8.3):
+    //    pair (ctx1) -> off1 (ctx2) -> off2 (ctx2) -> ind1 (ctx2) -> ind2 (ctx2) -> r1 -> r2
+    //    - Offsets are transparent: ind1 inherits hasCrossContextInput from pair (ctx1).
+    //    - ind2's outputTarget is ind1 (same ctx2), so ind2 does not fire independently.
+    //    - Clean -> dirty fires twice (ind1 and r1); already-dirty fires once (ind1 only).
+    {
+        atg::Graph g;
+        auto& def = g.defaultContext();
+        auto shared = g.makeSharedContext();
+        auto sg1 = def.makeSubgraph();
+        auto sg2 = shared->makeSubgraph();
+
+        auto pair = g.input<Pair>(sg1, Pair{1, 10});
+        auto dummy = g.input<int>(sg1, 99);
+        auto off1 = g.offset<Pair, int>(sg2, pair, offsetof(Pair, y));
+        auto off2 = g.offset<int, int>(sg2, off1, 0);
+        auto ind1 = g.indirect<int>(sg2, off2);
+
+        std::vector<atg::Id> payloads;
+        shared->setInvalidationCallback([&](atg::Id id) {
+            payloads.push_back(id);
+            (void)g.value(dummy);
+        });
+
+        // Leaf indirect with no outputs does not fire.
+        g.set(pair, Pair{1, 11});
+        CHECK(payloads.empty());
+
+        // Chained indirect (ind1 -> ind2, ind2 has no readers): ind1 fires even while dirty.
+        auto ind2 = g.indirect<int>(sg2, ind1);
+        payloads.clear();
+        g.set(pair, Pair{1, 12});
+        CHECK(payloads.size() == 1 && payloads[0] == pair.id);
+        payloads.clear();
+        g.set(pair, Pair{1, 13});
+        CHECK(payloads.size() == 1 && payloads[0] == pair.id);
+
+        // Adding direct readers r1 -> r2: clean->dirty fires twice (ind1 + r1),
+        // already-dirty fires once (ind1 only, not ind2 or r1).
+        auto r1 = g.rule<int>(sg2, [ind2](atg::Context& c) -> atg::RuleTask {
+            co_return (co_await c.read(ind2)) + 1;
+        });
+        auto r2 = g.rule<int>(sg2, [r1](atg::Context& c) -> atg::RuleTask {
+            co_return (co_await c.read(r1)) + 1;
+        });
+        CHECK(g.value(r2) == 15);
+
+        payloads.clear();
+        g.set(pair, Pair{1, 20});
+        CHECK(payloads.size() == 2 && payloads[0] == pair.id && payloads[1] == pair.id);
+
+        payloads.clear();
+        g.set(pair, Pair{1, 30});
+        CHECK(payloads.size() == 1 && payloads[0] == pair.id);
+    }
+
     return 0;
 }
