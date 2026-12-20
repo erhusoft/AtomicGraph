@@ -99,6 +99,14 @@ int main(void) {
     CHECK(strstr(text.data, "value=") == NULL);
     atg_string_free(text);
 
+    CHECK(atg_graph_copy_dict_description(g, 0, &text) == ATG_OK);
+    CHECK(strstr(text.data, "\"version\":2") != NULL);
+    CHECK(strstr(text.data, "\"value\":") == NULL);
+    atg_string_free(text);
+    CHECK(atg_graph_copy_dict_description(g, 1, &text) == ATG_OK);
+    CHECK(strstr(text.data, "\"value\":") != NULL);
+    atg_string_free(text);
+
     /* 3. Profile event spans: balanced pairs succeed, unbalanced end fails. */
     CHECK(atg_profile_begin_event(g, "phase") == ATG_OK);
     CHECK(atg_profile_end_event(g) == ATG_OK);
@@ -202,8 +210,10 @@ int main(void) {
     CHECK(atg_attr_get_value(g, couter, i32_type, &cv) == ATG_OK && cv == 135);
     CHECK(cctx.runs == 2 && mctx.runs == 1 && octx.runs == 1);
     CHECK(cctx.saw_cancelled && mctx.saw_cancelled && octx.saw_cancelled);
-    bool o_dirty = false;
-    CHECK(atg_attr_is_dirty(g, couter, &o_dirty) == ATG_OK && o_dirty);
+    enum { VALUE_STATE_DIRTY = 1u << 0 };
+    uint8_t outer_state = 0;
+    CHECK(atg_attr_get_value_state(g, couter, &outer_state) == ATG_OK);
+    CHECK((outer_state & VALUE_STATE_DIRTY) != 0);
 
     csrc_val = 3;
     CHECK(atg_attr_set_value(g, csrc, i32_type, &csrc_val, NULL) == ATG_OK);

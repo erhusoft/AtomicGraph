@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 namespace atg {
+class Graph;
+
 /// Bind mode for ``DebugServer::start``.
 enum class DebugServerMode : std::uint32_t {
     /// Disabled (do not bind a socket).
@@ -33,5 +35,7 @@ public:
     static std::string url();
     /// Polls the listener and active client sockets for up to `timeoutMs` ms, returning handled events.
     static std::size_t poll(std::uint32_t timeoutMs = 0);
+    /// Polls with a graph available to authenticated GRAPH/DICT requests during this call.
+    static std::size_t poll(std::uint32_t timeoutMs, const Graph* graph);
 };
 }

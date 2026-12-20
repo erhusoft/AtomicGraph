@@ -1,3 +1,4 @@
+#include "atomicgraph/atg_c.h"
 #include "debug/server.h"
 #include "tests/check.h"
 #include <array>
@@ -73,6 +74,41 @@ int main() {
     auto n = recvBytes(client, buf.data(), buf.size() - 1);
     CHECK(n > 0);
     CHECK(std::string(buf.data(), static_cast<std::size_t>(n)) == "PONG\n");
+
+    atg_graph_t* graph = nullptr;
+    CHECK(atg_graph_create(&graph) == ATG_OK);
+    atg_string_t dict{};
+    CHECK(atg_graph_copy_dict_description(graph, 0, &dict) == ATG_OK);
+
+    auto send = [&](const std::string& request) {
+        CHECK(sendBytes(client, request.data(), request.size()) == static_cast<decltype(n)>(request.size()));
+    };
+    auto receiveLine = [&] {
+        std::string reply;
+        while (!reply.ends_with('\n')) {
+            auto count = recvBytes(client, buf.data(), buf.size());
+            CHECK(count > 0);
+            reply.append(buf.data(), static_cast<std::size_t>(count));
+        }
+        return reply;
+    };
+    std::size_t handled = 0;
+    send("GRAPH/DICT wrong\n");
+    CHECK(atg_debug_server_poll_graph(graph, 50, &handled) == ATG_OK && handled == 1);
+    CHECK(receiveLine() == "ERR token\n");
+
+    const auto token = u.substr(u.find("?token=") + 7);
+    send("GRAPH/");
+    CHECK(atg_debug_server_poll_graph(graph, 50, &handled) == ATG_OK && handled == 0);
+    send("DICT " + token + "\n");
+    CHECK(atg_debug_server_poll_graph(graph, 50, &handled) == ATG_OK && handled == 1);
+    CHECK(receiveLine() == std::string(dict.data, dict.len) + '\n');
+
+    send("GRAPH/DICT " + token + "\n");
+    CHECK(atg_debug_server_poll(50, &handled) == ATG_OK && handled == 1);
+    CHECK(receiveLine() == "ERR no graph\n");
+    atg_string_free(dict);
+    atg_graph_destroy(graph);
 
     closeSocket(client);
     (void)atg::DebugServer::poll(20); // cleanup closed client

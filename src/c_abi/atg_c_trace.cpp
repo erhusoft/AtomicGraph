@@ -449,6 +449,18 @@ atg_status_t atg_graph_copy_description(
         return translateException(ex);
     }
 }
+
+atg_status_t atg_graph_copy_dict_description(
+    const atg_graph_t* graph, int include_values, atg_string_t* out_str) {
+    if (!graph || !out_str) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_str = makeOwnedString(graph->graph.graphDictDescription(include_values != 0));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_graph_copy_description_ex(
     const atg_graph_t* graph, int include_values, size_t truncation_limit, atg_string_t* out_str) {
     if (!graph || !out_str) return setError(ATG_ERR_INVALID_ARG, "null argument");
@@ -530,6 +542,17 @@ atg_status_t atg_debug_server_copy_url(atg_string_t* out_url) {
 atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled) {
     try {
         auto n = atg::DebugServer::poll(timeout_ms);
+        if (out_handled) *out_handled = n;
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_debug_server_poll_graph(const atg_graph_t* graph, uint32_t timeout_ms, size_t* out_handled) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        auto n = atg::DebugServer::poll(timeout_ms, &graph->graph);
         if (out_handled) *out_handled = n;
         return ATG_OK;
     } catch (const std::exception& ex) {

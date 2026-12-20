@@ -4,13 +4,15 @@
 //  Created by erhusoft on 2026-12-13.
 
 #include "debug/server.h"
+#include "subgraphs/graph.h"
 #include <algorithm>
 #include <array>
-#include <cstring>
+#include <cerrno>
 #include <iomanip>
 #include <mutex>
 #include <random>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -36,6 +38,8 @@ int recvBytes(SocketHandle fd, char* buf, std::size_t len) {
 int sendBytes(SocketHandle fd, const char* buf, std::size_t len) {
     return ::send(fd, buf, static_cast<int>(len), 0);
 }
+bool wouldBlock() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+void suppressSigPipe(SocketHandle) {}
 using PollFd = WSAPOLLFD;
 } // namespace
 #else
@@ -60,7 +64,20 @@ ssize_t recvBytes(SocketHandle fd, char* buf, std::size_t len) {
     return ::recv(fd, buf, len, 0);
 }
 ssize_t sendBytes(SocketHandle fd, const char* buf, std::size_t len) {
+#ifdef MSG_NOSIGNAL
+    return ::send(fd, buf, len, MSG_NOSIGNAL);
+#else
     return ::send(fd, buf, len, 0);
+#endif
+}
+bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+void suppressSigPipe(SocketHandle fd) {
+#ifdef SO_NOSIGPIPE
+    const int enabled = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+#else
+    (void)fd;
+#endif
 }
 using PollFd = pollfd;
 } // namespace
@@ -68,10 +85,17 @@ using PollFd = pollfd;
 
 namespace atg {
 namespace {
+struct Client {
+    SocketHandle fd;
+    std::string request;
+    std::string reply;
+    std::size_t sent = 0;
+};
+
 struct ServerState {
     std::mutex mutex;
     SocketHandle listenFd = kInvalidSocket;
-    std::vector<SocketHandle> clients;
+    std::vector<Client> clients;
     std::uint16_t boundPort = 0;
     DebugServerMode mode = DebugServerMode::none;
     std::string token;
@@ -80,6 +104,21 @@ struct ServerState {
 ServerState& state() {
     static ServerState s;
     return s;
+}
+
+constexpr std::string_view dictCommand = "GRAPH/DICT";
+
+std::string makeReply(std::string_view command, const ServerState& server, const Graph* graph) {
+    if (command.ends_with('\r')) command.remove_suffix(1);
+    if (command.starts_with("PING")) return "PONG\n";
+    if (command.starts_with("INFO")) return "AtomicGraph\n";
+    if (command.starts_with(dictCommand)) {
+        command.remove_prefix(dictCommand.size());
+        if (!command.starts_with(' ') || command.substr(1) != server.token) return "ERR token\n";
+        if (!graph) return "ERR no graph\n";
+        return graph->graphDictDescription() + '\n';
+    }
+    return "OK\n";
 }
 
 std::string generateToken() {
@@ -144,7 +183,7 @@ bool DebugServer::start(DebugServerMode mode, std::uint16_t port) {
 void DebugServer::stop() {
     auto& s = state();
     std::lock_guard<std::mutex> lock(s.mutex);
-    for (auto c : s.clients) closeSocket(c);
+    for (const auto& client : s.clients) closeSocket(client.fd);
     s.clients.clear();
     if (s.listenFd != kInvalidSocket) {
         closeSocket(s.listenFd);
@@ -177,6 +216,10 @@ std::string DebugServer::url() {
 }
 
 std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
+    return poll(timeoutMs, nullptr);
+}
+
+std::size_t DebugServer::poll(std::uint32_t timeoutMs, const Graph* graph) {
     auto& s = state();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.listenFd == kInvalidSocket) return 0;
@@ -184,7 +227,10 @@ std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
     std::vector<PollFd> fds;
     fds.reserve(1 + s.clients.size());
     fds.push_back(PollFd{s.listenFd, POLLIN, 0});
-    for (auto c : s.clients) fds.push_back(PollFd{c, POLLIN, 0});
+    for (const auto& client : s.clients) {
+        const short events = client.reply.empty() ? POLLIN : POLLOUT;
+        fds.push_back(PollFd{client.fd, events, 0});
+    }
 
     int ready = pollSockets(fds.data(), fds.size(), static_cast<int>(timeoutMs));
     if (ready <= 0) return 0;
@@ -196,33 +242,69 @@ std::size_t DebugServer::poll(std::uint32_t timeoutMs) {
         SocketHandle client = ::accept(s.listenFd, reinterpret_cast<sockaddr*>(&peer), &len);
         if (client != kInvalidSocket) {
             setNonBlocking(client);
-            s.clients.push_back(client);
+            suppressSigPipe(client);
+            s.clients.push_back(Client{client, {}, {}, 0});
             ++handled;
         }
     }
 
-    std::vector<SocketHandle> closed;
     for (std::size_t i = 1; i < fds.size(); ++i) {
-        if ((fds[i].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
-        std::array<char, 256> buf{};
-        auto n = recvBytes(fds[i].fd, buf.data(), buf.size() - 1);
-        if (n <= 0) {
-            closed.push_back(fds[i].fd);
+        const auto events = fds[i].revents;
+        if (events == 0) continue;
+        auto& client = s.clients[i - 1];
+        auto disconnect = [&] {
+            closeSocket(client.fd);
+            client.fd = kInvalidSocket;
             ++handled;
+        };
+
+        if ((events & (POLLERR | POLLNVAL)) != 0 || ((events & POLLHUP) != 0 && (events & POLLIN) == 0)) {
+            disconnect();
             continue;
         }
-        std::string cmd(buf.data(), static_cast<std::size_t>(n));
-        std::string reply = "OK\n";
-        if (cmd.rfind("PING", 0) == 0) reply = "PONG\n";
-        else if (cmd.rfind("INFO", 0) == 0) reply = "AtomicGraph\n";
-        (void)sendBytes(fds[i].fd, reply.data(), reply.size());
-        ++handled;
+        if ((events & POLLIN) != 0 && client.reply.empty()) {
+            std::array<char, 256> buf{};
+            auto n = recvBytes(client.fd, buf.data(), buf.size());
+            if (n <= 0) {
+                if (n == 0 || !wouldBlock()) disconnect();
+                continue;
+            }
+            client.request.append(buf.data(), static_cast<std::size_t>(n));
+            for (auto newline = client.request.find('\n'); newline != std::string::npos;
+                 newline = client.request.find('\n')) {
+                if (newline != 0) {
+                    client.reply += makeReply(std::string_view(client.request).substr(0, newline), s, graph);
+                    ++handled;
+                }
+                client.request.erase(0, newline + 1);
+            }
+            if (!client.request.empty()) {
+                const bool partialDict = dictCommand.starts_with(client.request) || client.request.starts_with(dictCommand);
+                if (!partialDict || client.request.size() > dictCommand.size() + s.token.size() + 2) {
+                    client.reply += makeReply(client.request, s, nullptr);
+                    client.request.clear();
+                    ++handled;
+                }
+            }
+        }
+
+        if (!client.reply.empty()) {
+            constexpr std::size_t maxSend = 64 * 1024;
+            const auto remaining = client.reply.size() - client.sent;
+            auto n = sendBytes(client.fd, client.reply.data() + client.sent, std::min(remaining, maxSend));
+            if (n < 0) {
+                if (!wouldBlock()) disconnect();
+                continue;
+            }
+            client.sent += static_cast<std::size_t>(n);
+            if (client.sent == client.reply.size()) {
+                client.reply.clear();
+                client.sent = 0;
+            }
+        }
     }
 
-    for (auto fd : closed) {
-        closeSocket(fd);
-        std::erase(s.clients, fd);
-    }
+    std::erase_if(s.clients, [](const Client& client) { return client.fd == kInvalidSocket; });
     return handled;
 }
 }

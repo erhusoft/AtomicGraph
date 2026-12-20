@@ -1073,6 +1073,12 @@ typedef enum atg_description_format_t {
 atg_status_t atg_graph_copy_description(
     const atg_graph_t* graph, atg_description_format_t format, atg_string_t* out_str);
 
+/// Copies a graph description in native graph/dict v2 format.
+/// - Parameter include_values: If non-zero, includes stored values.
+/// - Parameter out_str: Receives a caller-owned UTF-8 string; release with `atg_string_free`.
+atg_status_t atg_graph_copy_dict_description(
+    const atg_graph_t* graph, int include_values, atg_string_t* out_str);
+
 /// Copies a text description including stored values, truncating each value to
 /// `truncation_limit` characters (0 = no limit).
 atg_status_t atg_graph_copy_description_ex(
@@ -1133,6 +1139,10 @@ atg_status_t atg_debug_server_copy_url(atg_string_t* out_url);
 /// - Parameter out_handled: Receives the number of handled requests.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_debug_server_poll(uint32_t timeout_ms, size_t* out_handled);
+/// Polls with `graph` available to requests of the form `GRAPH/DICT <token>\n`.
+/// The token comes from `atg_debug_server_copy_url`. The reply is one line of
+/// graph/dict v2 JSON with stored values omitted. The graph is borrowed for this call.
+atg_status_t atg_debug_server_poll_graph(const atg_graph_t* graph, uint32_t timeout_ms, size_t* out_handled);
 
 /* =========================================================================
  * Block 4 Functions (ABI 1.3): Cooperative Cancellation & Cached Attributes
