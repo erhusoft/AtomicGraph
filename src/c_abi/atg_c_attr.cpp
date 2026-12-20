@@ -263,6 +263,44 @@ atg_status_t atg_weak_get_value(
     return status;
 }
 
+atg_status_t atg_attr_get_owner_graph(const atg_graph_t* graph, atg_attr_id_t attr, uint64_t* out_graph_id) {
+    if (!graph || !out_graph_id) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.validate(toId(attr));
+        *out_graph_id = graph->graph.counter(atg::CounterQueryType::graphID);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_get_owner_subgraph(
+    const atg_graph_t* graph, atg_attr_id_t attr, atg_subgraph_id_t* out_subgraph) {
+    if (!graph || !out_subgraph) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        const auto id = toId(attr);
+        graph->graph.validate(id);
+        *out_subgraph = graph->graph.owner(id).raw();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_attr_get_info(const atg_graph_t* graph, atg_attr_id_t attr, atg_attr_info_t* out_info) {
+    if (!graph || !out_info) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        const auto id = toId(attr);
+        graph->graph.validate(id);
+        const auto reservation = graph->graph.reservation(id);
+        *out_info = atg_attr_info_t{
+            reservation.offset(), reservation.size, graph->graph.version(id), graph->graph.flags(id)};
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_attr_get_flags(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_flags) {
     if (!graph || !out_flags) return setError(ATG_ERR_INVALID_ARG, "null argument");
     try {

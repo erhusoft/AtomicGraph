@@ -4,7 +4,27 @@
 //  Created by erhusoft on 2026-12-13.
 
 #include "c_abi/atg_c_internal.h"
+#include <chrono>
 #include <cstring>
+
+void atg_graph::setDeadline(int64_t deadline_ns) {
+    if (deadline_ns == 0) {
+        graph.deadline_.reset();
+        return;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const auto time = Clock::time_point{
+        std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds{deadline_ns})};
+    // Reuse the scoped API's trace notifications, then keep the installed deadline.
+    const auto deadline = graph.withDeadline(time, [&] { return graph.deadline_; });
+    graph.deadline_ = deadline;
+}
+
+int64_t atg_graph::deadline() const {
+    if (!graph.deadline_) return 0;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(graph.deadline_->time_since_epoch()).count();
+}
 
 extern "C" {
 
@@ -262,6 +282,112 @@ atg_status_t atg_graph_set_update(atg_graph_t* graph, atg_update_token_t token) 
     tok.evaluating = toId(token.evaluating);
     graph->graph.setUpdate(tok);
     return ATG_OK;
+}
+
+atg_status_t atg_graph_set_deadline(atg_graph_t* graph, int64_t deadline_ns) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->setDeadline(deadline_ns);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_get_deadline(const atg_graph_t* graph, int64_t* out_ns) {
+    if (!graph || !out_ns) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_ns = graph->deadline();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_has_deadline_passed(atg_graph_t* graph, bool* out_passed) {
+    if (!graph || !out_passed) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_passed = graph->graph.hasDeadlinePassed();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_cancel_update_if_needed(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.cancelUpdateIfNeeded();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_modified) {
+    if (!graph || !out_modified) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_modified = graph->graph.currentWasModified();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_without_update(atg_graph_t* graph, atg_callback_fn cb, void* user_ctx) {
+    if (!graph || !cb) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.withoutUpdate([&] { cb(user_ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_with_main_thread_handler(
+    atg_graph_t* graph, atg_main_thread_handler_fn handler, atg_callback_fn body, void* user_ctx) {
+    if (!graph || !handler || !body) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        graph->graph.withMainThreadHandler(
+            [&](const std::function<void()>& run) {
+                struct Continuation {
+                    const std::function<void()>& run;
+                    std::exception_ptr error;
+                    bool invoked = false;
+                } continuation{run, {}, false};
+                handler([](void* raw) {
+                    auto& continuation = *static_cast<Continuation*>(raw);
+                    if (std::exchange(continuation.invoked, true)) return;
+                    try {
+                        continuation.run();
+                    } catch (...) {
+                        continuation.error = std::current_exception();
+                    }
+                }, &continuation, user_ctx);
+                if (continuation.error) std::rethrow_exception(continuation.error);
+            },
+            [&] { body(user_ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_breadth_first_search(
+    atg_graph_t* graph, atg_attr_id_t start, uint32_t options, atg_attr_predicate_fn cb,
+    void* user_ctx, bool* out_found) {
+    static_assert(static_cast<uint32_t>(ATG_SEARCH_INPUTS) == atg::searchInputs);
+    static_assert(static_cast<uint32_t>(ATG_SEARCH_OUTPUTS) == atg::searchOutputs);
+    static_assert(static_cast<uint32_t>(ATG_SEARCH_GRAPH_CONTEXTS) == atg::traverseGraphContexts);
+    if (!graph || !cb || !out_found) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_found = graph->graph.breadthFirstSearch(toId(start), options, [&](atg::Id attr) {
+            return cb(attr.raw(), user_ctx);
+        });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
 }
 
 } // extern "C"

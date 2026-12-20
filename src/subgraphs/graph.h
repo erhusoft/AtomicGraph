@@ -17,6 +17,8 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+struct atg_graph;
+
 namespace atg {
 /// Selectors for ``Graph::counter`` and ``GraphContext::counter``.
 enum class CounterQueryType {
@@ -69,6 +71,7 @@ enum GraphSearchOptions : std::uint32_t {
 /// Rules suspend on reads via C++20 coroutines (`co_await c.read(attr)`) over an explicit
 /// evaluation stack, enabling arbitrary chain depth without system-stack recursion.
 class Graph {
+    friend struct ::atg_graph;
     friend class Context;
     friend class GraphContext;
     friend class SubgraphLease;

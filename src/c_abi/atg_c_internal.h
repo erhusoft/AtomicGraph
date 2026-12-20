@@ -270,6 +270,9 @@ struct atg_graph {
     std::unordered_set<std::uint64_t> readOnlyAttrs;
     atg::Graph graph;
 
+    void setDeadline(int64_t deadline_ns);
+    int64_t deadline() const;
+
     std::shared_ptr<atg_c_abi::TypeRecord> findType(atg_type_id_t tid) const noexcept {
         if (tid == ATG_TYPE_NIL || tid > types.size()) return nullptr;
         return types[tid - 1];

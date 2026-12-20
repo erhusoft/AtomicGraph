@@ -723,7 +723,59 @@ atg_status_t atg_graph_clear_update(atg_graph_t* graph, atg_update_token_t* out_
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_set_update(atg_graph_t* graph, atg_update_token_t token);
 
+/// Sets a cooperative deadline in nanoseconds since the steady clock epoch.
+/// Pass zero to clear the deadline.
+atg_status_t atg_graph_set_deadline(atg_graph_t* graph, int64_t deadline_ns);
+/// Gets the deadline in nanoseconds since the steady clock epoch, or zero when cleared.
+atg_status_t atg_graph_get_deadline(const atg_graph_t* graph, int64_t* out_ns);
+/// Checks whether an active cooperative deadline has passed.
+atg_status_t atg_graph_has_deadline_passed(atg_graph_t* graph, bool* out_passed);
+/// Cancels the current update if its deadline has passed. Requires an active update.
+atg_status_t atg_graph_cancel_update_if_needed(atg_graph_t* graph);
+/// Checks whether the current attribute's rule body was modified.
+atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_modified);
+/// Runs a callback with the active update temporarily suspended.
+atg_status_t atg_graph_without_update(atg_graph_t* graph, atg_callback_fn cb, void* user_ctx);
+
+/// Intercepts a dirty update. Call `run(run_ctx)` once before returning.
+/// The continuation and its context are valid only during the handler invocation.
+typedef void (*atg_main_thread_handler_fn)(atg_callback_fn run, void* run_ctx, void* user_ctx);
+/// Runs `body` with a handler intercepting top-level dirty updates.
+/// Both callbacks receive `user_ctx` and are scoped to this call.
+atg_status_t atg_graph_with_main_thread_handler(
+    atg_graph_t* graph, atg_main_thread_handler_fn handler, atg_callback_fn body, void* user_ctx);
+
+/// Direction and scope bits for breadth-first traversal.
+typedef enum atg_graph_search_options_t {
+    ATG_SEARCH_INPUTS = 1u << 0,
+    ATG_SEARCH_OUTPUTS = 1u << 1,
+    ATG_SEARCH_GRAPH_CONTEXTS = 1u << 2
+} atg_graph_search_options_t;
+/// Return true to stop the search. The predicate must not mutate the graph or start another search.
+typedef bool (*atg_attr_predicate_fn)(atg_attr_id_t attr, void* user_ctx);
+/// Visits reachable attributes breadth-first, starting at `start` or its backing attribute.
+/// With zero options only the resolved start attribute is considered.
+atg_status_t atg_graph_breadth_first_search(
+    atg_graph_t* graph, atg_attr_id_t start, uint32_t options, atg_attr_predicate_fn cb,
+    void* user_ctx, bool* out_found);
+
 /* Attribute flags, state, invalidation & validation. */
+/// Gets the owning graph's stable identifier (the same as `ATG_COUNTER_GRAPH_ID`).
+atg_status_t atg_attr_get_owner_graph(const atg_graph_t* graph, atg_attr_id_t attr, uint64_t* out_graph_id);
+/// Gets the identifier of the subgraph that owns the attribute.
+atg_status_t atg_attr_get_owner_subgraph(
+    const atg_graph_t* graph, atg_attr_id_t attr, atg_subgraph_id_t* out_subgraph);
+
+/// Snapshot of the primary node/body reservation, version, and attribute flags.
+typedef struct atg_attr_info_t {
+    uint64_t reservation_offset;
+    size_t reservation_size;
+    uint64_t version;
+    uint8_t flags;
+} atg_attr_info_t;
+/// Gets an attribute's primary node/body reservation, current version, and flags.
+atg_status_t atg_attr_get_info(const atg_graph_t* graph, atg_attr_id_t attr, atg_attr_info_t* out_info);
+
 /// Gets an attribute's flag bits.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter attr: The attribute identifier.
