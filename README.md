@@ -269,8 +269,8 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations;
-the current suite contains 47 CTest targets (37 C++ suites, 8 C ABI tests and 2 nesting probes).
-The final output line in each configuration is `100% tests passed out of 47`.
+the current suite contains 48 CTest targets (38 C++ suites, 8 C ABI tests and 2 nesting probes).
+The final output line in each configuration is `100% tests passed out of 48`.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
 edge tracking, cache reuse, contexts, and indirect and offset attributes.
@@ -285,9 +285,9 @@ ignored by git.
 | File | Lines |
 |---|---:|
 | `.gitignore` | 12 |
-| `CMakeLists.txt` | 123 |
+| `CMakeLists.txt` | 124 |
 | `LICENSE` | 202 |
-| `README.md` | 442 |
+| `README.md` | 443 |
 | `bindings/swift/Package.swift` | 50 |
 | `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
 | `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
@@ -307,8 +307,8 @@ ignored by git.
 | `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 103 |
 | `include/atomicgraph/atg_c.h` | 1185 |
 | `src/attributes/any_attribute.h` | 111 |
-| `src/attributes/attribute.h` | 146 |
-| `src/attributes/edges.cpp` | 103 |
+| `src/attributes/attribute.h` | 157 |
+| `src/attributes/edges.cpp` | 121 |
 | `src/attributes/node.h` | 117 |
 | `src/c_abi/atg_c_attr.cpp` | 425 |
 | `src/c_abi/atg_c_eval.cpp` | 284 |
@@ -324,7 +324,7 @@ ignored by git.
 | `src/debug/server.cpp` | 228 |
 | `src/debug/server.h` | 37 |
 | `src/debug/verify.cpp` | 118 |
-| `src/evaluation/update.cpp` | 390 |
+| `src/evaluation/update.cpp` | 394 |
 | `src/identity/id.h` | 49 |
 | `src/invalidation/invalidate.cpp` | 209 |
 | `src/invalidation/values.cpp` | 40 |
@@ -335,14 +335,14 @@ ignored by git.
 | `src/pages/pool.h` | 125 |
 | `src/pages/zone.h` | 127 |
 | `src/rules/combinators.h` | 86 |
-| `src/rules/context.h` | 130 |
-| `src/rules/task.h` | 73 |
+| `src/rules/context.h` | 140 |
+| `src/rules/task.h` | 74 |
 | `src/storage/node_table.h` | 117 |
 | `src/subgraphs/context.cpp` | 63 |
 | `src/subgraphs/context.h` | 79 |
 | `src/subgraphs/flags.cpp` | 47 |
-| `src/subgraphs/graph.cpp` | 400 |
-| `src/subgraphs/graph.h` | 835 |
+| `src/subgraphs/graph.cpp` | 403 |
+| `src/subgraphs/graph.h` | 847 |
 | `src/subgraphs/scope.h` | 63 |
 | `src/subgraphs/subgraph.cpp` | 164 |
 | `src/subgraphs/subgraph.h` | 57 |
@@ -367,7 +367,7 @@ ignored by git.
 | `tests/concurrent_graphs.cpp` | 29 |
 | `tests/contexts_scopes_combinators.cpp` | 240 |
 | `tests/counters_state_handles.cpp` | 216 |
-| `tests/cross_context_invalidation.cpp` | 217 |
+| `tests/cross_context_invalidation.cpp` | 273 |
 | `tests/dependencies.cpp` | 173 |
 | `tests/dirty_walk_stop.cpp` | 69 |
 | `tests/disconnect_order.cpp` | 68 |
@@ -387,6 +387,7 @@ ignored by git.
 | `tests/invalidation_order.cpp` | 56 |
 | `tests/late_reader.cpp` | 38 |
 | `tests/lifecycle.cpp` | 170 |
+| `tests/main_ref_sync.cpp` | 193 |
 | `tests/native_nesting_probe.cpp` | 72 |
 | `tests/native_trace_table.cpp` | 410 |
 | `tests/offsets.cpp` | 116 |
@@ -421,7 +422,7 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **47/47 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **48/48 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
 - **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the suite at that time; the 9 newer targets and the current Swift adapter have not been run on Windows) and **10/10 Swift tests**.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.
