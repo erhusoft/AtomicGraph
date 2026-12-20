@@ -134,10 +134,14 @@ atg_status_t atg_eval_read(
     try {
         auto id = toId(attr);
         if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
+        bool nestedCancelled = false;
         if (g->graph.isDirty(id) || !g->graph.hasValue(id)) {
-            g->graph.withoutUpdate([&] { g->graph.prefetchValue(id); });
+            g->graph.withoutUpdate([&] { nestedCancelled = g->graph.prefetchValueChecked(id); });
         }
         g->graph.recordDynamicRead(ctx->selfId, id);
+        if (nestedCancelled && g->graph.isUpdating()) {
+            g->graph.cancelUpdate();
+        }
         const auto& stored = g->graph.stored(atg::Attribute<CValue>{id});
         type->copyInit(out_value, stored.ptr);
         return ATG_OK;

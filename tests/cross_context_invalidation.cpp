@@ -211,6 +211,35 @@ int main() {
         CHECK(g.value(r) == 2 && runs == 4);
         g.set(dep, 17);
         CHECK(g.value(r) == 2 && runs == 4);
+
+        // addInput on an ALREADY-EXISTING edge while the reader is dirty marks that edge
+        // changed so the reader re-evaluates even if the invalidated producer returns the same value.
+        auto sameIn = g.input<int>(g.root(), 1);
+        auto sameRule = g.rule<int>(g.root(), [sameIn](atg::Context& c) -> atg::RuleTask {
+            (void)(co_await c.read(sameIn));
+            co_return 2;
+        });
+        auto existingDep = g.input<int>(g.root(), 4);
+        int readerRuns = 0;
+        auto reader = g.rule<int>(g.root(), [sameRule, existingDep, &readerRuns](atg::Context& c) -> atg::RuleTask {
+            ++readerRuns;
+            int x = co_await c.read(sameRule);
+            int y = co_await c.read(existingDep);
+            co_return x + y + 1;
+        });
+        CHECK(g.value(reader) == 7 && readerRuns == 1);
+        // While clean, addInput on existing edge does not mark dirty or force re-eval.
+        g.addInput(reader.id, existingDep.id, false);
+        CHECK(!g.isDirty(reader.id) && g.value(reader) == 7 && readerRuns == 1);
+        g.invalidateValue(sameRule.id);
+        CHECK(g.value(sameRule) == 2);
+        CHECK(g.value(reader) == 7 && readerRuns == 1);
+        // While dirty, addInput on existing edge marks the edge changed -> forces re-eval.
+        g.invalidateValue(sameRule.id);
+        CHECK(g.isDirty(reader.id));
+        g.addInput(reader.id, existingDep.id, false);
+        CHECK(g.value(sameRule) == 2);
+        CHECK(g.value(reader) == 7 && readerRuns == 2);
     }
 
     // 5. Mutable indirect over cross-context offset chain (matches Apple AG 15.8.3):

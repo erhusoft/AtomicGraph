@@ -36,6 +36,37 @@ static void add_in_rule_eval(atg_eval_ctx_t* ctx, void* raw) {
     CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
 }
 
+typedef struct cancel_chain_ctx_t {
+    atg_attr_id_t src;
+    atg_type_id_t type;
+    int32_t runs;
+    bool saw_cancelled;
+} cancel_chain_ctx_t;
+
+static void cabi_cancel_leaf_eval(atg_eval_ctx_t* ctx, void* raw) {
+    cancel_chain_ctx_t* c = (cancel_chain_ctx_t*)raw;
+    c->runs++;
+    int32_t v = 0;
+    CHECK(atg_eval_read(ctx, c->src, c->type, &v) == ATG_OK);
+    if (v == 7 && c->runs > 1) {
+        CHECK(atg_eval_cancel_update(ctx) == ATG_OK);
+        CHECK(atg_eval_was_cancelled(ctx, &c->saw_cancelled) == ATG_OK);
+        return;
+    }
+    int32_t out = v + 10;
+    CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
+}
+
+static void cabi_cancel_pass_eval(atg_eval_ctx_t* ctx, void* raw) {
+    cancel_chain_ctx_t* c = (cancel_chain_ctx_t*)raw;
+    c->runs++;
+    int32_t v = 0;
+    CHECK(atg_eval_read(ctx, c->src, c->type, &v) == ATG_OK);
+    CHECK(atg_eval_was_cancelled(ctx, &c->saw_cancelled) == ATG_OK);
+    int32_t out = v * 3;
+    CHECK(atg_eval_set_output(ctx, &out) == ATG_OK);
+}
+
 int main(void) {
     atg_graph_t* g = NULL;
     CHECK(atg_graph_create(&g) == ATG_OK);
@@ -126,6 +157,60 @@ int main(void) {
     dep_val = 102;
     CHECK(atg_attr_set_value(g, dep, i32_type, &dep_val, NULL) == ATG_OK);
     CHECK(atg_attr_get_value(g, rule_id, i32_type, &out_val) == ATG_OK && rctx.runs == 2);
+
+    /* 6. C ABI 3-deep cancellation propagation through nested atg_eval_read (CANCEL 2076). */
+    int32_t csrc_val = 5;
+    atg_attr_id_t csrc = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_input(g, root, i32_type, ATG_COMPARE_BITWISE, &csrc_val, &csrc) == ATG_OK);
+    cancel_chain_ctx_t cctx = { .src = csrc, .type = i32_type, .runs = 0, .saw_cancelled = false };
+    atg_rule_desc_t cdesc = {
+        .struct_size = sizeof(atg_rule_desc_t),
+        .value_type = i32_type,
+        .compare_mode = ATG_COMPARE_BITWISE,
+        .eval = cabi_cancel_leaf_eval,
+        .rule_ctx = &cctx
+    };
+    atg_attr_id_t cleaf = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_rule(g, root, &cdesc, &cleaf) == ATG_OK);
+
+    cancel_chain_ctx_t mctx = { .src = cleaf, .type = i32_type, .runs = 0, .saw_cancelled = false };
+    atg_rule_desc_t mdesc = {
+        .struct_size = sizeof(atg_rule_desc_t),
+        .value_type = i32_type,
+        .compare_mode = ATG_COMPARE_BITWISE,
+        .eval = cabi_cancel_pass_eval,
+        .rule_ctx = &mctx
+    };
+    atg_attr_id_t cmid = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_rule(g, root, &mdesc, &cmid) == ATG_OK);
+
+    cancel_chain_ctx_t octx = { .src = cmid, .type = i32_type, .runs = 0, .saw_cancelled = false };
+    atg_rule_desc_t odesc = {
+        .struct_size = sizeof(atg_rule_desc_t),
+        .value_type = i32_type,
+        .compare_mode = ATG_COMPARE_BITWISE,
+        .eval = cabi_cancel_pass_eval,
+        .rule_ctx = &octx
+    };
+    atg_attr_id_t couter = ATG_ATTR_NIL;
+    CHECK(atg_attr_create_rule(g, root, &odesc, &couter) == ATG_OK);
+
+    int32_t cv = 0;
+    CHECK(atg_attr_get_value(g, cleaf, i32_type, &cv) == ATG_OK && cv == 15 && cctx.runs == 1);
+    csrc_val = 7;
+    CHECK(atg_attr_set_value(g, csrc, i32_type, &csrc_val, NULL) == ATG_OK);
+    CHECK(atg_attr_get_value(g, couter, i32_type, &cv) == ATG_OK && cv == 135);
+    CHECK(cctx.runs == 2 && mctx.runs == 1 && octx.runs == 1);
+    CHECK(cctx.saw_cancelled && mctx.saw_cancelled && octx.saw_cancelled);
+    bool o_dirty = false;
+    CHECK(atg_attr_is_dirty(g, couter, &o_dirty) == ATG_OK && o_dirty);
+
+    csrc_val = 3;
+    CHECK(atg_attr_set_value(g, csrc, i32_type, &csrc_val, NULL) == ATG_OK);
+    CHECK(atg_attr_get_value(g, cleaf, i32_type, &cv) == ATG_OK && cv == 13);
+    CHECK(atg_attr_get_value(g, cmid, i32_type, &cv) == ATG_OK && cv == 39);
+    CHECK(atg_attr_get_value(g, couter, i32_type, &cv) == ATG_OK && cv == 117);
+    CHECK(cctx.runs == 3 && mctx.runs == 2 && octx.runs == 2);
 
     atg_graph_destroy(g);
     g = NULL;

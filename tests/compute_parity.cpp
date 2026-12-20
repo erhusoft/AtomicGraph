@@ -558,8 +558,10 @@ int main() {
         // happens in an indirect's dependency during the reader's prefetch (native).
         auto source = g.input<int>(sg, 42);
         auto indirect = g.indirect<int>(sg, source);
+        auto depTrigger = g.input<int>(sg, 0);
         bool cancel = false;
-        auto dependency = g.rule<int>(sg, [&](atg::Context&) -> atg::RuleTask {
+        auto dependency = g.rule<int>(sg, [&](atg::Context& c) -> atg::RuleTask {
+            (void)(co_await c.read(depTrigger));
             if (cancel) g.cancelUpdate();
             co_return 0;
         });
@@ -574,7 +576,7 @@ int main() {
                 changed.push_back(event.changed);
         });
         g.set(source, 50);
-        g.invalidateValue(dependency.id);
+        g.set(depTrigger, 1);
         cancel = true;
         g.prefetchValue(reader.id); // Aborted by the cancelled dependency update.
         CHECK(g.value(reader) == 43); // The previous value is preserved.

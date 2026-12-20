@@ -145,6 +145,7 @@ void Graph::propagate(Id id) {
 void Graph::update(Id target) {
     node(target);
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    lastUpdateCancelled_ = false;
     if (!node(target).dirty && !node(target).pendingView) return;
     if (mainThreadHandler_) {
         auto handler = std::move(mainThreadHandler_);
@@ -227,7 +228,10 @@ void Graph::update(Id target) {
         nodes_.setInStack(id.index(), false);
         stack.pop_back();
     };
-    cancelActive_ = [&] { for (auto& f : stack) f.cancelled = true; };
+    cancelActive_ = [&] {
+        lastUpdateCancelled_ = true;
+        for (auto& f : stack) f.cancelled = true;
+    };
     currentCancelled_ = [&] { return stack.back().cancelled; };
     push(target);
     while (!stack.empty()) {
@@ -255,7 +259,7 @@ void Graph::update(Id target) {
                 n.pendingView = false; pop(); continue;
             }
             if (f.cancelled) {
-                n.dirty = true; n.force = true; n.cancelledUpdate = true;
+                n.dirty = true; n.force = false; n.cancelledUpdate = true;
                 if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, false);
                 pop(); continue;
             }
@@ -373,19 +377,20 @@ void Graph::update(Id target) {
                 bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
                     && (node(e.source).cancelledUpdate || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
-                // A dirty source preserves its existing changed bit; it does not force a change.
-                if (!srcDirty) {
+                // A cancelled update preserves input edges' changed/seen state so a real input change
+                // still re-runs on the next read while clearing n.force (AGValueStatePending).
+                if (!f.cancelled && !srcDirty) {
                     e.changed = false;
                     if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
                 }
-                e.seen = node(e.source).version;
+                if (!f.cancelled) e.seen = node(e.source).version;
             }
         }
         std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
         bool wasDirty = n.dirty;
         if (nodeTracked(f.id.index()) && wasDirty != (f.cancelled || anySourceStillDirty))
             std::fprintf(stderr, "[node %u] dirty->%d by frame-complete\n", f.id.index(), (int)(f.cancelled || anySourceStillDirty));
-        n.dirty = f.cancelled || anySourceStillDirty; n.force = f.cancelled; n.bodyModified = false;
+        n.dirty = f.cancelled || anySourceStillDirty; n.force = false; n.bodyModified = false;
         n.cancelledUpdate = f.cancelled;
         if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
         pop();

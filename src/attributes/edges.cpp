@@ -77,6 +77,11 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
             auto& e = n.inputs[found];
             e.read |= read; e.always |= always; e.prefetches |= prefetches;
             if (keepOnce) e.keepForNextRun = true;
+            if (externalAdd && n.dirty) {
+                e.changed = true;
+                if (traceTable_ && traceTable_->nodeSetEdgePending)
+                    traceTable_->nodeSetEdgePending(consumer, source, true);
+            }
             return found;
         }
     }

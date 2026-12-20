@@ -91,6 +91,7 @@ class Graph {
     bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
     std::function<void()> cancelActive_;
     std::function<bool()> currentCancelled_;
+    bool lastUpdateCancelled_ = false;
     unsigned deferring_ = 0;
     Id recycling_, evaluating_, outsideRunNode_;
     std::vector<Id> pendingInvalidations_;
@@ -498,12 +499,26 @@ public:
         struct Guard {
             bool& updating;
             Id& evaluating;
+            std::function<void()>& cancelActive;
+            std::function<bool()>& currentCancelled;
+            bool& lastUpdateCancelled;
             bool prevUpdating;
             Id prevEvaluating;
-            ~Guard() { updating = prevUpdating; evaluating = prevEvaluating; }
-        } guard{updating_, evaluating_, updating_, evaluating_};
+            std::function<void()> prevCancelActive;
+            std::function<bool()> prevCurrentCancelled;
+            bool prevLastUpdateCancelled;
+            ~Guard() {
+                updating = prevUpdating;
+                evaluating = prevEvaluating;
+                cancelActive = std::move(prevCancelActive);
+                currentCancelled = std::move(prevCurrentCancelled);
+                lastUpdateCancelled = prevLastUpdateCancelled;
+            }
+        } guard{updating_, evaluating_, cancelActive_, currentCancelled_, lastUpdateCancelled_,
+                updating_, evaluating_, std::move(cancelActive_), std::move(currentCancelled_), lastUpdateCancelled_};
         updating_ = false;
         evaluating_ = {};
+        lastUpdateCancelled_ = false;
         return std::forward<F>(fn)();
     }
     /// Runs `body` with cooperative `deadline` in effect, restoring the previous deadline on exit.
@@ -553,6 +568,12 @@ public:
     }
     /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
     void prefetchValue(Id id);
+    /// Prefetches `id` and reports whether that update pass was cancelled.
+    bool prefetchValueChecked(Id id) {
+        lastUpdateCancelled_ = false;
+        prefetchValue(id);
+        return lastUpdateCancelled_;
+    }
     /// Drains pending context update callbacks if `id` is rule-backed and then prefetches `id`.
     void prepareExternalRead(Id id);
     /// Advances the invalidation-notification epoch on an external read (`AGGraphGetValue`).

@@ -272,8 +272,10 @@ int main() {
         auto sg = g.makeSubgraph(g.root());
         auto source = g.input<int>(sg, 42);
         auto indirect = g.indirect<int>(sg, source);
-        bool cancel = true;
-        auto dependency = g.rule<int>(sg, [&](Context&) -> RuleTask {
+        auto depTrigger = g.input<int>(sg, 0);
+        bool cancel = false;
+        auto dependency = g.rule<int>(sg, [&](Context& c) -> RuleTask {
+            (void)(co_await c.read(depTrigger));
             if (cancel) g.cancelUpdate();
             co_return 0;
         });
@@ -284,7 +286,7 @@ int main() {
         CHECK(g.value(reader) == 43);
         rec.clear();
         g.set(source, 50);
-        g.invalidateValue(dependency.id);
+        g.set(depTrigger, 1);
         cancel = true;
         g.prefetchValue(reader.id); // Aborted: the reader's update ends unchanged.
         CHECK(g.value(reader) == 43);
