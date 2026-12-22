@@ -106,6 +106,8 @@ struct Node {
     bool requiresMainThread = false, mainThreadDirty = false, mainRef = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
     bool hasOffsetReaders = false;
+    /// Set once a reader records this node without prefetching it, so propagation can skip those edges otherwise.
+    bool hasUnprefetchedReaders = false;
     /// Sticky bit set when this node records an input (or indirect source) from another graph context.
     bool hasCrossContextInput = false;
     /// Whether the last update was cancelled while retaining its provisional value.

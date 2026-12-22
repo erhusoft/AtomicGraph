@@ -99,6 +99,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
         if (n.inputRuns.size() > kMaxInputRuns) { settleInputs(n); index = findInput(n, source); }
     }
     s.hasOffsetReaders |= n.kind == NodeKind::offset;
+    s.hasUnprefetchedReaders |= !prefetches;
     if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::addEdge, consumer, source);
     if (traceTable_ && traceTable_->nodeAddEdge) {
         std::uint8_t options = 0;

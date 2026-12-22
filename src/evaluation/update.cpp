@@ -47,6 +47,8 @@ void Graph::propagate(Id id) {
     ++invalidationNotifyEpoch_;
     auto epoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
+        // Looking for the edge of each reader costs as much as all its inputs.
+        if (!node(src).hasUnprefetchedReaders) return;
         for (auto out : node(src).outputs) {
             if (!contains(out)) continue;
             for (auto& e : nodes_.at(out.index()).inputs) {

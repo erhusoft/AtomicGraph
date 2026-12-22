@@ -1,5 +1,6 @@
 #include "rules/context.h"
 #include "tests/check.h"
+#include <vector>
 // Tests dependency registration, read options, and version propagation.
 int main() {
     atg::Graph g;
@@ -168,6 +169,33 @@ int main() {
         });
         graph.set(source, 1);
         CHECK((dirtied == std::vector<atg::Id>{b.id, a.id, childA.id, childB.id}));
+    }
+    // A reader that does not prefetch an input runs again whenever that input was invalidated, even if its value ends up
+    // the same; one that prefetches it does not. Wide readers keep each edge apart from the others.
+    for (const bool prefetches : {false, true}) {
+        atg::Graph graph;
+        auto root = graph.root();
+        auto source = graph.input<int>(root, 1);
+        std::vector<atg::Attribute<int>> others;
+        for (int i = 0; i < 40; ++i) others.push_back(graph.input<int>(root, i));
+        auto sign = graph.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+            co_return (co_await c.read(source)) > 0 ? 1 : -1;
+        });
+        CHECK(graph.value(sign) == 1);
+        int runs = 0;
+        auto reader = graph.rule<int>(root, [&](atg::Context& c) -> atg::RuleTask {
+            ++runs;
+            graph.recordDynamicRead(c.attribute(), sign.id, prefetches);
+            for (auto other : others) (void)co_await c.read(other);
+            co_return runs;
+        });
+        CHECK(graph.value(reader) == 1);
+        for (int i = 2; i < 5; ++i) {
+            graph.set(source, i);
+            CHECK(graph.value(sign) == 1);
+            CHECK(graph.value(reader) == (prefetches ? 1 : i));
+        }
+        graph.verify();
     }
 
 }
