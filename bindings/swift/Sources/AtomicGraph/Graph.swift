@@ -88,27 +88,32 @@ private struct WeakGraph {
 ///
 /// When that graph is a released `Graph(shared:)` view, the link resolves to another live graph that shares its
 /// storage. Handles compare and hash by the original graph's identity, which stays valid after it is released.
+///
+/// Handles are copied all the time, and copying a weak reference is slow: all those of a graph share an object that
+/// has them.
 struct GraphLink {
-    private weak var object: Graph?
-    private weak var store: GraphStore?
-    let identity: ObjectIdentifier
-
-    init(_ graph: Graph) {
-        object = graph
-        store = graph.store
-        identity = ObjectIdentifier(graph)
+    final class Target {
+        fileprivate(set) weak var object: Graph?
+        fileprivate weak var store: GraphStore?
     }
 
+    private let target: Target
+
+    init(_ graph: Graph) {
+        target = graph.linkTarget
+    }
+
+    var identity: ObjectIdentifier { ObjectIdentifier(target) }
+
     /// The linked graph or another live graph sharing its storage, or `nil` once all of them were released.
-    var graphIfAlive: Graph? { object ?? store?.anyLiveGraph }
+    var graphIfAlive: Graph? { target.object ?? target.store?.anyLiveGraph }
 
     /// The linked graph; using a handle after every graph sharing its storage was released stops the program.
     var graph: Graph {
-        if let object { return object }
-        guard let fallback = store?.anyLiveGraph else {
+        guard let graph = graphIfAlive else {
             preconditionFailure("AtomicGraph: handle used after its Graph was released")
         }
-        return fallback
+        return graph
     }
 }
 
@@ -119,6 +124,8 @@ struct GraphLink {
 public final class Graph {
     let store: GraphStore
     private let sharedParent: Graph?
+    /// What the handles to this graph point at.
+    let linkTarget = GraphLink.Target()
     var ruleBoxes: [atg_attr_id_t: WeakRuleBox] = [:]
 
     var handle: OpaquePointer { store.handle }
@@ -129,6 +136,8 @@ public final class Graph {
     public init() {
         self.store = GraphStore()
         self.sharedParent = nil
+        linkTarget.object = self
+        linkTarget.store = store
         store.register(self)
     }
 
@@ -137,6 +146,8 @@ public final class Graph {
     public init(shared: Graph) {
         self.sharedParent = shared
         self.store = shared.store
+        linkTarget.object = self
+        linkTarget.store = store
         store.register(self)
     }
 

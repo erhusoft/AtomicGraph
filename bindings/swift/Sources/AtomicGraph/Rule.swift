@@ -6,9 +6,30 @@
 import CAtomicGraph
 import Foundation
 
-final class ActiveEvalContext {
-    private static let threadKey = "SwiftAttributeGraph.ActiveEvalContext"
+/// The address of the running evaluation of each thread. Every read of an attribute looks at it.
+private enum ThreadSlot {
+    #if canImport(Darwin) || canImport(Glibc)
+    private static let key: pthread_key_t = {
+        var key = pthread_key_t()
+        guard pthread_key_create(&key, nil) == 0 else { preconditionFailure("AtomicGraph: no thread keys left") }
+        return key
+    }()
 
+    static var object: UnsafeMutableRawPointer? {
+        get { pthread_getspecific(key) }
+        set { pthread_setspecific(key, newValue) }
+    }
+    #else
+    private static let key = "AtomicGraph.ActiveEvalContext"
+
+    static var object: UnsafeMutableRawPointer? {
+        get { (Thread.current.threadDictionary[key] as? UInt).flatMap(UnsafeMutableRawPointer.init(bitPattern:)) }
+        set { Thread.current.threadDictionary[key] = newValue.map { UInt(bitPattern: $0) } }
+    }
+    #endif
+}
+
+final class ActiveEvalContext {
     /// The graph being evaluated. Not retained: Foundation may autorelease this context after the thread-local
     /// lookup, and the graph is always alive while one of its rules runs.
     unowned let graph: Graph
@@ -26,36 +47,34 @@ final class ActiveEvalContext {
     }
 
     static var current: ActiveEvalContext? {
-        Thread.current.threadDictionary[threadKey] as? ActiveEvalContext
+        ThreadSlot.object.map { Unmanaged<ActiveEvalContext>.fromOpaque($0).takeUnretainedValue() }
     }
 
     static func clearCurrent() {
-        Thread.current.threadDictionary.removeObject(forKey: threadKey)
+        ThreadSlot.object = nil
     }
 
+    /// - Parameter ctx: A context that `with` still keeps.
     static func restoreCurrent(_ ctx: ActiveEvalContext) {
-        Thread.current.threadDictionary[threadKey] = ctx
+        ThreadSlot.object = Unmanaged.passUnretained(ctx).toOpaque()
     }
 
     static func with<R>(graph: Graph, cCtx: OpaquePointer, _ body: () -> R) -> R {
-        let prev = Thread.current.threadDictionary[threadKey]
-        Thread.current.threadDictionary[threadKey] = ActiveEvalContext(graph: graph, cCtx: cCtx)
-        defer {
-            if let prev {
-                Thread.current.threadDictionary[threadKey] = prev
-            } else {
-                Thread.current.threadDictionary.removeObject(forKey: threadKey)
-            }
-        }
-        return body()
+        // The slot does not keep the contexts: each is kept here for as long as it is in it.
+        let prev = ThreadSlot.object
+        let context = ActiveEvalContext(graph: graph, cCtx: cCtx)
+        ThreadSlot.object = Unmanaged.passUnretained(context).toOpaque()
+        defer { ThreadSlot.object = prev }
+        return withExtendedLifetime(context, body)
     }
 
     func read<T>(_ attr: Attribute<T>) -> T {
         let tid = graph.typeID(for: T.self)
-        let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
-        defer { buf.deallocate() }
-        atgCheck(atg_eval_read(cCtx, attr.id, tid, buf))
-        return buf.move()
+        return withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { buffer in
+            let value = buffer.baseAddress!
+            atgCheck(atg_eval_read(cCtx, attr.id, tid, value))
+            return value.move()
+        }
     }
 }
 

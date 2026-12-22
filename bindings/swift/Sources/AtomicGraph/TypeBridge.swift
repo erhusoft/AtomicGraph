@@ -64,9 +64,9 @@ final class TypeRegistry {
             guard let ptr, let rawCtx else { return }
             Unmanaged<TypeBox>.fromOpaque(rawCtx).takeUnretainedValue().destroy(ptr)
         }
-        let equal: atg_equal_fn? = (T.self is any Equatable.Type) ? { lhs, rhs, rawCtx in
+        let equal: atg_equal_fn? = !isPOD || T.self is any Equatable.Type ? { lhs, rhs, rawCtx in
             guard let lhs, let rhs, let rawCtx else { return false }
-            return Unmanaged<TypeBox>.fromOpaque(rawCtx).takeUnretainedValue().isEqual!(lhs, rhs)
+            return Unmanaged<TypeBox>.fromOpaque(rawCtx).takeUnretainedValue().isEqual(lhs, rhs)
         } : nil
 
         var desc = atg_type_desc_t(
@@ -96,7 +96,7 @@ final class TypeRegistry {
 private final class TypeBox {
     let copyInit: (UnsafeMutableRawPointer, UnsafeRawPointer) -> Void
     let destroy: (UnsafeMutableRawPointer) -> Void
-    let isEqual: ((UnsafeRawPointer, UnsafeRawPointer) -> Bool)?
+    let isEqual: (UnsafeRawPointer, UnsafeRawPointer) -> Bool
     init<T>(_ type: T.Type) {
         self.copyInit = { dst, src in
             dst.initializeMemory(as: T.self, from: src.assumingMemoryBound(to: T.self), count: 1)
@@ -112,7 +112,7 @@ private final class TypeBox {
                 return _openExistential(eqType, do: cmp)
             }
         } else {
-            self.isEqual = nil
+            self.isEqual = { ContentEquality.areEqual(T.self, $0, $1) }
         }
     }
 }

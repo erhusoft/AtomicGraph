@@ -62,10 +62,11 @@ public struct Attribute<Value>: Hashable {
             }
             let graph = self.graph
             let tid = graph.typeID(for: Value.self)
-            let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
-            defer { buf.deallocate() }
-            atgCheck(atg_attr_get_value(graph.handle, id, tid, buf))
-            return buf.move()
+            return withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
+                let value = buffer.baseAddress!
+                atgCheck(atg_attr_get_value(graph.handle, id, tid, value))
+                return value.move()
+            }
         }
         nonmutating set {
             _ = write(newValue)
