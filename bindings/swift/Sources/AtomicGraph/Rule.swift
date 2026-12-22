@@ -261,7 +261,32 @@ private final class ResumableRuleBox<R: ResumableRule> {
 
 private final class AnyRuleThunk {
     let run: (OpaquePointer) -> Void
-    init(_ run: @escaping (OpaquePointer) -> Void) { self.run = run }
+    private let box: AnyObject
+    private weak var graph: Graph?
+    private var id: atg_attr_id_t?
+
+    init(box: AnyObject, _ run: @escaping (OpaquePointer) -> Void) {
+        self.box = box
+        self.run = run
+    }
+
+    /// Makes the rule reachable as that of attribute `id`, for as long as the node lives.
+    func register(_ id: atg_attr_id_t, in graph: Graph) {
+        self.id = id
+        self.graph = graph
+        graph.ruleBoxes[id] = WeakRuleBox(box: box)
+    }
+
+    /// The graph releases it when the node dies. The rule goes with it: the graph only knew of it.
+    deinit {
+        guard let id, let graph, graph.ruleBoxes[id]?.box === box else { return }
+        graph.ruleBoxes[id] = nil
+    }
+}
+
+/// The rule of a living attribute, which its node keeps alive.
+struct WeakRuleBox {
+    weak var box: AnyObject?
 }
 
 private final class AnyResumableThunk {
@@ -288,7 +313,7 @@ extension Graph {
         let sg = Subgraph.current ?? rootSubgraph
         let tid = typeID(for: R.Value.self)
         let ruleBox = MutableRuleBox(rule)
-        let thunk = AnyRuleThunk { [weak self] cCtx in
+        let thunk = AnyRuleThunk(box: ruleBox) { [weak self] cCtx in
             guard let self else { return }
             let out = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
                 ruleBox.rule.value
@@ -315,7 +340,7 @@ extension Graph {
         )
         var outId: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, sg.id, &desc, &outId))
-        ruleBoxes[outId] = ruleBox
+        thunk.register(outId, in: self)
         return Attribute(graph: self, id: outId)
     }
 

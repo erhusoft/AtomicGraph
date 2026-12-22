@@ -119,7 +119,7 @@ struct GraphLink {
 public final class Graph {
     let store: GraphStore
     private let sharedParent: Graph?
-    var ruleBoxes: [atg_attr_id_t: AnyObject] = [:]
+    var ruleBoxes: [atg_attr_id_t: WeakRuleBox] = [:]
 
     var handle: OpaquePointer { store.handle }
     var types: TypeRegistry { store.types }

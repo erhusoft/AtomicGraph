@@ -1,4 +1,4 @@
-import AtomicGraph
+@testable import AtomicGraph
 import Testing
 
 @Suite("Swift adapter graph lifetime")
@@ -20,6 +20,28 @@ struct GraphLifetimeTests {
             #expect(doubled.value == 6)
         }
         #expect(released == nil)
+    }
+
+    private final class Witness {}
+
+    private struct Witnessed: Rule {
+        let witness: Witness
+        var value: Int { 1 }
+    }
+
+    @Test func aRuleGoesWithItsSubgraphAndNotWithTheGraph() {
+        let graph = Graph()
+        weak var released: Witness?
+        do {
+            let witness = Witness()
+            released = witness
+            let subgraph = Subgraph(graph: graph)
+            let attribute = subgraph.apply { Attribute(Witnessed(witness: witness)) }
+            #expect(attribute.value == 1)
+            subgraph.invalidate()
+        }
+        #expect(released == nil)
+        #expect(graph.ruleBoxes.isEmpty)
     }
 
     @Test func releasingTheLastOwnerReleasesASharedGraphAndItsParent() {
