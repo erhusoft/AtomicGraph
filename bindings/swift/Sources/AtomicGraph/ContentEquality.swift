@@ -35,8 +35,16 @@ enum ContentEquality {
     }
 
     private static func areEqual(_ shape: ContentShape, _ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer) -> Bool {
+        if memcmp(lhs, rhs, shape.size) == 0 { return true }
+        switch shape.kind {
+        case .bytes: return false
+        case .equatable(let isEqual): return isEqual(lhs, rhs)
+        default: break
+        }
         // Values nest as deep as the views do, so they wait here and not in the native stack.
-        var pending = [(shape, lhs, rhs)]
+        var pending: [(ContentShape, UnsafeRawPointer, UnsafeRawPointer)] = []
+        pending.reserveCapacity(24)
+        pending.append((shape, lhs, rhs))
         // Copies taken out of existentials and enums, alive while they are looked at.
         var copies: [AnyObject] = []
 
@@ -75,6 +83,19 @@ enum ContentEquality {
                 for index in 0..<count {
                     pending.append((element, first + index * stride, second + index * stride))
                 }
+            case .cases(let cases):
+                let (first, second) = (cases.tag(of: lhs), cases.tag(of: rhs))
+                guard first == second else { return false }
+                // One without a value is all in its tag.
+                guard first < cases.payloads.count else { continue }
+                if cases.payloads.count == 1 {
+                    // The only value of an enum is where the enum is.
+                    pending.append((cases.payloads[0], lhs, rhs))
+                } else {
+                    let payload = Payloads(cases, lhs, rhs)
+                    copies.append(payload)
+                    pending.append((cases.payloads[first], payload.lhs, payload.rhs))
+                }
             case .existential(let load):
                 guard add(load(lhs), load(rhs)) else { return false }
             case .payload(let load):
@@ -82,7 +103,7 @@ enum ContentEquality {
                       let second = Mirror(reflecting: load(rhs)).children.first,
                       first.label == second.label, add(first.value, second.value) else { return false }
             case .content(let load):
-                guard let first = load(lhs).comparedContent, let second = load(rhs).comparedContent else { continue }
+                guard let first = load(lhs), let second = load(rhs) else { continue }
                 guard add(first, second) else { return false }
             case .closure:
                 guard lhs.load(as: UInt.self) == rhs.load(as: UInt.self) else { return false }
@@ -117,6 +138,87 @@ enum ContentEquality {
     }
 }
 
+/// The values inside of two enums, whose place may keep part of the tag. They are not owned: the enums keep them.
+private final class Payloads {
+    let lhs: UnsafeRawPointer
+    let rhs: UnsafeRawPointer
+
+    init(_ cases: EnumCases, _ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer) {
+        let stride = max(1, cases.stride)
+        let values = UnsafeMutableRawPointer.allocate(byteCount: 2 * stride, alignment: cases.alignment)
+        values.copyMemory(from: lhs, byteCount: cases.size)
+        (values + stride).copyMemory(from: rhs, byteCount: cases.size)
+        cases.project(values)
+        cases.project(values + stride)
+        self.lhs = UnsafeRawPointer(values)
+        self.rhs = UnsafeRawPointer(values + stride)
+    }
+
+    deinit { UnsafeMutableRawPointer(mutating: lhs).deallocate() }
+}
+
+/// The cases of an enum, as the runtime describes them. `Mirror` finds the same, and copies the value and looks for its
+/// type by name each time.
+private struct EnumCases {
+    /// How the value of each case is compared, for those that have one: their tags come first.
+    let payloads: [ContentShape]
+    let size: Int
+    let stride: Int
+    let alignment: Int
+    private let type: UnsafeRawPointer
+    private let getTag: @convention(c) (UnsafeRawPointer, UnsafeRawPointer) -> UInt32
+    private let projectValue: @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer) -> Void
+
+    func tag(of value: UnsafeRawPointer) -> Int { Int(getTag(value, type)) }
+
+    /// Leaves in the place of an enum the value of its case.
+    func project(_ value: UnsafeMutableRawPointer) { projectValue(value, type) }
+
+    /// `nil` for the enums that cannot be described this way.
+    init?<T>(_: T.Type) {
+        #if canImport(Darwin) && !arch(arm64e)
+        let word = MemoryLayout<UInt>.size
+        type = unsafeBitCast(T.self as Any.Type, to: UnsafeRawPointer.self)
+        size = MemoryLayout<T>.size
+        stride = MemoryLayout<T>.stride
+        alignment = MemoryLayout<T>.alignment
+        // The witnesses of the type, before its metadata: eight functions, the size, the stride and the flags, and then
+        // those of an enum.
+        guard let witnesses = type.load(fromByteOffset: -word, as: UnsafeRawPointer?.self) else { return nil }
+        let isNotBitwiseTakable: UInt32 = 0x0010_0000, hasEnumWitnesses: UInt32 = 0x0020_0000
+        let flags = witnesses.load(fromByteOffset: 10 * word, as: UInt32.self)
+        guard flags & isNotBitwiseTakable == 0, flags & hasEnumWitnesses != 0,
+              let getTag = witnesses.load(fromByteOffset: 11 * word, as: UnsafeRawPointer?.self),
+              let project = witnesses.load(fromByteOffset: 12 * word, as: UnsafeRawPointer?.self),
+              // A type keeps its description after its kind, and then its generic arguments.
+              let description = type.load(fromByteOffset: word, as: UnsafeRawPointer?.self) else { return nil }
+        self.getTag = unsafeBitCast(getTag, to: (@convention(c) (UnsafeRawPointer, UnsafeRawPointer) -> UInt32).self)
+        projectValue = unsafeBitCast(
+            project, to: (@convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer) -> Void).self)
+        let count = Int(description.load(fromByteOffset: 20, as: UInt32.self) & 0xFF_FFFF)
+        let toFields = Int(description.load(fromByteOffset: 16, as: Int32.self))
+        guard toFields != 0 else { return nil }
+        let fields = description + 16 + toFields
+        guard Int(fields.load(fromByteOffset: 12, as: UInt32.self)) >= count else { return nil }
+        var payloads: [ContentShape] = []
+        for index in 0..<count {
+            let record = fields + 16 + 12 * index
+            let toName = Int(record.load(fromByteOffset: 4, as: Int32.self))
+            let isIndirect = record.load(as: UInt32.self) & 1 != 0
+            guard !isIndirect, toName != 0 else { return nil }
+            let name = record + 4 + toName
+            guard let payload = _getTypeByMangledNameInContext(
+                name.assumingMemoryBound(to: UInt8.self), UInt(MangledName.length(of: name)),
+                genericContext: description, genericArguments: type + 2 * word) else { return nil }
+            payloads.append(.of(payload))
+        }
+        self.payloads = payloads
+        #else
+        return nil
+        #endif
+    }
+}
+
 /// How the values of a type are compared.
 private final class ContentShape: @unchecked Sendable {
     struct Field {
@@ -135,9 +237,11 @@ private final class ContentShape: @unchecked Sendable {
         case array((UnsafeRawPointer, UnsafeRawPointer)
             -> (ContentShape, stride: Int, count: Int, UnsafeRawPointer, UnsafeRawPointer)?)
         case existential((UnsafeRawPointer) -> Any)
+        case cases(EnumCases)
         /// An enum, looked into by reflection.
         case payload((UnsafeRawPointer) -> Any)
-        case content((UnsafeRawPointer) -> any ComparedByContent)
+        /// What an object holds. `nil` while it holds nothing.
+        case content((UnsafeRawPointer) -> Any?)
         case closure
     }
 
@@ -187,17 +291,23 @@ private final class ContentShape: @unchecked Sendable {
                       shape: field.isStrong ? of(field.type) : ContentShape(size: MemoryLayout<UInt>.size, kind: .bytes))
             })
         case .enumeration:
+            if let cases = EnumCases(type) { return .cases(cases) }
             return .payload { $0.assumingMemoryBound(to: T.self).pointee }
         case .existential, .extendedExistential:
             // One that only takes objects may hold one compared by its content.
             return .existential { $0.assumingMemoryBound(to: T.self).pointee }
         case .function:
             return MemoryLayout<T>.size == 2 * MemoryLayout<UInt>.size ? .closure : .bytes
-        case .objectType where type is any ComparedByContent.Type:
-            return .content { $0.assumingMemoryBound(to: T.self).pointee as! any ComparedByContent }
+        case .objectType:
+            guard let object = type as? any ComparedByContent.Type else { return .bytes }
+            return content(of: object)
         default:
             return .bytes
         }
+    }
+
+    private static func content<C: ComparedByContent>(of _: C.Type) -> Kind {
+        .content { $0.assumingMemoryBound(to: C.self).pointee.comparedContent }
     }
 
     private static func equality<E: Equatable>(of _: E.Type) -> Kind {
@@ -371,7 +481,7 @@ private enum ClosureCaptures {
 
     /// How a capture with a type of this mangled name is compared, and its alignment.
     private static func capture(_ name: UnsafeRawPointer) -> (shape: ContentShape, alignment: Int)? {
-        let length = length(ofName: name)
+        let length = MangledName.length(of: name)
         let characters = name.assumingMemoryBound(to: UInt8.self)
         if let type = _getTypeByMangledNameInContext(
             characters, UInt(length), genericContext: nil, genericArguments: nil) {
@@ -388,8 +498,12 @@ private enum ClosureCaptures {
         return (.closure, MemoryLayout<UInt>.alignment)
     }
 
-    /// The bytes of a mangled name, where some characters are followed by an address.
-    private static func length(ofName name: UnsafeRawPointer) -> Int {
+}
+
+/// The name the compiler gives to a type.
+private enum MangledName {
+    /// Its bytes: some characters are followed by an address.
+    static func length(of name: UnsafeRawPointer) -> Int {
         var end = 0
         while true {
             switch name.load(fromByteOffset: end, as: UInt8.self) {

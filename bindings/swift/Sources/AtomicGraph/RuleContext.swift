@@ -40,31 +40,27 @@ public struct RuleContext<Value> {
     /// Gets or sets the rule output; a setter inside evaluation writes through the active C context.
     public var value: Value {
         get {
-            if let active = ActiveEvalContext.current {
-                if active.hasPendingOutput, let pending = active.pendingOutput as? Value {
-                    return pending
-                }
-                if attribute.id == active.selfId, let cCtx {
-                    let tid = graph.typeID(for: Value.self)
-                    let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
-                    var hasVal = false
-                    atgCheck(atg_eval_get_previous(cCtx, tid, buf, &hasVal))
-                    if hasVal {
-                        let val = buf.move()
-                        buf.deallocate()
-                        return val
+            if let active = ActiveEvalContext.current, let cCtx = cCtx ?? (attribute.id == active.selfId ? active.cCtx : nil) {
+                let tid = graph.typeID(for: Value.self)
+                let known: Value? = withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
+                    let value = buffer.baseAddress!
+                    var hasValue = false
+                    if active.hasPendingOutput {
+                        atgCheck(atg_eval_get_output(cCtx, tid, value, &hasValue))
                     }
-                    buf.deallocate()
+                    if !hasValue, attribute.id == active.selfId {
+                        atgCheck(atg_eval_get_previous(cCtx, tid, value, &hasValue))
+                    }
+                    return hasValue ? value.move() : nil
                 }
+                if let known { return known }
             }
             return attribute.value
         }
         nonmutating set {
-            if let active = ActiveEvalContext.current {
-                active.pendingOutput = newValue
-                active.hasPendingOutput = true
-            }
-            if let cCtx {
+            let active = ActiveEvalContext.current
+            if let cCtx = cCtx ?? (attribute.id == active?.selfId ? active?.cCtx : nil) {
+                active?.hasPendingOutput = true
                 withUnsafePointer(to: newValue) { ptr in
                     atgCheck(atg_eval_set_output(cCtx, ptr))
                 }

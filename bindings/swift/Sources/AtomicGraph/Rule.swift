@@ -33,17 +33,21 @@ final class ActiveEvalContext {
     /// The graph being evaluated. Not retained: Foundation may autorelease this context after the thread-local
     /// lookup, and the graph is always alive while one of its rules runs.
     unowned let graph: Graph
-    let cCtx: OpaquePointer
-    let selfId: atg_attr_id_t
-    var pendingOutput: Any?
-    var hasPendingOutput: Bool = false
+    private(set) var cCtx: OpaquePointer
+    private(set) var selfId: atg_attr_id_t = 0
+    /// Whether the rule has given its output to the C context.
+    var hasPendingOutput = false
 
     init(graph: Graph, cCtx: OpaquePointer) {
         self.graph = graph
         self.cCtx = cCtx
-        var id: atg_attr_id_t = 0
-        atgCheck(atg_eval_self(cCtx, &id))
-        self.selfId = id
+        begin(cCtx)
+    }
+
+    private func begin(_ cCtx: OpaquePointer) {
+        self.cCtx = cCtx
+        hasPendingOutput = false
+        atgCheck(atg_eval_self(cCtx, &selfId))
     }
 
     static var current: ActiveEvalContext? {
@@ -62,13 +66,43 @@ final class ActiveEvalContext {
     static func with<R>(graph: Graph, cCtx: OpaquePointer, _ body: () -> R) -> R {
         // The slot does not keep the contexts: each is kept here for as long as it is in it.
         let prev = ThreadSlot.object
-        let context = ActiveEvalContext(graph: graph, cCtx: cCtx)
+        // One for each rule under way is enough: a graph evaluates in one thread at a time.
+        var context: ActiveEvalContext
+        if let spare = graph.spareContexts.popLast() {
+            context = spare
+            context.begin(cCtx)
+        } else {
+            context = ActiveEvalContext(graph: graph, cCtx: cCtx)
+        }
         ThreadSlot.object = Unmanaged.passUnretained(context).toOpaque()
-        defer { ThreadSlot.object = prev }
+        defer {
+            ThreadSlot.object = prev
+            if isKnownUniquelyReferenced(&context) { graph.spareContexts.append(context) }
+        }
         return withExtendedLifetime(context, body)
     }
 
+    /// Whether an attribute is of another storage, which this rule can read but not depend on. The identifiers say it.
+    @inline(__always) private func isForeign(_ id: atg_attr_id_t) -> Bool {
+        (id ^ selfId) & 0xFFFF_0000_0000 != 0
+    }
+
+    private func readForeign<T>(_ attr: Attribute<T>) -> T {
+        let token = Graph.clearUpdate()
+        defer { Graph.setUpdate(token) }
+        return attr.value
+    }
+
+    /// Reads a part of the value of an attribute without copying the rest of it.
+    func borrow<T, Part>(_ attr: Attribute<T>, _ body: (UnsafePointer<T>) -> Part) -> Part {
+        if isForeign(attr.id) { return withUnsafePointer(to: readForeign(attr), body) }
+        var value: UnsafeRawPointer?
+        atgCheck(atg_eval_borrow(cCtx, attr.id, graph.typeID(for: T.self), &value))
+        return body(value!.assumingMemoryBound(to: T.self))
+    }
+
     func read<T>(_ attr: Attribute<T>) -> T {
+        if isForeign(attr.id) { return readForeign(attr) }
         let tid = graph.typeID(for: T.self)
         return withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { buffer in
             let value = buffer.baseAddress!
@@ -125,6 +159,8 @@ private final class MutableRuleBox<R: Rule>: MutableRuleBoxProtocol {
 
 /// Gives body mutation access to the stateful rule held by its `Rule` adapter.
 private protocol StatefulRuleUnwrapping: AnyObject {
+    /// Runs the rule, which gives its output to the C context by itself.
+    func update()
     func mutateWrapped<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void)
 }
 
@@ -141,10 +177,9 @@ private final class StatefulRuleWrapper<R: StatefulRule>: Rule, StatefulRuleUnwr
     init(rule: R) {
         self.rule = rule
     }
-    var value: R.Value {
-        rule.updateValue()
-        return rule.value
-    }
+    func update() { rule.updateValue() }
+    /// What there was before, for a rule that gave nothing.
+    var value: R.Value { rule.value }
 }
 
 extension StatefulRule {
@@ -332,13 +367,19 @@ extension Graph {
         let sg = Subgraph.current ?? rootSubgraph
         let tid = typeID(for: R.Value.self)
         let ruleBox = MutableRuleBox(rule)
+        let stateful = rule as? StatefulRuleUnwrapping
         let thunk = AnyRuleThunk(box: ruleBox) { [weak self] cCtx in
             guard let self else { return }
-            let out = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
-                ruleBox.rule.value
-            }
-            withUnsafePointer(to: out) { ptr in
-                atgCheck(atg_eval_set_output(cCtx, ptr))
+            ActiveEvalContext.with(graph: self, cCtx: cCtx) {
+                if let stateful {
+                    stateful.update()
+                    if ActiveEvalContext.current?.hasPendingOutput == true { return }
+                }
+                withUnsafeTemporaryAllocation(of: R.Value.self, capacity: 1) { buffer in
+                    let out = buffer.baseAddress!
+                    out.initialize(to: ruleBox.rule.value)
+                    atgCheck(atg_eval_move_output(cCtx, out))
+                }
             }
         }
         let box = Unmanaged.passRetained(thunk).toOpaque()

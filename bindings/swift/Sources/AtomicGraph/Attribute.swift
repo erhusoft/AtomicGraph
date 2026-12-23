@@ -150,8 +150,21 @@ public struct Attribute<Value>: Hashable {
 private struct KeyPathRule<Root, Value>: Rule {
     let source: Attribute<Root>
     let keyPath: KeyPath<Root, Value>
+    /// Where a stored property is, which is faster to follow than its key path.
+    let offset: Int?
+
+    init(source: Attribute<Root>, keyPath: KeyPath<Root, Value>) {
+        self.source = source
+        self.keyPath = keyPath
+        self.offset = MemoryLayout<Root>.offset(of: keyPath)
+    }
+
     var value: Value {
-        source.value[keyPath: keyPath]
+        guard let active = ActiveEvalContext.current else { return source.value[keyPath: keyPath] }
+        guard let offset else { return source.value[keyPath: keyPath] }
+        return active.borrow(source) {
+            UnsafeRawPointer($0).advanced(by: offset).assumingMemoryBound(to: Value.self).pointee
+        }
     }
 }
 

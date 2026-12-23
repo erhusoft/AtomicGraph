@@ -107,6 +107,7 @@ atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, 
         rec->equal = desc->equal;
         rec->type_ctx = desc->type_ctx;
         rec->destroy_ctx = desc->destroy_ctx;
+        rec->move_init = desc->move_init;
         graph->types.push_back(std::move(rec));
         *out_type = static_cast<atg_type_id_t>(graph->types.size());
         return ATG_OK;

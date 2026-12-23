@@ -114,40 +114,73 @@ atg_status_t atg_attr_create_resumable_rule(
     }
 }
 
-atg_status_t atg_eval_read(
-    atg_eval_ctx_t* ctx,
-    atg_attr_id_t attr,
-    atg_type_id_t expected_type,
-    void* out_value) {
+namespace {
+/// Brings an attribute up to date and records that the rule of `ctx` read it.
+/// - Parameter out: Receives the stored value, which stays where it is until the graph is used again.
+atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
     if (!ctx || !ctx->owner) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
     auto* g = ctx->owner;
-    auto it = g->attrTypes.find(attr);
-    if (it == g->attrTypes.end() || !g->graph.contains(toId(attr)))
-        return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-    if (it->second != expected_type)
-        return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
-    auto type = g->findType(expected_type);
-    if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
-    if (type->size > 0 && !out_value)
-        return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    const auto id = toId(attr);
+    if (!g->graph.contains(id)) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
     try {
-        auto id = toId(attr);
+        const atg::Attribute<CValue> attribute{id};
+        const bool hasValue = g->graph.hasValue(id);
+        // What is stored knows its type; only what has never been evaluated has to be looked up.
+        if (hasValue) {
+            const auto& type = g->graph.stored(attribute).type;
+            if (!type || type->id != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+        } else {
+            const auto it = g->attrTypes.find(attr);
+            if (it == g->attrTypes.end()) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
+            if (it->second != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+        }
         if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
         bool nestedCancelled = false;
-        if (g->graph.isDirty(id) || !g->graph.hasValue(id)) {
+        if (!hasValue || g->graph.isDirty(id)) {
             g->graph.withoutUpdate([&] { nestedCancelled = g->graph.prefetchValueChecked(id); });
         }
         g->graph.recordDynamicRead(ctx->selfId, id);
         if (nestedCancelled && g->graph.isUpdating()) {
             g->graph.cancelUpdate();
         }
-        const auto& stored = g->graph.stored(atg::Attribute<CValue>{id});
-        type->copyInit(out_value, stored.ptr);
+        *out = &g->graph.stored(attribute);
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
     }
+}
+} // namespace
+
+atg_status_t atg_eval_read(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    void* out_value) {
+    const CValue* stored = nullptr;
+    const auto status = readStored(ctx, attr, expected_type, &stored);
+    if (status != ATG_OK) return status;
+    if (stored->type->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    try {
+        stored->type->copyInit(out_value, stored->ptr);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_borrow(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    const void** out_value) {
+    if (!out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    const CValue* stored = nullptr;
+    const auto status = readStored(ctx, attr, expected_type, &stored);
+    if (status != ATG_OK) return status;
+    // A value without a size has no storage of its own.
+    *out_value = stored->ptr ? stored->ptr : stored->inlineBuffer;
+    return ATG_OK;
 }
 
 atg_status_t atg_eval_read_changed(
@@ -223,6 +256,37 @@ atg_status_t atg_eval_set_output(atg_eval_ctx_t* ctx, const void* value) {
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {
         ctx->output.emplace(ctx->outputType, ctx->outputMode, value);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_move_output(atg_eval_ctx_t* ctx, void* value) {
+    if (!ctx || !ctx->outputType) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    if (ctx->outputType->size > 0 && !value)
+        return setError(ATG_ERR_INVALID_ARG, "value is null");
+    try {
+        ctx->output.emplace(ctx->outputType, ctx->outputMode, value, CValue::Moving{});
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_get_output(
+    atg_eval_ctx_t* ctx,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value) {
+    if (!ctx || !ctx->outputType || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_has_value = false;
+    if (!ctx->output) return ATG_OK;
+    if (ctx->outputType->id != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+    if (ctx->outputType->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    try {
+        ctx->outputType->copyInit(out_value, ctx->output->ptr);
+        *out_has_value = true;
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

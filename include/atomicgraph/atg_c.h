@@ -119,6 +119,11 @@ enum {
 /// - Parameter src: The live source value to copy.
 /// - Parameter type_ctx: The context supplied by the type descriptor.
 typedef void (*atg_copy_init_fn)(void* dst, const void* src, void* type_ctx);
+/// Callback that constructs one value in uninitialized destination storage out of another one, which it ends.
+/// - Parameter dst: Destination storage aligned for the registered type.
+/// - Parameter src: The live source value; its storage holds nothing afterwards.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
+typedef void (*atg_move_init_fn)(void* dst, void* src, void* type_ctx);
 /// Callback that destroys one live value in place.
 /// - Parameter ptr: The live value to destroy, without freeing its storage.
 /// - Parameter type_ctx: The context supplied by the type descriptor.
@@ -145,6 +150,7 @@ typedef struct atg_type_desc_t {
     atg_equal_fn equal;               /* Language equality; engine handles byte comparison. */
     void* type_ctx;                   /* Opaque context owned by engine once registered. */
     atg_destroy_ctx_fn destroy_ctx;   /* Optional destructor for type_ctx. */
+    atg_move_init_fn move_init;       /* Optional; NULL copies and destroys instead. */
 } atg_type_desc_t;
 
 /* =========================================================================
@@ -374,6 +380,38 @@ atg_status_t atg_eval_poll(
 atg_status_t atg_eval_set_output(
     atg_eval_ctx_t* ctx,
     const void* value);
+
+/// Moves a rule output into the current evaluation.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter value: The value to take; when this succeeds its storage holds nothing, and must not be destroyed.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_move_output(
+    atg_eval_ctx_t* ctx,
+    void* value);
+
+/// Copies the output already given to the current evaluation, if any.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage; it is populated only when `out_has_value` is true.
+/// - Parameter out_has_value: Receives whether the rule has given an output in this evaluation.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_get_output(
+    atg_eval_ctx_t* ctx,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_has_value);
+
+/// Reads an attribute like `atg_eval_read`, without copying its value.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Receives the address of the stored value, valid until the graph is used again.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_borrow(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    const void** out_value);
 
 /// Gets the attribute currently being evaluated in `ctx`.
 /// - Parameter ctx: The evaluation context, valid only during its callback.

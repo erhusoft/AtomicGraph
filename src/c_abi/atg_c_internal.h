@@ -78,6 +78,7 @@ struct TypeRecord {
     atg_equal_fn equal = nullptr;
     void* type_ctx = nullptr;
     atg_destroy_ctx_fn destroy_ctx = nullptr;
+    atg_move_init_fn move_init = nullptr;
 
     ~TypeRecord() {
         if (destroy_ctx && type_ctx) destroy_ctx(type_ctx);
@@ -89,6 +90,17 @@ struct TypeRecord {
         if (size == 0) return;
         if (copy_init) copy_init(dst, src, type_ctx);
         else std::memcpy(dst, src, size);
+    }
+
+    /// Leaves nothing in `src`.
+    void moveInit(void* dst, void* src) const {
+        if (size == 0) return;
+        if (move_init) {
+            move_init(dst, src, type_ctx);
+        } else {
+            copyInit(dst, src);
+            destroyValue(src);
+        }
     }
 
     void destroyValue(void* ptr) const noexcept {
@@ -154,7 +166,23 @@ struct CValue {
         ptr = allocation;
     }
 
+    /// Takes the value of `source`, which holds nothing afterwards.
+    void moveFrom(void* source) {
+        if (!type || type->size == 0 || !source) return;
+        void* place = canStoreInline() ? inlineBuffer
+                                       : ::operator new(type->size, std::align_val_t{type->align});
+        type->moveInit(place, source);
+        ptr = place;
+    }
+
+    struct Moving {};
+
     CValue() = default;
+
+    CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, void* src, Moving)
+        : type(std::move(t)), mode(m) {
+        moveFrom(src);
+    }
 
     CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, const void* src)
         : type(std::move(t)), mode(m) {
@@ -165,13 +193,11 @@ struct CValue {
         copyFrom(other.ptr);
     }
 
-    CValue(CValue&& other) : type(other.type), mode(other.mode) {
+    CValue(CValue&& other) : type(std::move(other.type)), mode(other.mode) {
         if (other.isInline()) {
-            copyFrom(other.ptr);
-            other.reset();
-            other.type.reset();
+            moveFrom(other.ptr);
+            other.ptr = nullptr;
         } else {
-            type = std::move(other.type);
             ptr = std::exchange(other.ptr, nullptr);
         }
     }
@@ -187,13 +213,11 @@ struct CValue {
         if (this == &other) return *this;
         reset();
         mode = other.mode;
+        type = std::move(other.type);
         if (other.isInline()) {
-            type = other.type;
-            copyFrom(other.ptr);
-            other.reset();
-            other.type.reset();
+            moveFrom(other.ptr);
+            other.ptr = nullptr;
         } else {
-            type = std::move(other.type);
             ptr = std::exchange(other.ptr, nullptr);
         }
         return *this;

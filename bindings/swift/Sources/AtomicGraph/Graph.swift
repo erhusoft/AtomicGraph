@@ -127,6 +127,8 @@ public final class Graph {
     /// What the handles to this graph point at.
     let linkTarget = GraphLink.Target()
     var ruleBoxes: [atg_attr_id_t: WeakRuleBox] = [:]
+    /// Contexts of rules that ended, for the next ones.
+    var spareContexts: [ActiveEvalContext] = []
 
     var handle: OpaquePointer { store.handle }
     var types: TypeRegistry { store.types }

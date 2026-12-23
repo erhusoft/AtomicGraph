@@ -53,6 +53,44 @@ struct ContentEqualityTests {
         #expect(!areEqual(Choice.pair(1, text(1)), .pair(2, text(1))))
     }
 
+    private enum One<Content> { case value(Content), nothing, neither }
+    private enum Objects<Content> { case model(Model), other(Model), content(Content), action(() -> Void), empty }
+    private indirect enum Nested { case leaf(Label), node(Nested, Int) }
+
+    @Test func enumsAreComparedByTheirCaseAndValue() {
+        #expect(areEqual(One.value(label(1)), .value(label(1))))
+        #expect(!areEqual(One.value(label(1)), .value(label(2))))
+        #expect(!areEqual(One.value(label(1)), .nothing))
+        #expect(areEqual(One<Label>.nothing, .nothing))
+        #expect(!areEqual(One<Label>.nothing, .neither))
+
+        // The tag of this one is inside of the addresses of its objects.
+        let model = Model()
+        typealias Kind = Objects<[One<Label>]>
+        #expect(areEqual(Kind.model(model), .model(model)))
+        #expect(!areEqual(Kind.model(model), .other(model)))
+        #expect(!areEqual(Kind.model(model), .model(Model())))
+        #expect(areEqual(Kind.content([.value(label(1)), .nothing]), .content([.value(label(1)), .nothing])))
+        #expect(!areEqual(Kind.content([.value(label(1)), .nothing]), .content([.value(label(2)), .nothing])))
+        #expect(!areEqual(Kind.content([]), .empty))
+        func action(_ title: String) -> () -> Void { { _ = title.count } }
+        #expect(areEqual(Kind.action(action(text(1))), .action(action(text(1)))))
+        #expect(!areEqual(Kind.action(action(text(1))), .action(action(text(2)))))
+
+        #expect(areEqual(Nested.node(.leaf(label(1)), 1), .node(.leaf(label(1)), 1)))
+        #expect(!areEqual(Nested.node(.leaf(label(1)), 1), .node(.leaf(label(2)), 1)))
+
+        // Looking into them neither keeps the objects nor lets go of them.
+        weak var kept: Model?
+        do {
+            let object = Model()
+            kept = object
+            for _ in 0..<100 { _ = areEqual(Kind.model(object), .model(Model())) }
+            #expect(kept != nil)
+        }
+        #expect(kept == nil)
+    }
+
     @Test func existentialsAreComparedByTheirTypeAndValue() {
         #expect(areEqual(Circle(name: text(1)) as any Shape, Circle(name: text(1))))
         #expect(!areEqual(Circle(name: text(1)) as any Shape, Circle(name: text(2))))
