@@ -65,7 +65,7 @@ inline atg_status_t translateException(const std::exception& ex) noexcept {
 struct TypeRecord {
     atg_type_id_t id = ATG_TYPE_NIL;
     std::size_t size = 0;
-    std::size_t align = 1;
+    std::uint32_t align = 1;
     std::uint32_t flags = ATG_TYPE_FLAG_NONE;
     /// Set while the comparison layout is being built; the adapter clears it from another thread.
     std::atomic<bool> layoutPending{false};
@@ -135,7 +135,8 @@ struct TypeRecord {
 };
 
 struct CValue {
-    std::shared_ptr<TypeRecord> type;
+    /// Of the graph that has the value, which keeps its types until its values are gone.
+    const TypeRecord* type = nullptr;
     atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
     void* ptr = nullptr;
     alignas(std::max_align_t) std::byte inlineBuffer[32];
@@ -178,13 +179,11 @@ struct CValue {
 
     CValue() = default;
 
-    CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, void* src, Moving)
-        : type(std::move(t)), mode(m) {
+    CValue(const TypeRecord* t, atg_compare_mode_t m, void* src, Moving) : type(t), mode(m) {
         moveFrom(src);
     }
 
-    CValue(std::shared_ptr<TypeRecord> t, atg_compare_mode_t m, const void* src)
-        : type(std::move(t)), mode(m) {
+    CValue(const TypeRecord* t, atg_compare_mode_t m, const void* src) : type(t), mode(m) {
         copyFrom(src);
     }
 
@@ -192,7 +191,7 @@ struct CValue {
         copyFrom(other.ptr);
     }
 
-    CValue(CValue&& other) : type(std::move(other.type)), mode(other.mode) {
+    CValue(CValue&& other) : type(other.type), mode(other.mode) {
         if (other.isInline()) {
             moveFrom(other.ptr);
             other.ptr = nullptr;
@@ -212,7 +211,7 @@ struct CValue {
         if (this == &other) return *this;
         reset();
         mode = other.mode;
-        type = std::move(other.type);
+        type = other.type;
         if (other.isInline()) {
             moveFrom(other.ptr);
             other.ptr = nullptr;
@@ -318,7 +317,7 @@ using namespace atg_c_abi;
 
 struct atg_graph {
     // Declared before `graph` so TypeRecord lifetimes outlive all CValue instances in `graph`.
-    std::vector<std::shared_ptr<atg_c_abi::TypeRecord>> types;
+    std::vector<std::unique_ptr<atg_c_abi::TypeRecord>> types;
     // Type-erased owner of the installed native trace table context.
     std::shared_ptr<void> nativeTableHolder;
     atg_c_abi::AttributeTable attributes;
@@ -327,9 +326,9 @@ struct atg_graph {
     void setDeadline(int64_t deadline_ns);
     int64_t deadline() const;
 
-    std::shared_ptr<atg_c_abi::TypeRecord> findType(atg_type_id_t tid) const noexcept {
+    const atg_c_abi::TypeRecord* findType(atg_type_id_t tid) const noexcept {
         if (tid == ATG_TYPE_NIL || tid > types.size()) return nullptr;
-        return types[tid - 1];
+        return types[tid - 1].get();
     }
 };
 
@@ -341,9 +340,43 @@ struct atg_context {
 struct atg_eval_ctx {
     atg_graph_t* owner = nullptr;
     atg::Id selfId;
-    std::shared_ptr<atg_c_abi::TypeRecord> outputType;
+    const atg_c_abi::TypeRecord* outputType = nullptr;
     atg_compare_mode_t outputMode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
     std::optional<CValue> output;
     std::unordered_map<std::uint64_t, CValue> polled;
     bool isResumable = false;
 };
+
+namespace atg_c_abi {
+
+/// The rule of an attribute: the functions and the context it was made with, and the type of what it gives.
+struct RuleRecord : RuleCtxHolder {
+    atg_graph_t* graph = nullptr;
+    const TypeRecord* type = nullptr;
+    /// Runs the rule at once. Null in a rule that can wait for its inputs, which has `resume`.
+    atg_rule_eval_fn eval = nullptr;
+    atg_resumable_rule_fn resume = nullptr;
+    atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
+};
+
+/// What an attribute runs to update itself. It is small enough for the attribute to have it inside.
+struct RuleFunction {
+    std::shared_ptr<RuleRecord> record;
+
+    template<class Desc> RuleFunction(atg_graph_t* graph, const TypeRecord* type, const Desc& desc)
+        : record(std::make_shared<RuleRecord>()) {
+        record->ctx = desc.rule_ctx;
+        record->destroy = desc.destroy_ctx;
+        record->graph = graph;
+        record->type = type;
+        record->mode = desc.compare_mode;
+    }
+
+    atg::RuleTask operator()(atg::Context& context) const;
+};
+
+inline atg::Layout layout(const TypeRecord& type) noexcept {
+    return {type.size, type.align, false, type.isPOD()};
+}
+
+} // namespace atg_c_abi

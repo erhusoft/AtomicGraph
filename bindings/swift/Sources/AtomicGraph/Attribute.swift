@@ -123,9 +123,7 @@ public struct Attribute<Value>: Hashable {
     ///   - invalidating: Whether to invalidate the attribute after mutation.
     ///   - body: The mutation closure.
     public func mutateBody<Body>(as bodyType: Body.Type, invalidating: Bool, _ body: (inout Body) -> Void) {
-        if let box = graph.ruleBoxes[id]?.box as? MutableRuleBoxProtocol {
-            box.mutate(as: bodyType, body)
-        }
+        RuleRecord.of(id, in: graph)?.mutate(as: bodyType, body)
         if invalidating {
             invalidateValue()
         }

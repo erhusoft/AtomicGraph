@@ -73,7 +73,7 @@ private:
 static_assert(sizeof(OutputSlots) <= 32);
 class Context;
 /// Classification of a node in the graph.
-enum class NodeKind {
+enum class NodeKind : std::uint8_t {
     /// Standard input, external, or rule attribute.
     direct,
     /// Immutable byte-offset or slice projection over another attribute.
@@ -81,27 +81,33 @@ enum class NodeKind {
     /// Mutable indirect attribute forwarding reads to a redirectable source.
     indirect
 };
-/// Internal node storage record held inside ``NodeTable``.
-struct Node {
-    Id id, owner;
-    NodeKind kind = NodeKind::direct;
-    Id source, initialSource, dependency;
+/// What only an offset or an indirect attribute has.
+struct Projection {
+    /// Makes the value of the attribute from that of its source.
     std::function<std::any(const std::any&)> project;
-    std::any value, body, observed;
-    bool sticky = false, fullRange = false, needsInitialUpdate = false;
-    std::uint8_t flags = 0;
+    /// The last value seen through the attribute, read or not.
+    std::any observed;
+    Id initialSource, dependency;
+    bool sticky = false, fullRange = false;
+
+    explicit Projection(std::function<std::any(const std::any&)> project) : project(std::move(project)) {}
+};
+/// What few attributes have.
+struct NodeExtras {
+    std::any body;
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> observers;
+};
+/// Internal node storage record held inside ``NodeTable``.
+///
+/// A graph has one for each attribute, so what few attributes use is apart.
+struct Node {
+    Id id, owner, source;
+    std::uint64_t version = 0;
     std::uint64_t flagSequence = 0;
     std::type_index type{typeid(void)};
-    std::function<bool(const std::any&, const std::any&)> equal;
-    Block reservation, valueReservation, inputBlock, outputBlock;
-    std::size_t inputCapacity = 0, outputCapacity = 0;
-    /// Input edges in runs sorted by source address; ``inputRuns`` holds where each run after the first starts.
-    std::vector<InputEdge> inputs;
-    std::vector<std::uint32_t> inputRuns;
-    std::vector<Id> outputs;
-    // Consumers of this node or any of its immutable projections, in output-slot order.
-    OutputSlots terminalOutputs;
-    std::uint64_t version = 0;
+    NodeKind kind = NodeKind::direct;
+    std::uint8_t flags = 0;
+    bool needsInitialUpdate = false;
     bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
     bool requiresMainThread = false, mainThreadDirty = false, mainRef = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
@@ -112,8 +118,28 @@ struct Node {
     bool hasCrossContextInput = false;
     /// Whether the last update was cancelled while retaining its provisional value.
     bool cancelledUpdate = false;
-    Layout valueLayout;
+    std::any value;
     std::function<RuleTask(Context&)> evaluate;
-    std::vector<std::pair<std::uint64_t, std::function<void()>>> valueObservers;
+    std::function<bool(const std::any&, const std::any&)> equal;
+    /// Input edges in runs sorted by source address; ``inputRuns`` holds where each run after the first starts.
+    std::vector<InputEdge> inputs;
+    std::vector<std::uint32_t> inputRuns;
+    std::vector<Id> outputs;
+    // Consumers of this node or any of its immutable projections, in output-slot order.
+    OutputSlots terminalOutputs;
+    Block reservation, valueReservation, inputBlock, outputBlock;
+    std::uint32_t inputCapacity = 0, outputCapacity = 0;
+    Layout valueLayout;
+    /// Not null in an attribute that is not direct.
+    std::unique_ptr<Projection> projection;
+    std::unique_ptr<NodeExtras> extras;
+
+    /// What its projections see: the stored value, or the last one seen through a projection.
+    const std::any& seen() const { return kind == NodeKind::direct ? value : projection->observed; }
+    Id dependency() const { return projection ? projection->dependency : Id{}; }
+    NodeExtras& more() {
+        if (!extras) extras = std::make_unique<NodeExtras>();
+        return *extras;
+    }
 };
 }

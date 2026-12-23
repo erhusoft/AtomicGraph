@@ -832,6 +832,12 @@ atg_status_t atg_attr_set_flags(atg_graph_t* graph, atg_attr_id_t attr, uint8_t 
 /// - Parameter out_has_value: Receives whether a live value was copied.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_has_value(const atg_graph_t* graph, atg_attr_id_t attr, bool* out_has_value);
+/// Gets the context an attribute's rule was made with. The rule keeps it.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter out_ctx: Receives the context, or null for a dead attribute or one that is not a rule.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_get_rule_ctx(const atg_graph_t* graph, atg_attr_id_t attr, void** out_ctx);
 /// Gets the encoded value state of an attribute.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter attr: The attribute identifier.

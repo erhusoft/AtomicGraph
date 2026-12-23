@@ -24,6 +24,12 @@ void edgeGrowth(bool separate) {
         CHECK(g.reservation(nextSource.id).start == 192);
     }
 }
+// A graph has a node for each attribute, and a view a subgraph for each of its parts: what few use is kept apart.
+#if defined(_LIBCPP_VERSION) && UINTPTR_MAX == UINT64_MAX
+static_assert(sizeof(atg::Block) == 16);
+static_assert(sizeof(atg::Node) <= 304 + 2 * sizeof(std::function<void()>));
+static_assert(sizeof(atg::Subgraph) <= 288);
+#endif
 int main() {
     edgeGrowth(false); edgeGrowth(true);
     atg::Graph g;

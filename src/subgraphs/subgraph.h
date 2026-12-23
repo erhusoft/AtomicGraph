@@ -8,6 +8,7 @@
 #include "cache/node_cache.h"
 #include "pages/zone.h"
 #include "tree/tree.h"
+#include <memory>
 #include <optional>
 #include <vector>
 namespace atg {
@@ -30,8 +31,10 @@ struct Subgraph {
     std::uint8_t summary = 0, dirtyOwn = 0, dirtyDescendant = 0;
     /// Page reservation zone owned by this subgraph.
     Zone zone;
-    /// Per-subgraph attribute cache keyed by type and user key.
-    NodeCache cache;
+    /// Per-subgraph attribute cache keyed by type and user key, made for the first cached attribute.
+    std::unique_ptr<NodeCache> cache;
+    /// Marks an unreferenced cached attribute as available for recycling.
+    void park(Id node) { if (cache) cache->park(node); }
     /// Registered invalidation observers paired with their removable ``ObserverId``.
     std::vector<std::pair<ObserverId, std::function<void()>>> observers;
     /// `true` once the 24-byte observer vector slot has been reserved in ``zone``

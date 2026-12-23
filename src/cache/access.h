@@ -11,10 +11,11 @@ std::optional<Attribute<T>> Graph::cachedIfExists(Id owner, K key, std::type_ind
     if (!owner) owner = evaluating_ ? node(evaluating_).owner : root_;
     if (!isValid(owner)) throw std::invalid_argument("Invalid cache owner");
     auto& cache = subgraph(owner).cache;
-    auto entry = cache.lookup(CacheKey::make(type, std::move(key)));
+    if (!cache) return {};
+    auto entry = cache->lookup(CacheKey::make(type, std::move(key)));
     if (!entry || !contains(entry->node)) return {};
     auto id = entry->node;
-    if (!evaluating_ && node(id).outputs.empty()) cache.park(id);
+    if (!evaluating_ && node(id).outputs.empty()) cache->park(id);
     return Attribute<T>{id};
 }
 /// Returns a cached attribute or creates one, recycling an eligible parked node.
@@ -22,7 +23,9 @@ template<class T, class K, class F>
 Attribute<T> Graph::cached(Id owner, K key, F factory, std::type_index type) {
     if (!owner) owner = evaluating_ ? node(evaluating_).owner : root_;
     if (auto existing = cachedIfExists<T>(owner, key, type)) return *existing;
-    auto& sg = subgraph(owner); auto& cache = sg.cache;
+    auto& sg = subgraph(owner);
+    if (!sg.cache) sg.cache = std::make_unique<NodeCache>();
+    auto& cache = *sg.cache;
     if (!cache.reserved) { sg.zone.allocate(280, 8); cache.reserved = true; }
     if (cache.reservedTypes.insert(type).second) sg.zone.allocate(40, 8);
     auto reuse = cache.takeOldest(type);

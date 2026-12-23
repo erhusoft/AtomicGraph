@@ -12,12 +12,12 @@ void Graph::recordViewChanges(Id id) {
         auto next = stack.back(); stack.pop_back();
         auto& n = node(next);
         if (!contains(n.source)) continue;
-        auto& source = node(n.source);
-        auto& value = source.kind == NodeKind::direct ? source.value : source.observed;
+        auto& value = node(n.source).seen();
         if (!value.has_value()) continue;
-        auto projected = n.project(value);
-        n.sticky |= n.observed.has_value() && !n.equal(n.observed, projected);
-        n.observed = std::move(projected);
+        auto& projection = *n.projection;
+        auto projected = projection.project(value);
+        projection.sticky |= projection.observed.has_value() && !n.equal(projection.observed, projected);
+        projection.observed = std::move(projected);
         for (auto out : n.outputs) if (node(out).kind != NodeKind::direct) stack.push_back(out);
     }
 }

@@ -7,7 +7,7 @@
 #include <algorithm>
 namespace atg {
 void Graph::parkIfUnreferenced(Id id) {
-    if (contains(id) && node(id).outputs.empty()) subgraph(node(id).owner).cache.park(id);
+    if (contains(id) && node(id).outputs.empty()) subgraph(node(id).owner).park(id);
 }
 void Graph::removeAllInputs(Id id) {
     auto& n = node(id);
@@ -76,16 +76,17 @@ void Graph::disconnectNode(Id id) {
         if (other.owner != attribute.owner && other.kind != NodeKind::direct) {
             if (other.kind == NodeKind::offset) detachOffsetReaders(reader);
             bool isMutableIndirect = other.kind == NodeKind::indirect;
-            if (other.dependency == input) {
-                other.dependency = {};
+            auto& projection = *other.projection;
+            if (projection.dependency == input) {
+                projection.dependency = {};
                 if (isMutableIndirect) {
                     if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, reader, Id{});
                     if (traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(reader, Id{});
                 }
             }
             if (other.source == input) {
-                other.source = other.initialSource != input && contains(other.initialSource)
-                    && isValid(node(other.initialSource).owner) ? other.initialSource : Id{};
+                const auto initial = projection.initialSource;
+                other.source = initial != input && contains(initial) && isValid(node(initial).owner) ? initial : Id{};
                 if (isMutableIndirect) {
                     if (!traces_.empty()) emitTrace(TraceEventKind::setSource, reader, other.source);
                     if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(reader, other.source);
@@ -136,13 +137,14 @@ void Graph::destroyNode(Id id) {
     auto& n = node(id);
     auto& sg = subgraph(n.owner);
     bool wasIndirect = n.kind != NodeKind::direct;
-    sg.cache.remove(id); std::erase(sg.members, id);
+    if (sg.cache) sg.cache->remove(id);
+    std::erase(sg.members, id);
     nodes_.free(id.index()); --nodeCount_;
     if (wasIndirect && liveIndirectNodes_) --liveIndirectNodes_;
 }
 void Graph::collectCache(std::uint8_t maxAge) {
     if (updating_ || invalidating_ || deferring_) return;
-    for (auto& slot : subgraphs_) if (slot.object)
-        for (auto id : slot.object->cache.collect(maxAge)) freeNode(id);
+    for (auto& slot : subgraphs_) if (slot.object && slot.object->cache)
+        for (auto id : slot.object->cache->collect(maxAge)) freeNode(id);
 }
 }

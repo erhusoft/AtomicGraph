@@ -13,9 +13,10 @@ template<class T> Attribute<T> Graph::indirect(Id owner, Attribute<T> source) {
     auto id = createNode(owner, {}, {}, false, 40);
     ++liveIndirectNodes_; ++createdIndirectNodes_;
     auto& n = node(id); n.kind = NodeKind::indirect;
-    n.type = typeid(T); n.source = source.id; n.initialSource = source.id;
+    n.type = typeid(T); n.source = source.id;
     n.valueLayout = Layout::of<T>();
-    n.project = [](const std::any& value) { return value; };
+    n.projection = std::make_unique<Projection>([](const std::any& value) { return value; });
+    n.projection->initialSource = source.id;
     n.equal = original.equal; n.pendingView = true;
     rebuildView(id);
     if (traceTable_ && traceTable_->indirectNodeAdded) traceTable_->indirectNodeAdded(id);
@@ -35,12 +36,12 @@ Attribute<T> Graph::offset(Id owner, Attribute<S> source, std::size_t offset) {
     ++liveIndirectNodes_; ++createdIndirectNodes_;
     auto& n = node(id); n.kind = NodeKind::offset; n.source = source.id;
     n.type = typeid(T); n.valueLayout = Layout::of<T>(); n.pendingView = true;
-    n.project = [offset](const std::any& value) -> std::any {
+    n.projection = std::make_unique<Projection>([offset](const std::any& value) -> std::any {
         const auto& source = std::any_cast<const S&>(value);
         T field;
         std::memcpy(&field, reinterpret_cast<const std::byte*>(&source) + offset, sizeof(T));
         return field;
-    };
+    });
     n.equal = [](const std::any& a, const std::any& b) {
         return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
     };
@@ -57,8 +58,8 @@ Attribute<T> Graph::slice(Id owner, Attribute<T> source, std::size_t offset, std
     ++liveIndirectNodes_; ++createdIndirectNodes_;
     auto& n = node(result.id); n.kind = NodeKind::offset; n.source = source.id;
     n.type = typeid(T); n.valueLayout = Layout::of<T>(); n.pendingView = true;
-    n.fullRange = offset == 0 && size == sizeof(T);
-    n.project = [](const std::any& value) { return value; };
+    n.projection = std::make_unique<Projection>([](const std::any& value) { return value; });
+    n.projection->fullRange = offset == 0 && size == sizeof(T);
     node(result.id).equal = [offset, size](const std::any& a, const std::any& b) {
         auto first = reinterpret_cast<const std::byte*>(&std::any_cast<const T&>(a));
         auto second = reinterpret_cast<const std::byte*>(&std::any_cast<const T&>(b));

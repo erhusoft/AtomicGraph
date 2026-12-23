@@ -247,11 +247,14 @@ public:
     /// Returns the source attribute ID of an indirect or offset attribute.
     Id source(Id id) const { return node(id).source; }
     /// Returns the auxiliary producer dependency ID of a mutable indirect attribute.
-    Id dependency(Id id) const { return node(id).dependency; }
+    Id dependency(Id id) const { return node(id).dependency(); }
     /// Redirects a mutable indirect attribute to a new `source` attribute.
     void setSource(Id id, Id source);
     /// Resets a mutable indirect attribute back to its initial source.
-    void resetSource(Id id) { setSource(id, node(id).initialSource); }
+    void resetSource(Id id) {
+        const auto& projection = node(id).projection;
+        setSource(id, projection ? projection->initialSource : Id{});
+    }
     /// Sets or clears the auxiliary producer dependency of a mutable indirect attribute.
     void setDependency(Id id, Id dependency);
     /// Sets the 8-bit user flags on attribute `id` and updates subgraph flag summaries.
@@ -693,9 +696,15 @@ public:
         if (declared && !attribute.valueLayout.isPOD) attribute.mainRef = true;
     }
     /// Stores an opaque body object on attribute `id`.
-    void setBody(Id id, std::any body) { node(id).body = std::move(body); }
+    void setBody(Id id, std::any body) { node(id).more().body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
-    const std::any& body(Id id) const { return node(id).body; }
+    const std::any& body(Id id) const {
+        static const std::any none;
+        const auto& extras = node(id).extras;
+        return extras ? extras->body : none;
+    }
+    /// Returns the function of rule attribute `id` if it is an `F`, or null.
+    template<class F> const F* ruleFunction(Id id) const { return node(id).evaluate.template target<F>(); }
     /// Mutates the stored body of attribute `id`, optionally invalidating it, and emits a trace.
     void mutateBody(Id id, const std::function<void(std::any&)>& mutator, bool invalidating = true);
     /// Typed overload of ``mutateBody`` that mutates `std::any_cast<T&>(body)` in place.

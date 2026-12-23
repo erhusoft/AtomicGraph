@@ -6,6 +6,39 @@
 #include "c_abi/atg_c_internal.h"
 #include "rules/context.h"
 
+atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
+    atg_eval_ctx evaluation;
+    evaluation.owner = record->graph;
+    evaluation.selfId = context.attribute();
+    evaluation.outputType = record->type;
+    evaluation.outputMode = record->mode;
+    evaluation.isResumable = record->resume != nullptr;
+    if (record->eval) record->eval(&evaluation, record->ctx);
+    while (evaluation.isResumable) {
+        const atg_rule_step_t step = record->resume(&evaluation, record->ctx);
+        if (step.kind == ATG_RULE_STEP_FINISHED) break;
+        if (step.kind != ATG_RULE_STEP_NEEDS_INPUT || step.input == ATG_ATTR_NIL)
+            throw std::invalid_argument("Invalid resumable rule step");
+        auto value = co_await context.read(atg::Attribute<CValue>{toId(step.input)});
+        evaluation.polled.insert_or_assign(step.input, std::move(value));
+    }
+    if (evaluation.output.has_value()) co_return std::move(*evaluation.output);
+    co_return atg::keepValue;
+}
+
+namespace {
+atg_attr_id_t createRule(atg_graph_t* graph, atg_subgraph_id_t subgraph, RuleFunction rule, const void* initialValue) {
+    const auto type = rule.record->type;
+    const auto mode = rule.record->mode;
+    std::optional<CValue> initial;
+    if (initialValue) initial.emplace(type, mode, initialValue);
+    auto attribute = graph->graph.stateful<CValue>(
+        toId(subgraph), std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
+    graph->attributes.record(attribute.id.raw(), type->id, mode);
+    return attribute.id.raw();
+}
+}
+
 extern "C" {
 
 atg_status_t atg_attr_create_rule(
@@ -20,36 +53,9 @@ atg_status_t atg_attr_create_rule(
     auto type = graph->findType(desc->value_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown value_type");
     try {
-        auto holder = std::make_shared<RuleCtxHolder>();
-        holder->ctx = desc->rule_ctx;
-        holder->destroy = desc->destroy_ctx;
-
-        std::optional<CValue> initial;
-        if (desc->initial_value) initial.emplace(type, desc->compare_mode, desc->initial_value);
-
-        atg_rule_eval_fn evalFn = desc->eval;
-        atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
-
-        auto attr = graph->graph.stateful<CValue>(
-            toId(subgraph),
-            [graph, type, mode, evalFn, holder](atg::Context& c) -> atg::RuleTask {
-                atg_eval_ctx ectx;
-                ectx.owner = graph;
-                ectx.selfId = c.attribute();
-                ectx.outputType = type;
-                ectx.outputMode = mode;
-                ectx.isResumable = false;
-                evalFn(&ectx, holder->ctx);
-                if (ectx.output.has_value()) co_return std::move(*ectx.output);
-                co_return atg::keepValue;
-            },
-            std::move(initial),
-            atg::Layout{16, 8},
-            valLayout);
-
-        graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
-        *out_attr = attr.id.raw();
+        RuleFunction rule(graph, type, *desc);
+        rule.record->eval = desc->eval;
+        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value);
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -68,44 +74,9 @@ atg_status_t atg_attr_create_resumable_rule(
     auto type = graph->findType(desc->value_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown value_type");
     try {
-        auto holder = std::make_shared<RuleCtxHolder>();
-        holder->ctx = desc->rule_ctx;
-        holder->destroy = desc->destroy_ctx;
-
-        std::optional<CValue> initial;
-        if (desc->initial_value) initial.emplace(type, desc->compare_mode, desc->initial_value);
-
-        atg_resumable_rule_fn resumeFn = desc->resume;
-        atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
-
-        auto attr = graph->graph.stateful<CValue>(
-            toId(subgraph),
-            [graph, type, mode, resumeFn, holder](atg::Context& c) -> atg::RuleTask {
-                atg_eval_ctx ectx;
-                ectx.owner = graph;
-                ectx.selfId = c.attribute();
-                ectx.outputType = type;
-                ectx.outputMode = mode;
-                ectx.isResumable = true;
-                while (true) {
-                    atg_rule_step_t step = resumeFn(&ectx, holder->ctx);
-                    if (step.kind == ATG_RULE_STEP_FINISHED) break;
-                    if (step.kind != ATG_RULE_STEP_NEEDS_INPUT || step.input == ATG_ATTR_NIL) {
-                        throw std::invalid_argument("Invalid resumable rule step");
-                    }
-                    auto val = co_await c.read(atg::Attribute<CValue>{toId(step.input)});
-                    ectx.polled.insert_or_assign(step.input, std::move(val));
-                }
-                if (ectx.output.has_value()) co_return std::move(*ectx.output);
-                co_return atg::keepValue;
-            },
-            std::move(initial),
-            atg::Layout{16, 8},
-            valLayout);
-
-        graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
-        *out_attr = attr.id.raw();
+        RuleFunction rule(graph, type, *desc);
+        rule.record->resume = desc->resume;
+        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value);
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

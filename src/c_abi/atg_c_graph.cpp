@@ -88,14 +88,15 @@ atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, 
         return setError(ATG_ERR_INVALID_ARG, "invalid atg_type_desc_t struct_size");
     if (desc->align == 0 || (desc->align & (desc->align - 1)) != 0)
         return setError(ATG_ERR_INVALID_ARG, "align must be a non-zero power of two");
+    if (desc->align > UINT32_MAX) return setError(ATG_ERR_INVALID_ARG, "align is too large");
     const bool pod = (desc->flags & ATG_TYPE_FLAG_POD) != 0;
     if (!pod && desc->size > 0 && (!desc->copy_init || !desc->destroy))
         return setError(ATG_ERR_INVALID_ARG, "non-POD type requires copy_init and destroy");
     try {
-        auto rec = std::make_shared<TypeRecord>();
+        auto rec = std::make_unique<TypeRecord>();
         rec->id = static_cast<atg_type_id_t>(graph->types.size() + 1);
         rec->size = desc->size;
-        rec->align = desc->align;
+        rec->align = static_cast<std::uint32_t>(desc->align);
         rec->flags = desc->flags & ~static_cast<std::uint32_t>(
             ATG_TYPE_FLAG_LAYOUT_PENDING | ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE);
         if (desc->flags & ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE)

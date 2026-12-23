@@ -41,7 +41,6 @@ struct GraphLifetimeTests {
             subgraph.invalidate()
         }
         #expect(released == nil)
-        #expect(graph.ruleBoxes.isEmpty)
     }
 
     @Test func releasingTheLastOwnerReleasesASharedGraphAndItsParent() {
@@ -75,6 +74,18 @@ struct GraphLifetimeTests {
         #expect(!subgraph.isValid)
         #expect(weakInput.value == nil)
         #expect(weakInput.attribute == nil)
+    }
+
+    @Test func aRuleMadeThroughASharedViewGoesOnWithoutIt() {
+        let parent = Graph()
+        var shared: Graph? = Graph(shared: parent)
+        let subgraph = Subgraph(graph: parent)
+        let input = subgraph.apply { Attribute(value: 1) }
+        let doubled = subgraph.apply { shared!.makeRule { input.value * 2 } }
+        #expect(doubled.value == 2)
+        shared = nil
+        input.setValue(4)
+        #expect(doubled.value == 8)
     }
 
     @Test func aContextKeepsNoGraphAliveAndStillWorksWhileItsGraphLives() {

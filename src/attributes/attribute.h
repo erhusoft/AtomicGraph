@@ -142,7 +142,7 @@ struct Layout {
     /// Logical byte size.
     std::size_t size = 0;
     /// Power-of-two byte alignment.
-    std::size_t alignment = 1;
+    std::uint32_t alignment = 1;
     /// When `true` (or when `size > 128`), the zone reserves an 8-byte boxed pointer slot.
     bool boxed = false;
     /// Whether the value type is plain-old-data (trivially copyable, holding no references).

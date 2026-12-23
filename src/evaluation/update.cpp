@@ -32,8 +32,8 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
     // The pointer addresses the stored std::any, which outlives the callback.
     if (traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
-    if (!n.valueObservers.empty()) {
-        auto observers = n.valueObservers;
+    if (n.extras && !n.extras->observers.empty()) {
+        auto observers = n.extras->observers;
         for (auto& [obsId, cb] : observers) {
             (void)obsId;
             if (cb) cb();
@@ -240,10 +240,10 @@ void Graph::update(Id target) {
         auto& f = stack.back(); auto& n = node(f.id);
         if (!f.started) {
             if (n.kind != NodeKind::direct) {
-                if (!f.cancelled && !f.dependencyUpdated && contains(n.dependency)
-                    && (node(n.dependency).dirty || node(n.dependency).pendingView)) {
+                if (!f.cancelled && !f.dependencyUpdated && contains(n.dependency())
+                    && (node(n.dependency()).dirty || node(n.dependency()).pendingView)) {
                     f.dependencyUpdated = true;
-                    push(n.dependency); continue;
+                    push(n.dependency()); continue;
                 }
                 if (!f.cancelled && !f.sourceUpdated && contains(n.source)
                     && (node(n.source).dirty || node(n.source).pendingView)) {
@@ -253,7 +253,7 @@ void Graph::update(Id target) {
                 // A source left dirty by its own update is not pushed again: the view is as out of date as what it
                 // projects, and its readers see it dirty.
                 const bool projectsDirty = (contains(n.source) && node(n.source).dirty)
-                    || (contains(n.dependency) && node(n.dependency).dirty);
+                    || (contains(n.dependency()) && node(n.dependency()).dirty);
                 if (nodeTracked(f.id.index()))
                     std::fprintf(stderr, "[node %u] dirty->%d by refresh-view\n", f.id.index(), (int)(f.cancelled || projectsDirty));
                 refreshView(f.id); n.dirty = f.cancelled || projectsDirty; n.force = f.cancelled;

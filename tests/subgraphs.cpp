@@ -16,6 +16,7 @@ int main() {
     CHECK(g.reservation(body.id).size == 160);
     g.setBody(body.id, std::string("state"));
     CHECK(std::any_cast<std::string>(g.body(body.id)) == "state");
+    CHECK(!g.body(g.input(g.root(), 1).id).has_value());
     g.addInput(body.id, a.id);
     g.addInput(body.id, a.id);
     CHECK(g.inputs(body.id).size() == 1);

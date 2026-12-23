@@ -105,6 +105,19 @@ int main(void) {
     C_CHECK(probe.a_changed && !probe.b_changed);
     C_CHECK(!probe.any_but_a && probe.any_but_b);
 
+    /* The context of a rule is found by its attribute, for as long as it lives. */
+    void* context = &probe;
+    C_CHECK(atg_attr_get_rule_ctx(g, probe.a, &context) == ATG_OK && context == NULL);
+    C_CHECK(atg_attr_get_rule_ctx(g, sum, &context) == ATG_OK && context == &probe);
+    atg_subgraph_id_t child = ATG_SUBGRAPH_NIL;
+    atg_attr_id_t dead = ATG_ATTR_NIL;
+    C_CHECK(atg_subgraph_create(g, root, &child) == ATG_OK);
+    C_CHECK(atg_attr_create_rule(g, child, &rule, &dead) == ATG_OK);
+    C_CHECK(atg_attr_get_rule_ctx(g, dead, &context) == ATG_OK && context == &probe);
+    C_CHECK(atg_subgraph_invalidate(g, child) == ATG_OK);
+    C_CHECK(atg_attr_get_rule_ctx(g, dead, &context) == ATG_OK && context == NULL);
+    C_CHECK(atg_attr_get_rule_ctx(g, sum, NULL) == ATG_ERR_INVALID_ARG);
+
     bool out = false;
     C_CHECK(atg_eval_any_inputs_changed(NULL, NULL, 0, &out) != ATG_OK);
 

@@ -22,8 +22,7 @@ atg_status_t atg_attr_create_input(
         return setError(ATG_ERR_INVALID_ARG, "initial_value is null");
     try {
         CValue val(type, compare_mode, initial_value);
-        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
-        auto attr = graph->graph.input<CValue>(toId(subgraph), std::move(val), atg::Layout{}, valLayout);
+        auto attr = graph->graph.input<CValue>(toId(subgraph), std::move(val), atg::Layout{}, layout(*type));
         graph->attributes.record(attr.id.raw(), value_type, compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
@@ -209,12 +208,11 @@ atg_status_t atg_attr_create_offset(
     if (byte_offset > srcType->size || fldType->size > srcType->size - byte_offset)
         return setError(ATG_ERR_OUT_OF_RANGE, "offset range exceeds source layout");
     try {
-        atg::Layout valLayout{fldType->size, fldType->align, false, fldType->isPOD()};
         auto id = graph->graph.createCustomOffset(
             toId(subgraph),
             toId(source),
             std::type_index(typeid(CValue)),
-            valLayout,
+            layout(*fldType),
             [fldType, byte_offset, compare_mode](const std::any& srcAny) -> std::any {
                 const auto& parentVal = std::any_cast<const CValue&>(srcAny);
                 const auto* fieldPtr = static_cast<const std::byte*>(parentVal.ptr) + byte_offset;
@@ -328,6 +326,14 @@ atg_status_t atg_attr_has_value(const atg_graph_t* graph, atg_attr_id_t attr, bo
     }
 }
 
+atg_status_t atg_attr_get_rule_ctx(const atg_graph_t* graph, atg_attr_id_t attr, void** out_ctx) {
+    if (!graph || !out_ctx) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_ctx = nullptr;
+    if (!graph->graph.contains(toId(attr))) return ATG_OK;
+    if (const auto* rule = graph->graph.ruleFunction<RuleFunction>(toId(attr))) *out_ctx = rule->record->ctx;
+    return ATG_OK;
+}
+
 atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state) {
     if (!graph || !out_state) return setError(ATG_ERR_INVALID_ARG, "null argument");
     try {
@@ -396,40 +402,18 @@ atg_status_t atg_attr_read_cached(
         (void)KeyHash{};
         // Encode (value_type, key_hash) into a unique uint64_t pair key via std::pair<uint64_t,uint64_t> or string.
         std::string compositeKey = std::to_string(desc->value_type) + ":" + std::to_string(key_hash);
-        bool factoryCalled = false;
-        auto holder = std::make_shared<RuleCtxHolder>();
-        holder->ctx = desc->rule_ctx;
-        holder->destroy = desc->destroy_ctx;
-
-        atg_rule_eval_fn evalFn = desc->eval;
-        atg_compare_mode_t mode = desc->compare_mode;
-        atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
+        RuleFunction rule(graph, type, *desc);
+        rule.record->eval = desc->eval;
 
         auto attr = graph->graph.cached<CValue>(
             toId(subgraph),
             compositeKey,
-            [&](atg::Id ownerSg) -> atg::Attribute<CValue> {
-                factoryCalled = true;
+            [&](atg::Id owner) -> atg::Attribute<CValue> {
                 std::optional<CValue> initial;
-                if (desc->initial_value) initial.emplace(type, mode, desc->initial_value);
+                if (desc->initial_value) initial.emplace(type, desc->compare_mode, desc->initial_value);
                 return graph->graph.stateful<CValue>(
-                    ownerSg,
-                    [graph, type, mode, evalFn, holder](atg::Context& c) -> atg::RuleTask {
-                        atg_eval_ctx ectx;
-                        ectx.owner = graph;
-                        ectx.selfId = c.attribute();
-                        ectx.outputType = type;
-                        ectx.outputMode = mode;
-                        ectx.isResumable = false;
-                        evalFn(&ectx, holder->ctx);
-                        if (ectx.output.has_value()) co_return std::move(*ectx.output);
-                        co_return atg::keepValue;
-                    },
-                    std::move(initial),
-                    atg::Layout{16, 8},
-                    valLayout);
+                    owner, std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
             });
-        (void)factoryCalled;
         graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;

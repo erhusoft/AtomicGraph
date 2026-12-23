@@ -163,11 +163,11 @@ Id Graph::createNode(Id owner, Layout body, Layout value, bool allocateValue, st
         auto id = std::exchange(recycling_, {});
         auto& n = node(id);
         if (n.owner != owner) throw std::logic_error("Recycled node has wrong owner");
-        n.body.reset(); n.evaluate = {}; n.force = true; n.dirty = true; n.reused = true;
+        if (n.extras) n.extras->body.reset(); n.evaluate = {}; n.force = true; n.dirty = true; n.reused = true;
         return id;
     }
     body = body.reservation(); value = value.reservation();
-    auto mask = body.alignment - 1;
+    const std::size_t mask = body.alignment - 1;
     auto reserved = sg.zone.allocate(((header + mask) & ~mask) + body.size,
                                      std::max<std::size_t>(body.alignment, 4));
     auto valueBlock = allocateValue ? sg.zone.allocate(value.size, value.alignment) : Block{};
@@ -293,14 +293,14 @@ void Graph::prepareExternalRead(Id id) {
 ObserverId Graph::onValueChanged(Id id, std::function<void()> callback) {
     auto& n = node(id);
     auto obsId = nextObserverId_++;
-    n.valueObservers.emplace_back(obsId, std::move(callback));
+    n.more().observers.emplace_back(obsId, std::move(callback));
     return obsId;
 }
 
 void Graph::removeValueObserver(Id id, ObserverId observerId) {
     if (!contains(id)) return;
-    auto& obs = node(id).valueObservers;
-    std::erase_if(obs, [&](const auto& entry) { return entry.first == observerId; });
+    auto& extras = node(id).extras;
+    if (extras) std::erase_if(extras->observers, [&](const auto& entry) { return entry.first == observerId; });
 }
 
 void Graph::validate(Id id) const {
@@ -314,7 +314,7 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
     if (invalidated_) throw std::logic_error("Graph invalidated");
     auto& n = node(id);
     if (traceTable_ && traceTable_->beginModifyNode) traceTable_->beginModifyNode(id);
-    mutator(n.body);
+    mutator(n.more().body);
     if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
     if (traceTable_ && traceTable_->endModifyNode) traceTable_->endModifyNode(id);
     if (invalidating) {
@@ -393,10 +393,9 @@ Id Graph::createCustomOffset(
     n.type = valueType;
     n.valueLayout = valueLayout;
     n.pendingView = true;
-    n.project = std::move(project);
+    n.projection = std::make_unique<Projection>(std::move(project));
     n.equal = std::move(equal);
-    const auto& srcVal = original.kind == NodeKind::direct ? original.value : original.observed;
-    if (srcVal.has_value()) n.observed = n.project(srcVal);
+    if (original.seen().has_value()) n.projection->observed = n.projection->project(original.seen());
     rebuildView(id);
     return id;
 }

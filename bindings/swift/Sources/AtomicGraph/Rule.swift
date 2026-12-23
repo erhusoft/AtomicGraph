@@ -132,54 +132,101 @@ extension Attribute {
     /// Creates a stateful rule attribute in `Subgraph.current`.
     /// - Parameter rule: The stateful rule whose output type matches `Value`.
     public init<R: StatefulRule>(_ rule: R) where R.Value == Value {
-        self.init(StatefulRuleWrapper(rule: rule))
+        guard let sg = Subgraph.current else {
+            preconditionFailure("attempting to create attribute with no subgraph")
+        }
+        self = sg.graph.makeAttribute(StatefulRuleRecord(rule, in: sg.graph), in: sg, policy: .viewValue)
     }
 }
 
-protocol MutableRuleBoxProtocol: AnyObject {
-    func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void)
+/// What the graph has of the rule of an attribute, for as long as its node lives.
+///
+/// There is one for each attribute with a rule: what it needs is inside, not in other objects.
+class RuleRecord {
+    /// A shared graph can go before the rules made in it. Those rules run in another one with the same storage.
+    fileprivate let link: GraphLink
+
+    fileprivate init(in graph: Graph) { link = GraphLink(graph) }
+
+    /// Runs the rule, which gives its output to the C context.
+    fileprivate func run(_ cCtx: OpaquePointer, in graph: Graph) {}
+
+    /// Goes on with a rule that can wait for its inputs.
+    fileprivate func resume(_ cCtx: OpaquePointer, in graph: Graph) -> atg_rule_step_t { .finished }
+
+    func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {}
+
+    /// The rule of attribute `id`, or null if it is dead or has none.
+    static func of(_ id: atg_attr_id_t, in graph: Graph) -> RuleRecord? {
+        var context: UnsafeMutableRawPointer?
+        atgCheck(atg_attr_get_rule_ctx(graph.handle, id, &context))
+        return context.map { Unmanaged<RuleRecord>.fromOpaque($0).takeUnretainedValue() }
+    }
+
+    /// Runs `body` with the rule of a C context, which may end while it runs, and a living graph.
+    fileprivate static func with<Result>(_ context: UnsafeMutableRawPointer,
+                                         _ body: (RuleRecord, Graph) -> Result) -> Result? {
+        let record = Unmanaged<RuleRecord>.fromOpaque(context).takeUnretainedValue()
+        return withExtendedLifetime(record) { record.link.graphIfAlive.map { body(record, $0) } }
+    }
+
+    fileprivate static func release(_ context: UnsafeMutableRawPointer?) {
+        guard let context else { return }
+        Unmanaged<RuleRecord>.fromOpaque(context).release()
+    }
 }
 
-private final class MutableRuleBox<R: Rule>: MutableRuleBoxProtocol {
+private final class PlainRuleRecord<R: Rule>: RuleRecord {
     var rule: R
-    init(_ rule: R) { self.rule = rule }
-    func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
-        if let wrapper = rule as? StatefulRuleUnwrapping {
-            wrapper.mutateWrapped(as: bodyType, body)
-            return
-        }
-        if var typed = rule as? Body {
-            body(&typed)
-            if let updated = typed as? R {
-                rule = updated
-            }
-        }
-    }
-}
 
-/// Gives body mutation access to the stateful rule held by its `Rule` adapter.
-private protocol StatefulRuleUnwrapping: AnyObject {
-    /// Runs the rule, which gives its output to the C context by itself.
-    func update()
-    func mutateWrapped<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void)
-}
-
-private final class StatefulRuleWrapper<R: StatefulRule>: Rule, StatefulRuleUnwrapping {
-    var rule: R
-    func mutateWrapped<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
-        if var typed = rule as? Body {
-            body(&typed)
-            if let updated = typed as? R {
-                rule = updated
-            }
-        }
-    }
-    init(rule: R) {
+    init(_ rule: R, in graph: Graph) {
         self.rule = rule
+        super.init(in: graph)
     }
-    func update() { rule.updateValue() }
-    /// What there was before, for a rule that gave nothing.
-    var value: R.Value { rule.value }
+
+    override func run(_ cCtx: OpaquePointer, in graph: Graph) {
+        giveOutput(rule.value, to: cCtx)
+    }
+
+    override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
+        AtomicGraph.mutate(&rule, as: bodyType, body)
+    }
+}
+
+private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
+    var rule: R
+
+    init(_ rule: R, in graph: Graph) {
+        self.rule = rule
+        super.init(in: graph)
+    }
+
+    override func run(_ cCtx: OpaquePointer, in graph: Graph) {
+        rule.updateValue()
+        // What there was before, for a rule that gave nothing.
+        if ActiveEvalContext.current?.hasPendingOutput != true { giveOutput(rule.value, to: cCtx) }
+    }
+
+    override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
+        AtomicGraph.mutate(&rule, as: bodyType, body)
+    }
+}
+
+/// Gives the engine a value made in the place it is taken from, so it is never copied.
+@inline(__always)
+private func giveOutput<Value>(_ value: @autoclosure () -> Value, to cCtx: OpaquePointer) {
+    withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
+        let out = buffer.baseAddress!
+        out.initialize(to: value())
+        atgCheck(atg_eval_move_output(cCtx, out))
+    }
+}
+
+/// Mutates a rule if it is a `Body`.
+private func mutate<R, Body>(_ rule: inout R, as _: Body.Type, _ body: (inout Body) -> Void) {
+    guard var typed = rule as? Body else { return }
+    body(&typed)
+    if let updated = typed as? R { rule = updated }
 }
 
 extension StatefulRule {
@@ -280,72 +327,25 @@ public struct ResumableRuleContext<Value> {
     }
 }
 
-private final class RuleBox<R: Rule> {
-    let graph: Graph
-    let rule: R
-    let tid: atg_type_id_t
-    init(graph: Graph, rule: R, tid: atg_type_id_t) {
-        self.graph = graph
-        self.rule = rule
-        self.tid = tid
-    }
-}
-
-private final class StatefulRuleBox<R: StatefulRule> {
-    let graph: Graph
+private final class ResumableRuleRecord<R: ResumableRule>: RuleRecord {
     var rule: R
-    let tid: atg_type_id_t
-    init(graph: Graph, rule: R, tid: atg_type_id_t) {
-        self.graph = graph
+
+    init(_ rule: R, in graph: Graph) {
         self.rule = rule
-        self.tid = tid
+        super.init(in: graph)
+    }
+
+    override func resume(_ cCtx: OpaquePointer, in graph: Graph) -> atg_rule_step_t {
+        var context = ResumableRuleContext<R.Value>(graph: graph, cCtx: cCtx, tid: graph.typeID(for: R.Value.self))
+        switch rule.resume(&context) {
+        case .finished: return .finished
+        case .needsInput(let attribute): return atg_rule_step_t(kind: ATG_RULE_STEP_NEEDS_INPUT, input: attribute.rawValue)
+        }
     }
 }
 
-private final class ResumableRuleBox<R: ResumableRule> {
-    let graph: Graph
-    var rule: R
-    let tid: atg_type_id_t
-    init(graph: Graph, rule: R, tid: atg_type_id_t) {
-        self.graph = graph
-        self.rule = rule
-        self.tid = tid
-    }
-}
-
-private final class AnyRuleThunk {
-    let run: (OpaquePointer) -> Void
-    private let box: AnyObject
-    private weak var graph: Graph?
-    private var id: atg_attr_id_t?
-
-    init(box: AnyObject, _ run: @escaping (OpaquePointer) -> Void) {
-        self.box = box
-        self.run = run
-    }
-
-    /// Makes the rule reachable as that of attribute `id`, for as long as the node lives.
-    func register(_ id: atg_attr_id_t, in graph: Graph) {
-        self.id = id
-        self.graph = graph
-        graph.ruleBoxes[id] = WeakRuleBox(box: box)
-    }
-
-    /// The graph releases it when the node dies. The rule goes with it: the graph only knew of it.
-    deinit {
-        guard let id, let graph, graph.ruleBoxes[id]?.box === box else { return }
-        graph.ruleBoxes[id] = nil
-    }
-}
-
-/// The rule of a living attribute, which its node keeps alive.
-struct WeakRuleBox {
-    weak var box: AnyObject?
-}
-
-private final class AnyResumableThunk {
-    let resume: (OpaquePointer) -> atg_rule_step_t
-    init(_ resume: @escaping (OpaquePointer) -> atg_rule_step_t) { self.resume = resume }
+extension atg_rule_step_t {
+    fileprivate static var finished: atg_rule_step_t { atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0) }
 }
 
 extension Graph {
@@ -364,44 +364,28 @@ extension Graph {
     /// - Returns: An attribute representing the rule output.
     public func makeRule<R: Rule>(_ rule: R,
                                   policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
-        let sg = Subgraph.current ?? rootSubgraph
-        let tid = typeID(for: R.Value.self)
-        let ruleBox = MutableRuleBox(rule)
-        let stateful = rule as? StatefulRuleUnwrapping
-        let thunk = AnyRuleThunk(box: ruleBox) { [weak self] cCtx in
-            guard let self else { return }
-            ActiveEvalContext.with(graph: self, cCtx: cCtx) {
-                if let stateful {
-                    stateful.update()
-                    if ActiveEvalContext.current?.hasPendingOutput == true { return }
-                }
-                withUnsafeTemporaryAllocation(of: R.Value.self, capacity: 1) { buffer in
-                    let out = buffer.baseAddress!
-                    out.initialize(to: ruleBox.rule.value)
-                    atgCheck(atg_eval_move_output(cCtx, out))
-                }
-            }
-        }
-        let box = Unmanaged.passRetained(thunk).toOpaque()
+        makeAttribute(PlainRuleRecord(rule, in: self), in: Subgraph.current ?? rootSubgraph, policy: policy)
+    }
+
+    fileprivate func makeAttribute<Value>(_ record: RuleRecord, in subgraph: Subgraph,
+                                          policy: ValuePolicy) -> Attribute<Value> {
         var desc = atg_rule_desc_t(
             struct_size: UInt32(MemoryLayout<atg_rule_desc_t>.size),
-            value_type: tid,
+            value_type: typeID(for: Value.self),
             compare_mode: policy.cMode,
-            eval: { cCtx, rawBox in
-                guard let cCtx, let rawBox else { return }
-                Unmanaged<AnyRuleThunk>.fromOpaque(rawBox).takeUnretainedValue().run(cCtx)
+            eval: { cCtx, context in
+                guard let cCtx, let context else { return }
+                RuleRecord.with(context) { record, graph in
+                    ActiveEvalContext.with(graph: graph, cCtx: cCtx) { record.run(cCtx, in: graph) }
+                }
             },
-            rule_ctx: box,
-            destroy_ctx: { rawBox in
-                guard let rawBox else { return }
-                Unmanaged<AnyRuleThunk>.fromOpaque(rawBox).release()
-            },
+            rule_ctx: Unmanaged.passRetained(record).toOpaque(),
+            destroy_ctx: { RuleRecord.release($0) },
             initial_value: nil
         )
-        var outId: atg_attr_id_t = 0
-        atgCheck(atg_attr_create_rule(handle, sg.id, &desc, &outId))
-        thunk.register(outId, in: self)
-        return Attribute(graph: self, id: outId)
+        var id: atg_attr_id_t = 0
+        atgCheck(atg_attr_create_rule(handle, subgraph.id, &desc, &id))
+        return Attribute(graph: self, id: id)
     }
 
     /// Creates a rule that can yield while waiting for dependencies.
@@ -411,42 +395,23 @@ extension Graph {
     public func makeResumableRule<R: ResumableRule>(_ rule: R,
                                                     policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
         let sg = Subgraph.current ?? rootSubgraph
-        let tid = typeID(for: R.Value.self)
-        var mutableRule = rule
-        let thunk = AnyResumableThunk { [weak self] cCtx in
-            guard let self else { return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0) }
-            var rctx = ResumableRuleContext<R.Value>(graph: self, cCtx: cCtx, tid: tid)
-            let step = ActiveEvalContext.with(graph: self, cCtx: cCtx) {
-                mutableRule.resume(&rctx)
-            }
-            switch step {
-            case .finished:
-                return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0)
-            case .needsInput(let attr):
-                return atg_rule_step_t(kind: ATG_RULE_STEP_NEEDS_INPUT, input: attr.rawValue)
-            }
-        }
-        let box = Unmanaged.passRetained(thunk).toOpaque()
         var desc = atg_resumable_rule_desc_t(
             struct_size: UInt32(MemoryLayout<atg_resumable_rule_desc_t>.size),
-            value_type: tid,
+            value_type: typeID(for: R.Value.self),
             compare_mode: policy.cMode,
-            resume: { cCtx, rawBox in
-                guard let cCtx, let rawBox else {
-                    return atg_rule_step_t(kind: ATG_RULE_STEP_FINISHED, input: 0)
-                }
-                return Unmanaged<AnyResumableThunk>.fromOpaque(rawBox).takeUnretainedValue().resume(cCtx)
+            resume: { cCtx, context in
+                guard let cCtx, let context else { return .finished }
+                return RuleRecord.with(context) { record, graph in
+                    ActiveEvalContext.with(graph: graph, cCtx: cCtx) { record.resume(cCtx, in: graph) }
+                } ?? .finished
             },
-            rule_ctx: box,
-            destroy_ctx: { rawBox in
-                guard let rawBox else { return }
-                Unmanaged<AnyResumableThunk>.fromOpaque(rawBox).release()
-            },
+            rule_ctx: Unmanaged.passRetained(ResumableRuleRecord(rule, in: self) as RuleRecord).toOpaque(),
+            destroy_ctx: { RuleRecord.release($0) },
             initial_value: nil
         )
-        var outId: atg_attr_id_t = 0
-        atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &outId))
-        return Attribute(graph: self, id: outId)
+        var id: atg_attr_id_t = 0
+        atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &id))
+        return Attribute(graph: self, id: id)
     }
 }
 

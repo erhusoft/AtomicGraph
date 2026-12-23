@@ -126,7 +126,6 @@ public final class Graph {
     private let sharedParent: Graph?
     /// What the handles to this graph point at.
     let linkTarget = GraphLink.Target()
-    var ruleBoxes: [atg_attr_id_t: WeakRuleBox] = [:]
     /// Contexts of rules that ended, for the next ones.
     var spareContexts: [ActiveEvalContext] = []
 
