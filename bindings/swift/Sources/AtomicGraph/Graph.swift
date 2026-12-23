@@ -191,6 +191,9 @@ private final class SavedUpdateToken {
 }
 
 extension Graph {
+    /// Whether a rule is being computed in this thread.
+    public static var isUpdating: Bool { ActiveEvalContext.current != nil }
+
     /// Suspends the current thread-local graph update token and returns it.
     public static func clearUpdate() -> UnsafeMutableRawPointer? {
         guard let active = ActiveEvalContext.current else { return nil }
