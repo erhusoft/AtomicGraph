@@ -114,7 +114,7 @@ extension RuleContext {
     }
 }
 
-private func readChanged<T>(_ dep: Attribute<T>, in graph: Graph, context: OpaquePointer) -> (value: T, changed: Bool) {
+func readChanged<T>(_ dep: Attribute<T>, in graph: Graph, context: OpaquePointer) -> (value: T, changed: Bool) {
     let tid = graph.typeID(for: T.self)
     let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
     defer { buf.deallocate() }

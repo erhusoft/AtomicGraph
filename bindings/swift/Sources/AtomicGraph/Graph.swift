@@ -194,6 +194,12 @@ extension Graph {
     /// Whether a rule is being computed in this thread.
     public static var isUpdating: Bool { ActiveEvalContext.current != nil }
 
+    /// The value of `dep` and whether it changed since the rule being computed in this thread last ran, or `nil` when none
+    /// is.
+    public static func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool)? {
+        ActiveEvalContext.current.map { readChanged(dep, in: $0.graph, context: $0.cCtx) }
+    }
+
     /// Suspends the current thread-local graph update token and returns it.
     public static func clearUpdate() -> UnsafeMutableRawPointer? {
         guard let active = ActiveEvalContext.current else { return nil }
