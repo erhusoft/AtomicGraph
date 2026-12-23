@@ -41,6 +41,7 @@ public struct RuleContext<Value> {
     public var value: Value {
         get {
             if let active = ActiveEvalContext.current, let cCtx = cCtx ?? (attribute.id == active.selfId ? active.cCtx : nil) {
+                active.reads &+= 1
                 let tid = graph.typeID(for: Value.self)
                 let known: Value? = withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
                     let value = buffer.baseAddress!
@@ -91,6 +92,7 @@ public struct AnyRuleContext {
     ///   being evaluated.
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
         if let active = ActiveEvalContext.current, active.selfId == attribute.rawValue {
+            active.reads &+= 1
             return readChanged(dep, in: active.graph, context: active.cCtx)
         }
         return (dep.value, true)

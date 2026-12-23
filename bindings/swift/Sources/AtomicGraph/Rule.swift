@@ -37,6 +37,8 @@ final class ActiveEvalContext {
     private(set) var selfId: atg_attr_id_t = 0
     /// Whether the rule has given its output to the C context.
     var hasPendingOutput = false
+    /// How many times the rule read something, as ``Graph/readCount`` tells it.
+    var reads = 0
 
     init(graph: Graph, cCtx: OpaquePointer) {
         self.graph = graph
@@ -47,6 +49,7 @@ final class ActiveEvalContext {
     private func begin(_ cCtx: OpaquePointer) {
         self.cCtx = cCtx
         hasPendingOutput = false
+        reads = 0
         atgCheck(atg_eval_self(cCtx, &selfId))
     }
 
@@ -95,6 +98,7 @@ final class ActiveEvalContext {
 
     /// Reads a part of the value of an attribute without copying the rest of it.
     func borrow<T, Part>(_ attr: Attribute<T>, _ body: (UnsafePointer<T>) -> Part) -> Part {
+        reads &+= 1
         if isForeign(attr.id) { return withUnsafePointer(to: readForeign(attr), body) }
         var value: UnsafeRawPointer?
         atgCheck(atg_eval_borrow(cCtx, attr.id, graph.typeID(for: T.self), &value))
@@ -102,6 +106,7 @@ final class ActiveEvalContext {
     }
 
     func read<T>(_ attr: Attribute<T>) -> T {
+        reads &+= 1
         if isForeign(attr.id) { return readForeign(attr) }
         let tid = graph.typeID(for: T.self)
         return withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { buffer in

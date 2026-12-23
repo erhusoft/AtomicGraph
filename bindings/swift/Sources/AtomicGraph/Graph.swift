@@ -197,12 +197,25 @@ extension Graph {
     /// The value of `dep` and whether it changed since the rule being computed in this thread last ran, or `nil` when none
     /// is.
     public static func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool)? {
-        ActiveEvalContext.current.map { readChanged(dep, in: $0.graph, context: $0.cCtx) }
+        ActiveEvalContext.current.map { active in
+            active.reads &+= 1
+            return readChanged(dep, in: active.graph, context: active.cCtx)
+        }
     }
+
+    /// How many times the rule being computed in this thread read an attribute, or was told of something else that it
+    /// depends on, or `nil` when none is. What is worked out without it going up depends only on what was at hand, and may
+    /// be kept from one time to another.
+    public static var readCount: Int? { ActiveEvalContext.current?.reads }
+
+    /// Counts what the rule being computed in this thread read elsewhere as one of its reads.
+    public static func noteRead() { ActiveEvalContext.current?.reads &+= 1 }
 
     /// Suspends the current thread-local graph update token and returns it.
     public static func clearUpdate() -> UnsafeMutableRawPointer? {
         guard let active = ActiveEvalContext.current else { return nil }
+        // Nothing tells what is read from here on.
+        active.reads &+= 1
         var cTok = atg_update_token_t(updating: false, evaluating: 0)
         atgCheck(atg_graph_clear_update(active.graph.handle, &cTok))
         ActiveEvalContext.clearCurrent()
