@@ -24,8 +24,7 @@ atg_status_t atg_attr_create_input(
         CValue val(type, compare_mode, initial_value);
         atg::Layout valLayout{type->size, type->align, false, type->isPOD()};
         auto attr = graph->graph.input<CValue>(toId(subgraph), std::move(val), atg::Layout{}, valLayout);
-        graph->attrTypes[attr.id.raw()] = value_type;
-        graph->attrModes[attr.id.raw()] = compare_mode;
+        graph->attributes.record(attr.id.raw(), value_type, compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -41,10 +40,10 @@ atg_status_t atg_attr_get_value(
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
-    auto it = graph->attrTypes.find(attr);
-    if (it == graph->attrTypes.end() || !graph->graph.contains(toId(attr)))
+    const auto* it = graph->attributes.find(attr);
+    if (!it || !graph->graph.contains(toId(attr)))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-    if (it->second != expected_type)
+    if (it->type != expected_type)
         return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
     auto type = graph->findType(expected_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
@@ -69,19 +68,19 @@ atg_status_t atg_attr_set_value(
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
-    auto it = graph->attrTypes.find(attr);
-    if (it == graph->attrTypes.end() || !graph->graph.contains(toId(attr)))
+    const auto* it = graph->attributes.find(attr);
+    if (!it || !graph->graph.contains(toId(attr)))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-    if (it->second != expected_type)
+    if (it->type != expected_type)
         return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
     auto type = graph->findType(expected_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
     if (type->size > 0 && !new_value)
         return setError(ATG_ERR_INVALID_ARG, "new_value is null");
-    if (graph->readOnlyAttrs.count(attr) != 0)
+    if (it->readOnly)
         return setError(ATG_ERR_INVALID_HANDLE, "cannot write to offset attribute");
     try {
-        auto mode = graph->attrModes[attr];
+        auto mode = it->mode;
         auto beforeVersion = graph->graph.version(toId(attr));
         CValue val(type, mode, new_value);
         graph->graph.set(atg::Attribute<CValue>{toId(attr)}, std::move(val));
@@ -114,13 +113,13 @@ atg_status_t atg_attr_create_indirect(
     (void)logical_size;
     if (!graph || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
-    auto it = graph->attrTypes.find(source);
-    if (it == graph->attrTypes.end() || !graph->graph.contains(toId(source)))
+    const auto* found = graph->attributes.find(source);
+    if (!found || !graph->graph.contains(toId(source)))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid source attribute");
+    const auto sourceRecord = *found;
     try {
         auto attr = graph->graph.indirect<CValue>(toId(subgraph), atg::Attribute<CValue>{toId(source)});
-        graph->attrTypes[attr.id.raw()] = it->second;
-        graph->attrModes[attr.id.raw()] = graph->attrModes[source];
+        graph->attributes.record(attr.id.raw(), sourceRecord.type, sourceRecord.mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -142,11 +141,11 @@ atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t ind
 atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source) {
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
-    auto itInd = graph->attrTypes.find(indirect);
-    auto itSrc = graph->attrTypes.find(new_source);
-    if (itInd == graph->attrTypes.end() || itSrc == graph->attrTypes.end())
+    const auto* itInd = graph->attributes.find(indirect);
+    const auto* itSrc = graph->attributes.find(new_source);
+    if (!itInd || !itSrc)
         return setError(ATG_ERR_INVALID_HANDLE, "invalid attribute");
-    if (itInd->second != itSrc->second)
+    if (itInd->type != itSrc->type)
         return setError(ATG_ERR_TYPE_MISMATCH, "indirect source type mismatch");
     try {
         graph->graph.setSource(toId(indirect), toId(new_source));
@@ -199,10 +198,10 @@ atg_status_t atg_attr_create_offset(
     atg_attr_id_t* out_attr) {
     if (!graph || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
-    auto itSrc = graph->attrTypes.find(source);
-    if (itSrc == graph->attrTypes.end() || !graph->graph.contains(toId(source)))
+    const auto* itSrc = graph->attributes.find(source);
+    if (!itSrc || !graph->graph.contains(toId(source)))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid source attribute");
-    auto srcType = graph->findType(itSrc->second);
+    auto srcType = graph->findType(itSrc->type);
     auto fldType = graph->findType(field_type);
     if (!srcType || !fldType) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
     if (!srcType->isPOD() || !fldType->isPOD())
@@ -224,9 +223,7 @@ atg_status_t atg_attr_create_offset(
             [](const std::any& a, const std::any& b) {
                 return std::any_cast<const CValue&>(a) == std::any_cast<const CValue&>(b);
             });
-        graph->attrTypes[id.raw()] = field_type;
-        graph->attrModes[id.raw()] = compare_mode;
-        graph->readOnlyAttrs.insert(id.raw());
+        graph->attributes.record(id.raw(), field_type, compare_mode, true);
         *out_attr = id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -433,8 +430,7 @@ atg_status_t atg_attr_read_cached(
                     valLayout);
             });
         (void)factoryCalled;
-        graph->attrTypes[attr.id.raw()] = desc->value_type;
-        graph->attrModes[attr.id.raw()] = desc->compare_mode;
+        graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {

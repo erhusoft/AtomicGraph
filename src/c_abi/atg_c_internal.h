@@ -19,7 +19,6 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -250,6 +249,39 @@ struct RuleCtxHolder {
 
 inline atg::Id toId(uint64_t raw) noexcept { return atg::Id::fromRaw(raw); }
 
+/// What the C ABI knows of each attribute of a graph beyond its node.
+///
+/// There is one record per node slot. The graph reuses the slots of the nodes that die, and with them their records,
+/// so the table is never larger than the most nodes that were alive at once.
+class AttributeTable {
+public:
+    struct Record {
+        std::uint64_t attribute = 0;
+        atg_type_id_t type = ATG_TYPE_NIL;
+        atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
+        bool readOnly = false;
+    };
+
+    /// The record of `attribute`, or null if it was never recorded or a later one took its slot.
+    /// It is valid until the next call to `record`. A dead attribute may still be found: ask the graph if it lives.
+    const Record* find(std::uint64_t attribute) const noexcept {
+        const auto index = toId(attribute).index();
+        if (index >= records_.size() || records_[index].attribute != attribute) return nullptr;
+        return &records_[index];
+    }
+
+    void record(std::uint64_t attribute, atg_type_id_t type, atg_compare_mode_t mode, bool readOnly = false) {
+        const auto index = toId(attribute).index();
+        if (index >= records_.size()) records_.resize(std::size_t{index} + 1);
+        records_[index] = Record{attribute, type, mode, readOnly};
+    }
+
+    std::size_t size() const noexcept { return records_.size(); }
+
+private:
+    std::vector<Record> records_;
+};
+
 inline atg::CounterQueryType toCounterQuery(atg_counter_query_t q) noexcept {
     switch (q) {
     case ATG_COUNTER_NODES: return atg::CounterQueryType::nodes;
@@ -289,9 +321,7 @@ struct atg_graph {
     std::vector<std::shared_ptr<atg_c_abi::TypeRecord>> types;
     // Type-erased owner of the installed native trace table context.
     std::shared_ptr<void> nativeTableHolder;
-    std::unordered_map<std::uint64_t, atg_type_id_t> attrTypes;
-    std::unordered_map<std::uint64_t, atg_compare_mode_t> attrModes;
-    std::unordered_set<std::uint64_t> readOnlyAttrs;
+    atg_c_abi::AttributeTable attributes;
     atg::Graph graph;
 
     void setDeadline(int64_t deadline_ns);

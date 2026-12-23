@@ -48,8 +48,7 @@ atg_status_t atg_attr_create_rule(
             atg::Layout{16, 8},
             valLayout);
 
-        graph->attrTypes[attr.id.raw()] = desc->value_type;
-        graph->attrModes[attr.id.raw()] = desc->compare_mode;
+        graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -105,8 +104,7 @@ atg_status_t atg_attr_create_resumable_rule(
             atg::Layout{16, 8},
             valLayout);
 
-        graph->attrTypes[attr.id.raw()] = desc->value_type;
-        graph->attrModes[attr.id.raw()] = desc->compare_mode;
+        graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
         *out_attr = attr.id.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -131,9 +129,9 @@ atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t e
             const auto& type = g->graph.stored(attribute).type;
             if (!type || type->id != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         } else {
-            const auto it = g->attrTypes.find(attr);
-            if (it == g->attrTypes.end()) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-            if (it->second != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+            const auto* it = g->attributes.find(attr);
+            if (!it) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
+            if (it->type != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         }
         if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
         bool nestedCancelled = false;
@@ -227,10 +225,10 @@ atg_status_t atg_eval_poll(
     if (!ctx || !ctx->owner || !out_ready) return setError(ATG_ERR_INVALID_ARG, "null argument");
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
     auto* g = ctx->owner;
-    auto it = g->attrTypes.find(attr);
-    if (it == g->attrTypes.end() || !g->graph.contains(toId(attr)))
+    const auto* it = g->attributes.find(attr);
+    if (!it || !g->graph.contains(toId(attr)))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-    if (it->second != expected_type)
+    if (it->type != expected_type)
         return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
     auto type = g->findType(expected_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
@@ -326,10 +324,10 @@ atg_status_t atg_eval_get_previous(
     bool* out_has_value) {
     if (!ctx || !ctx->owner || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
     auto* g = ctx->owner;
-    auto it = g->attrTypes.find(ctx->selfId.raw());
-    if (it == g->attrTypes.end() || !g->graph.contains(ctx->selfId))
+    const auto* it = g->attributes.find(ctx->selfId.raw());
+    if (!it || !g->graph.contains(ctx->selfId))
         return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
-    if (it->second != expected_type)
+    if (it->type != expected_type)
         return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
     auto type = g->findType(expected_type);
     if (!type) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
