@@ -278,6 +278,8 @@ extension Graph {
 private struct MapRule<Input, Output>: Rule {
     let source: Attribute<Input>
     let transform: (Input) -> Output
+    static var flags: Flags { [] }
+
     var value: Output {
         transform(source.value)
     }

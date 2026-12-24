@@ -151,6 +151,7 @@ public struct Attribute<Value>: Hashable {
 private struct KeyPathRule<Root, Value>: Rule {
     let source: Attribute<Root>
     let keyPath: KeyPath<Root, Value>
+    static var flags: Flags { [] }
 
     var value: Value { source.value[keyPath: keyPath] }
 }

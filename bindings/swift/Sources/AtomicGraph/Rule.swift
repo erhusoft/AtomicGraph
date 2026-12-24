@@ -108,34 +108,59 @@ final class ActiveEvalContext {
     }
 }
 
+/// In which threads a rule can run.
+public struct RuleFlags: OptionSet, Hashable, Sendable {
+    /// The raw bits.
+    public let rawValue: UInt32
+    /// Creates flags from raw bits.
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    /// The rule needs the main thread, and its value may have references to what is only for it.
+    public static let mainThread = RuleFlags(rawValue: 1 << 3)
+    /// The value is as good in any thread, whatever it is made of.
+    public static let asyncThread = RuleFlags(rawValue: 1 << 5)
+
+    fileprivate var threads: UInt32 {
+        (contains(.mainThread) ? ATG_RULE_MAIN_THREAD.rawValue : ATG_RULE_ANY_THREAD.rawValue)
+            | (contains(.asyncThread) ? ATG_RULE_ASYNC.rawValue : 0)
+    }
+}
+
 /// Synchronous pure rule whose `value` is recomputed when its dependencies change.
 public protocol Rule {
+    typealias Flags = RuleFlags
     /// The value type produced by this rule.
     associatedtype Value
     /// What to go on with if the rule needs itself before it has a value, or if the update is cancelled before its first
     /// run. By default there is nothing, and the rule runs.
     static var initialValue: Value? { get }
+    /// In which threads the rule can run. By default it needs the main thread, which matters to who intercepts the updates.
+    static var flags: Flags { get }
     /// Computes the rule output; attribute reads inside it register dependencies.
     var value: Value { get }
 }
 
 extension Rule {
     public static var initialValue: Value? { nil }
+    public static var flags: Flags { .mainThread }
 }
 
 /// Synchronous stateful rule that updates its own output via `RuleContext`.
 public protocol StatefulRule {
+    typealias Flags = RuleFlags
     /// The value type produced by this rule.
     associatedtype Value
     /// What to go on with if the rule needs itself before it has a value, or if the update is cancelled before its first
     /// run. By default there is nothing, and the rule runs.
     static var initialValue: Value? { get }
+    /// In which threads the rule can run. By default it needs the main thread, which matters to who intercepts the updates.
+    static var flags: Flags { get }
     /// Updates the stateful rule output during graph evaluation.
     mutating func updateValue()
 }
 
 extension StatefulRule {
     public static var initialValue: Value? { nil }
+    public static var flags: Flags { .mainThread }
 }
 
 extension Attribute {
@@ -163,6 +188,8 @@ class RuleRecord {
 
     /// Writes in `out` what to go on with in a cycle, if the rule has it.
     fileprivate func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { false }
+    /// In which threads the rule can run.
+    var flags: RuleFlags { .mainThread }
 
     /// Goes on with a rule that can wait for its inputs.
     fileprivate func resume(_ cCtx: OpaquePointer, in graph: Graph) -> atg_rule_step_t { .finished }
@@ -203,6 +230,8 @@ private final class PlainRuleRecord<R: Rule>: RuleRecord {
 
     override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
 
+    override var flags: RuleFlags { R.flags }
+
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
     }
@@ -224,6 +253,8 @@ private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
     }
 
     override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
+
+    override var flags: RuleFlags { R.flags }
 
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
@@ -409,7 +440,8 @@ extension Graph {
             initial_in_cycle: { context, out in
                 guard let context, let out else { return false }
                 return RuleRecord.with(context) { record, _ in record.giveInitialValue(to: out) } ?? false
-            }
+            },
+            threads: record.flags.threads
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, subgraph.id, &desc, &id))
@@ -436,7 +468,8 @@ extension Graph {
             rule_ctx: Unmanaged.passRetained(ResumableRuleRecord(rule, in: self) as RuleRecord).toOpaque(),
             destroy_ctx: { RuleRecord.release($0) },
             initial_value: nil,
-            initial_in_cycle: nil
+            initial_in_cycle: nil,
+            threads: ATG_RULE_MAIN_THREAD.rawValue
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &id))
