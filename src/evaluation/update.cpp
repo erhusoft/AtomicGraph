@@ -147,7 +147,6 @@ void Graph::propagate(Id id) {
 void Graph::update(Id target) {
     node(target);
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
-    lastUpdateCancelled_ = false;
     if (!node(target).dirty && !node(target).pendingView) return;
     if (mainThreadHandler_) {
         auto handler = std::move(mainThreadHandler_);
@@ -173,17 +172,21 @@ void Graph::update(Id target) {
     struct Reset {
         Graph& graph;
         Id target;
-        bool& flag;
-        std::function<void()>& cancel;
-        std::function<bool()>& query;
         bool& graphUpdateTraced;
+        // Those of the update left aside while this one runs, if any.
+        std::size_t suspended;
+        std::function<void()> cancel;
+        std::function<bool()> query;
         ~Reset() {
-            flag = false; cancel = {}; query = {};
+            graph.updating_ = false;
+            graph.suspended_.resize(suspended);
+            graph.cancelActive_ = std::move(cancel);
+            graph.currentCancelled_ = std::move(query);
             if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
             if (graphUpdateTraced && graph.traceTable_ && graph.traceTable_->endGraphUpdate)
                 graph.traceTable_->endGraphUpdate();
         }
-    } reset{*this, target, updating_, cancelActive_, currentCancelled_, graphUpdateTraced};
+    } reset{*this, target, graphUpdateTraced, suspended_.size(), std::move(cancelActive_), std::move(currentCancelled_)};
     struct Frame {
         Id id;
         std::size_t next = 0;
@@ -231,8 +234,8 @@ void Graph::update(Id target) {
         stack.pop_back();
     };
     cancelActive_ = [&] {
-        lastUpdateCancelled_ = true;
         for (auto& f : stack) f.cancelled = true;
+        if (reset.cancel) reset.cancel();
     };
     currentCancelled_ = [&] { return stack.back().cancelled; };
     push(target);

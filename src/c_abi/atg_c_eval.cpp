@@ -105,14 +105,10 @@ atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t e
             if (it->type != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         }
         if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
-        bool nestedCancelled = false;
         if (!hasValue || g->graph.isDirty(id)) {
-            g->graph.withoutUpdate([&] { nestedCancelled = g->graph.prefetchValueChecked(id); });
+            g->graph.withoutUpdate([&] { g->graph.prefetchValue(id); });
         }
         g->graph.recordDynamicRead(ctx->selfId, id);
-        if (nestedCancelled && g->graph.isUpdating()) {
-            g->graph.cancelUpdate();
-        }
         *out = &g->graph.stored(attribute);
         return ATG_OK;
     } catch (const std::exception& ex) {

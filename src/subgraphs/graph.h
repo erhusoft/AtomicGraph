@@ -94,8 +94,12 @@ class Graph {
     bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
     std::function<void()> cancelActive_;
     std::function<bool()> currentCancelled_;
-    bool lastUpdateCancelled_ = false;
     unsigned deferring_ = 0;
+    /// The readers of the updates under way that ``clearUpdate`` or ``withoutUpdate`` left aside, from the outermost.
+    /// Nothing is read on their behalf meanwhile, but what waits for the end of an update still waits for theirs.
+    std::vector<Id> suspended_;
+    /// Whether some update has not ended yet, be it left aside or not.
+    bool insideUpdate() const { return updating_ || !suspended_.empty(); }
     Id recycling_, evaluating_, outsideRunNode_;
     std::vector<Id> pendingInvalidations_;
     std::size_t nodeCount_ = 0;
@@ -466,14 +470,20 @@ public:
         Id evaluating;
     };
     /// Suspends the active update context and returns a token for ``setUpdate``.
+    ///
+    /// Reads and writes work as they do outside of an update, and are not recorded as inputs. The update has not ended,
+    /// though: invalidated subgraphs, update callbacks and the cache wait for it, and cancelling an update that starts
+    /// meanwhile cancels it too.
     UpdateToken clearUpdate() {
         UpdateToken tok{updating_, evaluating_};
+        if (updating_) suspended_.push_back(evaluating_);
         updating_ = false;
         evaluating_ = {};
         return tok;
     }
     /// Restores an update context previously suspended by ``clearUpdate``.
     void setUpdate(UpdateToken tok) {
+        if (tok.updating && !updating_ && !suspended_.empty()) suspended_.pop_back();
         updating_ = tok.updating;
         evaluating_ = tok.evaluating;
     }
@@ -493,38 +503,25 @@ public:
             bool prevUpdating;
             Id prevEvaluating;
             Id prevOutsideRun;
-            ~Guard() { updating = prevUpdating; evaluating = prevEvaluating; outsideRun = prevOutsideRun; }
-        } guard{updating_, evaluating_, outsideRunNode_, updating_, evaluating_, outsideRunNode_};
+            std::vector<Id>& suspended;
+            std::size_t prevSuspended;
+            ~Guard() {
+                updating = prevUpdating; evaluating = prevEvaluating; outsideRun = prevOutsideRun;
+                suspended.resize(prevSuspended);
+            }
+        } guard{updating_, evaluating_, outsideRunNode_, updating_, evaluating_, outsideRunNode_, suspended_, suspended_.size()};
         updating_ = true;
         evaluating_ = id;
         outsideRunNode_ = id;
         return std::forward<F>(fn)();
     }
-    /// Runs `fn` with the active update context temporarily cleared.
+    /// Runs `fn` with the active update context suspended as ``clearUpdate`` does.
     template<class F> decltype(auto) withoutUpdate(F&& fn) {
         struct Guard {
-            bool& updating;
-            Id& evaluating;
-            std::function<void()>& cancelActive;
-            std::function<bool()>& currentCancelled;
-            bool& lastUpdateCancelled;
-            bool prevUpdating;
-            Id prevEvaluating;
-            std::function<void()> prevCancelActive;
-            std::function<bool()> prevCurrentCancelled;
-            bool prevLastUpdateCancelled;
-            ~Guard() {
-                updating = prevUpdating;
-                evaluating = prevEvaluating;
-                cancelActive = std::move(prevCancelActive);
-                currentCancelled = std::move(prevCurrentCancelled);
-                lastUpdateCancelled = prevLastUpdateCancelled;
-            }
-        } guard{updating_, evaluating_, cancelActive_, currentCancelled_, lastUpdateCancelled_,
-                updating_, evaluating_, std::move(cancelActive_), std::move(currentCancelled_), lastUpdateCancelled_};
-        updating_ = false;
-        evaluating_ = {};
-        lastUpdateCancelled_ = false;
+            Graph& graph;
+            UpdateToken token;
+            ~Guard() { graph.setUpdate(token); }
+        } guard{*this, clearUpdate()};
         return std::forward<F>(fn)();
     }
     /// Runs `body` with cooperative `deadline` in effect, restoring the previous deadline on exit.
@@ -574,14 +571,11 @@ public:
     }
     /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
     void prefetchValue(Id id);
-    /// Prefetches `id` and reports whether that update pass was cancelled.
-    bool prefetchValueChecked(Id id) {
-        lastUpdateCancelled_ = false;
-        prefetchValue(id);
-        return lastUpdateCancelled_;
-    }
     /// Drains pending context update callbacks if `id` is rule-backed and then prefetches `id`.
     void prepareExternalRead(Id id);
+    /// Counts the read of a rule from outside of any update, and runs the update callbacks that waited for it.
+    /// - Returns: Whether they ran.
+    bool beginTransaction();
     /// Advances the invalidation-notification epoch on an external read (`AGGraphGetValue`).
     void noteExternalRead() { ++invalidationNotifyEpoch_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
@@ -729,13 +723,7 @@ public:
         auto& n = node(a.id);
         if (n.kind == NodeKind::direct) {
             if (n.evaluate) {
-                ++transactionCount_;
-                bool refreshed = needsUpdate_;
-                if (needsUpdate_) {
-                    needsUpdate_ = false;
-                    clearContextNeedsUpdate();
-                    drainUpdateCallbacks();
-                }
+                bool refreshed = beginTransaction();
                 if (n.dirty || !n.value.has_value()) {
                     update(a.id);
                     refreshed = true;
@@ -746,14 +734,7 @@ public:
             }
             return std::any_cast<const T&>(n.value);
         }
-        if (isRuleBacked(a.id)) {
-            ++transactionCount_;
-            if (needsUpdate_) {
-                needsUpdate_ = false;
-                clearContextNeedsUpdate();
-                drainUpdateCallbacks();
-            }
-        }
+        if (isRuleBacked(a.id)) beginTransaction();
         if (n.dirty || n.pendingView || !n.value.has_value()) update(a.id);
         return stored(a);
     }

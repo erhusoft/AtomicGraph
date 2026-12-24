@@ -189,19 +189,20 @@ int main() {
 
         auto x = g.input<int>(g.root(), 42);
         bool sawUpdating = false;
-        bool sawWithoutUpdating = true;
+        bool sawSuspended = false;
         int externalRead = 0;
         auto r = g.rule<int>(g.root(), [&](Context& c) -> RuleTask {
             sawUpdating = g.isUpdating() && g.counter(CounterQueryType::threadUpdating) == 1;
             g.withoutUpdate([&] {
-                sawWithoutUpdating = g.isUpdating() || g.counter(CounterQueryType::threadUpdating) != 0;
+                // Nobody reads, but the update has not ended.
+                sawSuspended = !g.isUpdating() && g.counter(CounterQueryType::threadUpdating) == 1;
                 externalRead = g.value(x);
             });
             co_return (co_await c.read(x)) + 1;
         });
         CHECK(g.value(r) == 43);
         CHECK(sawUpdating);
-        CHECK(!sawWithoutUpdating);
+        CHECK(sawSuspended);
         CHECK(externalRead == 42);
 
         int rootObs = 0;

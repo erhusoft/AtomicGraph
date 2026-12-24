@@ -94,10 +94,10 @@ void Graph::invalidate(Id id) {
     pendingInvalidations_.push_back(id);
     if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
     if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
-    if (!updating_ && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
+    if (!insideUpdate() && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
 }
 void Graph::flushInvalidations() {
-    if (updating_ || deferring_ || invalidating_) return;
+    if (insideUpdate() || deferring_ || invalidating_) return;
     invalidating_ = true;
     struct Reset { bool& flag; ~Reset() { flag = false; } } reset{invalidating_};
     while (!pendingInvalidations_.empty()) {
@@ -175,7 +175,9 @@ void Graph::endDeferringInvalidation(bool wasDeferring) {
 void Graph::invalidate() {
     if (invalidated_) return;
     if (updating_) throw std::logic_error("Cannot invalidate graph during update");
+    // Nothing makes the end of the whole graph wait.
     deferring_ = 0;
+    suspended_.clear();
     flushInvalidations();
     std::vector<Id> live;
     for (auto& slot : subgraphs_) {

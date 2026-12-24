@@ -42,8 +42,19 @@ std::shared_ptr<GraphContext> Graph::makeSharedContext() {
     return ctx;
 }
 
+bool Graph::beginTransaction() {
+    // What is read while an update is left aside belongs to it.
+    if (insideUpdate()) return false;
+    ++transactionCount_;
+    if (!needsUpdate_) return false;
+    needsUpdate_ = false;
+    clearContextNeedsUpdate();
+    drainUpdateCallbacks();
+    return true;
+}
+
 void Graph::drainUpdateCallbacks() {
-    if (updating_ || inUpdateCallback_) return;
+    if (insideUpdate() || inUpdateCallback_) return;
     inUpdateCallback_ = true;
     struct Guard { bool& flag; ~Guard() { flag = false; } } guard{inUpdateCallback_};
     struct PendingCallback {
@@ -86,9 +97,12 @@ void Graph::clearContextNeedsUpdate() {
 }
 
 bool Graph::isContextUpdating(std::uint32_t sgContext) const {
-    if (!updating_ || !evaluating_ || !contains(evaluating_)) return false;
-    auto ownerId = node(evaluating_).owner;
-    return isLive(ownerId) && subgraph(ownerId).context == sgContext;
+    auto belongs = [&](Id reader) {
+        if (!reader || !contains(reader)) return false;
+        auto ownerId = node(reader).owner;
+        return isLive(ownerId) && subgraph(ownerId).context == sgContext;
+    };
+    return (updating_ && belongs(evaluating_)) || std::any_of(suspended_.begin(), suspended_.end(), belongs);
 }
 
 void Graph::sortSubgraphsForInvalidation(std::vector<Id>& ids) const {
@@ -227,8 +241,9 @@ std::uint64_t Graph::counter(CounterQueryType query) const {
     case CounterQueryType::createdSubgraphs: return createdSubgraphs_;
     case CounterQueryType::contextID: return contextCounterID_;
     case CounterQueryType::graphID: return graphCounterID_;
-    case CounterQueryType::contextThreadUpdating: return updating_ ? 1 : 0;
-    case CounterQueryType::threadUpdating: return updating_ ? 1 : 0;
+    case CounterQueryType::contextThreadUpdating:
+        return defaultContext_ && isContextUpdating(defaultContext_->subgraphContext_) ? 1 : 0;
+    case CounterQueryType::threadUpdating: return insideUpdate() ? 1 : 0;
     case CounterQueryType::contextNeedsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::needsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::mainThreadUpdates: return updateCount_ + mainHandlerPasses_;
@@ -270,23 +285,7 @@ void Graph::prepareExternalRead(Id id) {
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     noteExternalRead();
     const auto& n = node(id);
-    if (n.kind == NodeKind::direct) {
-        if (n.evaluate) {
-            ++transactionCount_;
-            if (needsUpdate_) {
-                needsUpdate_ = false;
-                clearContextNeedsUpdate();
-                drainUpdateCallbacks();
-            }
-        }
-    } else if (isRuleBacked(id)) {
-        ++transactionCount_;
-        if (needsUpdate_) {
-            needsUpdate_ = false;
-            clearContextNeedsUpdate();
-            drainUpdateCallbacks();
-        }
-    }
+    if (n.kind == NodeKind::direct ? static_cast<bool>(n.evaluate) : isRuleBacked(id)) beginTransaction();
     prefetchValue(id);
 }
 

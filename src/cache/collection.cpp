@@ -143,7 +143,7 @@ void Graph::destroyNode(Id id) {
     if (wasIndirect && liveIndirectNodes_) --liveIndirectNodes_;
 }
 void Graph::collectCache(std::uint8_t maxAge) {
-    if (updating_ || invalidating_ || deferring_) return;
+    if (insideUpdate() || invalidating_ || deferring_) return;
     for (auto& slot : subgraphs_) if (slot.object && slot.object->cache)
         for (auto id : slot.object->cache->collect(maxAge)) freeNode(id);
 }
