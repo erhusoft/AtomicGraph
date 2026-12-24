@@ -123,5 +123,7 @@ public:
         visitEpoch_[idx] = epoch;
         return true;
     }
+    /// Whether slot `idx` was last visited in `epoch`.
+    bool isVisited(std::uint32_t idx, std::uint32_t epoch) const { return visitEpoch_[idx] == epoch; }
 };
 }

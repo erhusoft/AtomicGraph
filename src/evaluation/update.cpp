@@ -54,7 +54,8 @@ bool Graph::commitValue(Id id, std::any value) {
 void Graph::propagate(Id id) {
     // Native propagation marks every active frame, including suspended update contexts.
     ++propagationEpoch_;
-    auto epoch = nodes_.nextVisitEpoch();
+    // An indirect has no bit for the main thread, so the ones that were reached with it have an epoch of their own.
+    const auto epoch = nodes_.nextVisitEpoch(), mainThreadEpoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
         // Looking for the edge of each reader costs as much as all its inputs.
         if (!node(src).hasUnprefetchedReaders) return;
@@ -69,10 +70,13 @@ void Graph::propagate(Id id) {
         if (!contains(next)) return false;
         auto& n = nodes_.at(next.index());
         const bool direct = n.kind == NodeKind::direct;
-        const bool firstVisit = nodes_.markVisited(next.index(), epoch);
-        // The main-thread requirement can propagate into a reader already reached by another path.
+        const bool mutableIndirect = n.kind == NodeKind::indirect;
+        const bool firstVisit = !nodes_.isVisited(next.index(), epoch) && !nodes_.isVisited(next.index(), mainThreadEpoch);
+        // The main-thread requirement can propagate into a reader already reached by another path, also through a view.
         const bool newlyMainThreadDirty = direct && mainThread && !n.mainThreadDirty;
-        if (!firstVisit && !newlyMainThreadDirty) return false;
+        const bool newlyThroughView = mutableIndirect && mainThread && !nodes_.isVisited(next.index(), mainThreadEpoch);
+        if (!firstVisit && !newlyMainThreadDirty && !newlyThroughView) return false;
+        if (firstVisit || newlyThroughView) nodes_.markVisited(next.index(), newlyThroughView ? mainThreadEpoch : epoch);
         const bool wasDirty = n.dirty;
         n.mainThreadDirty |= newlyMainThreadDirty;
         if (nodeTracked(next.index()))
@@ -95,13 +99,12 @@ void Graph::propagate(Id id) {
         // (Compute's propagate_dirty sets their output edges unconditionally). Subtrees
         // beyond an already-dirty regular node re-validate on demand when read, so
         // eager marking through them is redundant and diverges from native order.
-        const bool mutableIndirect = n.kind == NodeKind::indirect;
         // Native fires the cross-context invalidation callback synchronously inside
         // propagate_dirty for newly dirtied direct nodes and for mutable indirects
         // (even when already dirty) that carry a cross-context input and that some rule or
         // indirect reads, delivering the root invalidated attribute `id`. An offset that
         // nobody reads is not a reader.
-        if (contains(next) && (mutableIndirect || !wasDirty)
+        if (contains(next) && (mutableIndirect ? firstVisit : !wasDirty)
             && !node(next).terminalOutputs.empty() && node(next).hasCrossContextInput) {
             notifyCrossContextInvalidation(id, next);
         }
@@ -177,7 +180,7 @@ bool Graph::takeInitialValue(Id id) {
     commitValue(id, std::move(value));
     return true;
 }
-void Graph::update(Id target) {
+void Graph::update(Id target, bool dependenciesUpdated) {
     node(target);
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     if (!node(target).dirty && !node(target).pendingView) return;
@@ -257,6 +260,9 @@ void Graph::update(Id target) {
         countRead(pushed);
         stack.back().changed = pushed.force || !pushed.value.has_value();
         stack.back().view = pushed.kind != NodeKind::direct;
+        // Those of the views from the target on.
+        stack.back().dependencyUpdated = dependenciesUpdated
+            && std::all_of(stack.begin(), stack.end(), [](const Frame& f) { return f.view; });
         stack.back().cyclesBefore = cycleCount_;
         stack.back().propagationEpoch = propagationEpoch_;
         maxDepth_ = std::max(maxDepth_, stack.size());

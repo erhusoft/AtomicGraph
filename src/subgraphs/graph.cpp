@@ -284,13 +284,29 @@ void Graph::cancelUpdateIfNeeded() {
     if (hasDeadlinePassed()) cancelUpdate();
 }
 
-void Graph::prefetchValue(Id id) {
+bool Graph::beginTransaction(Id view) {
+    // What is read while an update is left aside belongs to it.
+    const bool separate = !insideUpdate();
+    if (separate) {
+        for (auto at = view; contains(at) && node(at).kind != NodeKind::direct; at = node(at).source) {
+            const auto dependency = node(at).dependency();
+            if (!contains(dependency)) continue;
+            drainUpdateCallbacks();
+            if (contains(dependency)) prefetchValue(dependency);
+            if (!contains(at)) break;
+        }
+    }
+    if (contains(view) && isRuleBacked(view)) beginTransaction();
+    return separate;
+}
+
+void Graph::prefetchValue(Id id, bool dependenciesUpdated) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     auto& n = node(id);
     if (n.kind == NodeKind::direct && !n.evaluate && !n.value.has_value())
         throw std::logic_error("External attribute has no value");
-    if (n.dirty || n.pendingView || !n.hasValue()) update(id);
+    if (n.dirty || n.pendingView || !n.hasValue()) update(id, dependenciesUpdated);
 }
 
 void Graph::prepareExternalRead(Id id) {
@@ -298,9 +314,10 @@ void Graph::prepareExternalRead(Id id) {
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     noteExternalRead();
     const auto& n = node(id);
-    if (n.kind != NodeKind::direct) beginTransaction(id);
+    bool dependenciesUpdated = false;
+    if (n.kind != NodeKind::direct) dependenciesUpdated = beginTransaction(id);
     else if (n.evaluate) beginTransaction();
-    prefetchValue(id);
+    prefetchValue(id, dependenciesUpdated);
 }
 
 ObserverId Graph::onValueChanged(Id id, std::function<void()> callback) {

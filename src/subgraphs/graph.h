@@ -281,7 +281,9 @@ class Graph {
     /// Parks a cached attribute when it has no readers.
     void parkIfUnreferenced(Id id);
     /// Evaluates a dirty attribute by its identifier.
-    void update(Id id);
+    /// - Parameter dependenciesUpdated: For a view, whether what it depends on has already had its update, and so have those
+    ///   of the views that it follows. They may still be out of date, if they were cancelled.
+    void update(Id id, bool dependenciesUpdated = false);
     /// Propagates dirtiness from a changed attribute.
     void propagate(Id id);
     /// Asks the handler of the main thread to run the rest of an update.
@@ -690,7 +692,8 @@ public:
         };
     }
     /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
-    void prefetchValue(Id id);
+    /// - Parameter dependenciesUpdated: See ``update(_:dependenciesUpdated:)``.
+    void prefetchValue(Id id, bool dependenciesUpdated = false);
     /// Does what reading `id` from outside of any update begins with, and brings it up to date.
     void prepareExternalRead(Id id);
     /// Counts the read of a rule from outside of any update, and runs the update callbacks that waited for it.
@@ -703,12 +706,10 @@ public:
         drainUpdateCallbacks();
         return true;
     }
-    /// ``beginTransaction`` for an indirect or an offset, if there is a rule behind it. Its dependencies are brought up to
-    /// date first, which begins an update too, even with nothing to run.
-    void beginTransaction(Id view) {
-        if (needsUpdate_ && hasDependencyBehind(view)) drainUpdateCallbacks();
-        if (isRuleBacked(view)) beginTransaction();
-    }
+    /// ``beginTransaction`` for an indirect or an offset, if there is a rule behind it. First comes what each view on the
+    /// way depends on, in an update of its own, which begins even with nothing to run.
+    /// - Returns: Whether those are done, so that the read is only of what the view follows.
+    bool beginTransaction(Id view);
     /// Counts a read from outside of any update.
     void noteExternalRead() { ++externalReadCount_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
@@ -911,8 +912,8 @@ public:
             }
             return std::any_cast<const T&>(n.value);
         }
-        beginTransaction(a.id);
-        if (n.dirty || n.pendingView || !n.hasValue()) update(a.id);
+        const bool dependenciesUpdated = beginTransaction(a.id);
+        if (n.dirty || n.pendingView || !n.hasValue()) update(a.id, dependenciesUpdated);
         return stored(a);
     }
     /// Reads a live weak attribute, or returns no value if it has expired.
