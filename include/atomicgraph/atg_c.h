@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 6u
+#define ATG_ABI_VERSION_MINOR 7u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -134,6 +134,13 @@ typedef void (*atg_destroy_value_fn)(void* ptr, void* type_ctx);
 /// - Parameter type_ctx: The context supplied by the type descriptor.
 /// - Returns: Whether the values compare equal.
 typedef bool (*atg_equal_fn)(const void* lhs, const void* rhs, void* type_ctx);
+/// Callback that tests whether two live values are as good as each other in one comparison mode.
+/// - Parameter lhs: The first value.
+/// - Parameter rhs: The second value.
+/// - Parameter mode: The mode of the attribute that has the values.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
+/// - Returns: Whether the values compare equal.
+typedef bool (*atg_equal_in_mode_fn)(const void* lhs, const void* rhs, atg_compare_mode_t mode, void* type_ctx);
 /// Callback that releases a retained callback or type context.
 /// - Parameter ctx: The context to release exactly once.
 typedef void (*atg_destroy_ctx_fn)(void* ctx);
@@ -151,6 +158,7 @@ typedef struct atg_type_desc_t {
     void* type_ctx;                   /* Opaque context owned by engine once registered. */
     atg_destroy_ctx_fn destroy_ctx;   /* Optional destructor for type_ctx. */
     atg_move_init_fn move_init;       /* Optional; NULL copies and destroys instead. */
+    atg_equal_in_mode_fn equal_in_mode; /* Optional (ABI 1.7); decides in every mode. */
 } atg_type_desc_t;
 
 /* =========================================================================

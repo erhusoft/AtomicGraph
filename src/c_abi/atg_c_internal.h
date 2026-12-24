@@ -75,6 +75,7 @@ struct TypeRecord {
     atg_copy_init_fn copy_init = nullptr;
     atg_destroy_value_fn destroy = nullptr;
     atg_equal_fn equal = nullptr;
+    atg_equal_in_mode_fn equal_in_mode = nullptr;
     void* type_ctx = nullptr;
     atg_destroy_ctx_fn destroy_ctx = nullptr;
     atg_move_init_fn move_init = nullptr;
@@ -115,6 +116,11 @@ struct TypeRecord {
         if (coldModes.load(std::memory_order_acquire) & bit) {
             coldModes.fetch_and(static_cast<std::uint8_t>(~bit), std::memory_order_acq_rel);
             return std::memcmp(lhs, rhs, size) == 0;
+        }
+        if (equal_in_mode) {
+            // Only an `==` may tell apart two plain values with the same bytes, and that mode is the one that uses it.
+            if (isPOD() && mode != ATG_COMPARE_EQUATABLE_ALWAYS && std::memcmp(lhs, rhs, size) == 0) return true;
+            return equal_in_mode(lhs, rhs, mode, type_ctx);
         }
         switch (mode) {
         case ATG_COMPARE_BITWISE:

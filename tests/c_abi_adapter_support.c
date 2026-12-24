@@ -1,6 +1,7 @@
 #include "atomicgraph/atg_c.h"
 #include <stdalign.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,36 @@ static bool write_tagged(atg_graph_t* g, atg_attr_id_t attr, atg_type_id_t type,
     bool changed = false;
     C_CHECK(atg_attr_set_value(g, attr, type, &next, &changed) == ATG_OK);
     return changed;
+}
+
+/* With `equal_in_mode` the type decides in every mode. It counts the times, and in the last mode nothing is equal. */
+static int asked[4];
+static bool tagged_equal_in_mode(const void* lhs, const void* rhs, atg_compare_mode_t mode, void* ctx) {
+    ++asked[mode];
+    return mode != ATG_COMPARE_EQUATABLE_ALWAYS && tagged_equal(lhs, rhs, ctx);
+}
+
+static void check_equal_in_mode(atg_graph_t* g, atg_subgraph_id_t root, uint32_t struct_size) {
+    const bool is_known = struct_size == sizeof(atg_type_desc_t);
+    atg_type_desc_t desc = {
+        .struct_size = struct_size,
+        .size = sizeof(tagged_t), .align = alignof(tagged_t),
+        .flags = ATG_TYPE_FLAG_POD, .equal_in_mode = tagged_equal_in_mode
+    };
+    atg_type_id_t type = ATG_TYPE_NIL;
+    C_CHECK(atg_type_register(g, &desc, &type) == ATG_OK);
+    for (int mode = 0; mode < 4; ++mode) {
+        const bool is_last = mode == ATG_COMPARE_EQUATABLE_ALWAYS;
+        tagged_t value = {10, 1};
+        atg_attr_id_t input = ATG_ATTR_NIL;
+        C_CHECK(atg_attr_create_input(g, root, type, (atg_compare_mode_t)mode, &value, &input) == ATG_OK);
+        asked[mode] = 0;
+        /* The bytes are enough for a plain value, except where an `==` decides. */
+        C_CHECK(write_tagged(g, input, type, 1) == (is_known && is_last));
+        C_CHECK(asked[mode] == (is_known && is_last ? 1 : 0));
+        C_CHECK(write_tagged(g, input, type, 2) == (!is_known || is_last));
+        C_CHECK(asked[mode] == (!is_known ? 0 : is_last ? 2 : 1));
+    }
 }
 
 typedef struct probe_t {
@@ -71,6 +102,10 @@ int main(void) {
     C_CHECK(write_tagged(g, always, tagged, 2) == true);
     C_CHECK(write_tagged(g, always, tagged, 3) == false);
     C_CHECK(write_tagged(g, bitwise, tagged, 3) == true);
+
+    check_equal_in_mode(g, root, sizeof(atg_type_desc_t));
+    /* A descriptor of the version before does not have it. */
+    check_equal_in_mode(g, root, offsetof(atg_type_desc_t, equal_in_mode));
 
     atg_type_desc_t int_desc = {
         .struct_size = sizeof(atg_type_desc_t),

@@ -85,7 +85,8 @@ atg_status_t atg_graph_root_subgraph(const atg_graph_t* graph, atg_subgraph_id_t
 
 atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, atg_type_id_t* out_type) {
     if (!graph || !desc || !out_type) return setError(ATG_ERR_INVALID_ARG, "null argument");
-    if (desc->struct_size < sizeof(atg_type_desc_t))
+    // The version before `equal_in_mode` is as good.
+    if (desc->struct_size < offsetof(atg_type_desc_t, equal_in_mode))
         return setError(ATG_ERR_INVALID_ARG, "invalid atg_type_desc_t struct_size");
     if (desc->align == 0 || (desc->align & (desc->align - 1)) != 0)
         return setError(ATG_ERR_INVALID_ARG, "align must be a non-zero power of two");
@@ -110,6 +111,7 @@ atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, 
         rec->type_ctx = desc->type_ctx;
         rec->destroy_ctx = desc->destroy_ctx;
         rec->move_init = desc->move_init;
+        if (desc->struct_size >= sizeof(atg_type_desc_t)) rec->equal_in_mode = desc->equal_in_mode;
         graph->types.push_back(std::move(rec));
         *out_type = static_cast<atg_type_id_t>(graph->types.size());
         return ATG_OK;
