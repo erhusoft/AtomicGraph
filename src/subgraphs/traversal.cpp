@@ -32,7 +32,7 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
     endDeferringInvalidation(defer);
 }
 void Graph::updateSubgraph(Id root, std::uint8_t flags) {
-    if (!updating_ && isValid(root)) drainUpdateCallbacks();
+    if (isValid(root)) drainUpdateCallbacks();
     std::vector<Id> stack;
     bool beganSubgraphUpdate = false;
     if (isDirtySubgraph(root, flags)) {

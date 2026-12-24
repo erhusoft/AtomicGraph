@@ -51,7 +51,6 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
 void Graph::propagate(Id id) {
     // Native propagation marks every active frame, including suspended update contexts.
     ++propagationEpoch_;
-    ++invalidationNotifyEpoch_;
     auto epoch = nodes_.nextVisitEpoch();
     auto markUnprefetched = [&](Id src) {
         // Looking for the edge of each reader costs as much as all its inputs.
@@ -96,10 +95,11 @@ void Graph::propagate(Id id) {
         const bool mutableIndirect = n.kind == NodeKind::indirect;
         // Native fires the cross-context invalidation callback synchronously inside
         // propagate_dirty for newly dirtied direct nodes and for mutable indirects
-        // (even when already dirty) that carry a cross-context input and have outputs,
-        // delivering the root invalidated attribute `id`.
+        // (even when already dirty) that carry a cross-context input and that some rule or
+        // indirect reads, delivering the root invalidated attribute `id`. An offset that
+        // nobody reads is not a reader.
         if (contains(next) && (mutableIndirect || !wasDirty)
-            && !node(next).outputs.empty() && node(next).hasCrossContextInput) {
+            && !node(next).terminalOutputs.empty() && node(next).hasCrossContextInput) {
             notifyCrossContextInvalidation(id, next);
         }
         return contains(next) && (mutableIndirect || !wasDirty || newlyMainThreadDirty);
@@ -198,13 +198,10 @@ void Graph::update(Id target) {
         return;
     }
     updating_ = true;
-    bool graphUpdateTraced = defaultContext_ && defaultContext_->updateCallback_ != nullptr;
     if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdate, target);
-    if (graphUpdateTraced && traceTable_ && traceTable_->beginGraphUpdate) traceTable_->beginGraphUpdate();
     struct Reset {
         Graph& graph;
         Id target;
-        bool& graphUpdateTraced;
         // Those of the update left aside while this one runs, if any.
         std::size_t suspended;
         ActiveUpdate* outer;
@@ -213,10 +210,8 @@ void Graph::update(Id target) {
             graph.suspended_.resize(suspended);
             graph.activeUpdate_ = outer;
             if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
-            if (graphUpdateTraced && graph.traceTable_ && graph.traceTable_->endGraphUpdate)
-                graph.traceTable_->endGraphUpdate();
         }
-    } reset{*this, target, graphUpdateTraced, suspended_.size(), activeUpdate_};
+    } reset{*this, target, suspended_.size(), activeUpdate_};
     struct Frame {
         Id id;
         std::size_t next = 0;

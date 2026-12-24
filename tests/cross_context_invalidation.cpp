@@ -266,6 +266,8 @@ int main() {
             (void)g.value(dummy);
         });
 
+        // Nothing is told until something is read from outside for the first time.
+        (void)g.value(dummy);
         // Leaf indirect with no outputs does not fire.
         g.set(pair, Pair{1, 11});
         CHECK(payloads.empty());

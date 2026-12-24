@@ -91,7 +91,7 @@ class Graph {
     Id root_;
     std::size_t maxDepth_ = 0;
     std::uint64_t flagCounter_ = 0;
-    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
+    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false;
     /// An update under way and the one that was left aside for it to run, if any.
     struct ActiveUpdate {
         /// What is asked of its frames, whose type only the evaluation knows.
@@ -110,7 +110,8 @@ class Graph {
     ActiveUpdate* activeUpdate_ = nullptr;
     unsigned deferring_ = 0;
     /// The readers of the updates under way that ``clearUpdate`` or ``withoutUpdate`` left aside, from the outermost.
-    /// Nothing is read on their behalf meanwhile, but what waits for the end of an update still waits for theirs.
+    /// Nothing is read on their behalf meanwhile, but what waits for the end of an update still waits for theirs. There is
+    /// one of no reader while the update callbacks run.
     std::vector<Id> suspended_;
     /// Whether some update has not ended yet, be it left aside or not.
     bool insideUpdate() const { return updating_ || !suspended_.empty(); }
@@ -128,7 +129,9 @@ class Graph {
     std::uint64_t changeCount_ = 0;
     std::uint64_t invalidationCount_ = 0;
     std::uint64_t propagationEpoch_ = 0;
-    std::uint64_t invalidationNotifyEpoch_ = 1;
+    /// How many times something was read from outside of any update. A context is told of what others change once between
+    /// one and the next.
+    std::uint64_t externalReadCount_ = 0;
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     std::function<void(const std::function<void()>&)> mainThreadHandler_;
     ObserverId nextObserverId_ = 1;
@@ -170,18 +173,21 @@ class Graph {
     void clearSubgraphTree(Id sg);
     /// Checks whether an attribute ultimately depends on a rule.
     bool isRuleBacked(Id id) const;
+    /// Whether an indirect attribute with a dependency is behind `id`, or is it.
+    bool hasDependencyBehind(Id id) const;
+    /// Whether some context other than `context` has not ended.
+    bool hasContextBesides(const GraphContext& context) const;
     /// Checks whether a subgraph context is currently evaluating a rule.
     bool isContextUpdating(std::uint32_t sgContext) const;
     /// Marks a subgraph context as invalidated.
     void invalidateContext(std::uint32_t sgContext);
     void sortSubgraphsForInvalidation(std::vector<Id>& ids) const;
-    /// Notifies a consumer context of a source invalidation.
+    /// Tells the context of `consumer` that `source`, of another one, has changed, unless it was told of some change since
+    /// the last time that something was read from outside.
     void notifyCrossContextInvalidation(Id source, Id consumer);
     /// Resolves a projection (offset) or indirect attribute to its backing attribute
     /// for breadth-first searches.
     Id resolveForSearch(Id id) const;
-    /// Clears pending update flags on graph contexts.
-    void clearContextNeedsUpdate();
     /// Returns the current subgraph or rejects a missing scope.
     Id requireCurrentSubgraph() const;
     /// Returns the live node for an attribute identifier.
@@ -360,7 +366,10 @@ public:
     GraphContext& defaultContext();
     /// Creates a new shared ``GraphContext`` backed by this graph.
     std::shared_ptr<GraphContext> makeSharedContext();
-    /// Invokes and clears pending update callbacks on all contexts when not inside an update.
+    /// Runs the update callbacks of the contexts that asked for one, unless an update has not ended yet.
+    ///
+    /// They run as if in an update with nothing to read for: the subgraphs that they invalidate go later. One that asks
+    /// for another runs after it, unless that one was already waiting.
     void drainUpdateCallbacks();
     /// Returns the thread-local current subgraph if it is still valid, or null ``Id`` otherwise.
     static Id currentSubgraph();
@@ -623,7 +632,7 @@ public:
     }
     /// Prefetches (brings up to date) attribute `id` without returning its value (`Attribute.prefetchValue`).
     void prefetchValue(Id id);
-    /// Drains pending context update callbacks if `id` is rule-backed and then prefetches `id`.
+    /// Does what reading `id` from outside of any update begins with, and brings it up to date.
     void prepareExternalRead(Id id);
     /// Counts the read of a rule from outside of any update, and runs the update callbacks that waited for it.
     /// - Returns: Whether they ran.
@@ -631,12 +640,18 @@ public:
         // What is read while an update is left aside belongs to it.
         if (insideUpdate()) return false;
         ++transactionCount_;
-        return needsUpdate_ && runWaitingCallbacks();
+        if (!needsUpdate_) return false;
+        drainUpdateCallbacks();
+        return true;
     }
-    /// The part of ``beginTransaction`` that is seldom needed.
-    bool runWaitingCallbacks();
-    /// Advances the invalidation-notification epoch on an external read (`AGGraphGetValue`).
-    void noteExternalRead() { ++invalidationNotifyEpoch_; }
+    /// ``beginTransaction`` for an indirect or an offset, if there is a rule behind it. Its dependencies are brought up to
+    /// date first, which begins an update too, even with nothing to run.
+    void beginTransaction(Id view) {
+        if (needsUpdate_ && hasDependencyBehind(view)) drainUpdateCallbacks();
+        if (isRuleBacked(view)) beginTransaction();
+    }
+    /// Counts a read from outside of any update.
+    void noteExternalRead() { ++externalReadCount_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
     ObserverId onValueChanged(Id id, std::function<void()> callback);
     /// Removes a previously registered value-change observer from attribute `id`.
@@ -737,16 +752,17 @@ public:
     /// Only for a reader that is up to date it comes after, so that what changes then is not new for it.
     void readInput(Id reader, Id source) {
         const auto update = [&](bool tells) {
-            if (tells && needsUpdate_ && !insideUpdate()) runWaitingCallbacks();
+            if (tells && needsUpdate_) drainUpdateCallbacks();
             withoutUpdate([&] { prefetchValue(source); });
         };
         if (!node(reader).dirty && findInput(node(reader), source) == std::string::npos) update(true);
         const auto& n = node(source);
         const bool outdated = n.dirty || n.pendingView || !n.value.has_value();
         recordDynamicRead(reader, source);
-        if (!outdated) return;
+        const bool begins = needsUpdate_ && hasDependencyBehind(source);
+        if (!outdated && !begins) return;
         // A view is out of date until it is read, but there may be nothing to run behind it.
-        update(needsUpdate_ && needsRun(source));
+        update(begins || (needsUpdate_ && needsRun(source)));
         propagateMainRef(reader, source, false);
     }
     /// Whether to read `id` some rule has to run, or at least to be looked at.
@@ -824,7 +840,7 @@ public:
             }
             return std::any_cast<const T&>(n.value);
         }
-        if (isRuleBacked(a.id)) beginTransaction();
+        beginTransaction(a.id);
         if (n.dirty || n.pendingView || !n.value.has_value()) update(a.id);
         return stored(a);
     }

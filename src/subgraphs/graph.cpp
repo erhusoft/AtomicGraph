@@ -42,54 +42,54 @@ std::shared_ptr<GraphContext> Graph::makeSharedContext() {
     return ctx;
 }
 
-bool Graph::runWaitingCallbacks() {
-    needsUpdate_ = false;
-    clearContextNeedsUpdate();
-    drainUpdateCallbacks();
-    return true;
-}
-
 void Graph::drainUpdateCallbacks() {
-    if (insideUpdate() || inUpdateCallback_) return;
-    inUpdateCallback_ = true;
-    struct Guard { bool& flag; ~Guard() { flag = false; } } guard{inUpdateCallback_};
-    struct PendingCallback {
-        std::optional<std::uint64_t> orderKey;
-        std::function<void()> run;
-    };
-    for (int iter = 0; iter < 1024; ++iter) {
-        std::vector<PendingCallback> toRun;
-        bool firedAny = false;
-        bool hasRecordedOrder = false;
-        auto enqueue = [&](GraphContext& ctx) {
-            ctx.needsUpdate_ = false;
-            ctx.counterNeedsUpdate_ = false;
-            firedAny = true;
-            if (!ctx.updateCallback_) return;
-            hasRecordedOrder |= ctx.updateCallbackOrderKey_.has_value();
-            toRun.push_back({ctx.updateCallbackOrderKey_, ctx.updateCallback_});
-        };
-        if (defaultContext_ && defaultContext_->needsUpdate_) enqueue(*defaultContext_);
-        std::erase_if(sharedContexts_, [&](const std::weak_ptr<GraphContext>& w) {
-            auto ctx = w.lock();
-            if (!ctx) return true;
-            if (!ctx->invalidated_ && ctx->needsUpdate_) enqueue(*ctx);
-            return false;
-        });
-        if (!firedAny) break;
-        needsUpdate_ = false;
-        if (hasRecordedOrder) {
-            std::stable_sort(toRun.begin(), toRun.end(), [](const auto& a, const auto& b) {
-                return a.orderKey && (!b.orderKey || *a.orderKey < *b.orderKey);
-            });
+    if (!needsUpdate_ || insideUpdate()) return;
+    suspended_.push_back({});
+    struct Guard {
+        Graph& graph;
+        bool ended = false;
+        ~Guard() {
+            graph.suspended_.clear();
+            // If one of them throws, the ones after it still wait.
+            if (!ended) graph.needsUpdate_ = true;
         }
-        for (auto& cb : toRun) cb.run();
+    } guard{*this};
+    struct Waiting {
+        std::optional<std::uint64_t> orderKey;
+        std::weak_ptr<GraphContext> context;
+    };
+    for (int pass = 0; needsUpdate_ && !invalidated_ && pass < 1024; ++pass) {
+        needsUpdate_ = false;
+        std::vector<Waiting> all{{defaultContext_->updateCallbackOrderKey_, defaultContext_}};
+        std::erase_if(sharedContexts_, [&](const std::weak_ptr<GraphContext>& each) {
+            auto context = each.lock();
+            if (context) all.push_back({context->updateCallbackOrderKey_, each});
+            return !context;
+        });
+        std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) {
+            return a.orderKey && (!b.orderKey || *a.orderKey < *b.orderKey);
+        });
+        for (auto& each : all) {
+            // Those before it may have ended it, or have asked for it.
+            auto context = each.context.lock();
+            if (invalidated_ || !context || context->invalidated_ || !std::exchange(context->needsUpdate_, false)) continue;
+            // It may change its own callback.
+            if (auto callback = context->updateCallback_) {
+                if (traceTable_ && traceTable_->beginGraphUpdate) traceTable_->beginGraphUpdate();
+                callback();
+                if (traceTable_ && traceTable_->endGraphUpdate) traceTable_->endGraphUpdate();
+            }
+        }
     }
+    guard.ended = true;
 }
 
-void Graph::clearContextNeedsUpdate() {
-    if (defaultContext_) defaultContext_->counterNeedsUpdate_ = false;
-    for (auto& w : sharedContexts_) if (auto ctx = w.lock()) ctx->counterNeedsUpdate_ = false;
+bool Graph::hasContextBesides(const GraphContext& context) const {
+    auto isOne = [&](const GraphContext& each) { return &each != &context && !each.invalidated_; };
+    return isOne(*defaultContext_) || std::any_of(sharedContexts_.begin(), sharedContexts_.end(), [&](const auto& each) {
+        auto shared = each.lock();
+        return shared && isOne(*shared);
+    });
 }
 
 bool Graph::isContextUpdating(std::uint32_t sgContext) const {
@@ -135,11 +135,14 @@ void Graph::notifyCrossContextInvalidation(Id source, Id consumer) {
     auto targetContext = subgraph(node(consumer).owner).context;
     if (targetContext == sourceContext) return;
     auto deliver = [&](GraphContext& ctx) {
-        if (ctx.invalidated_ || !ctx.invalidationCallback_) return;
-        if (ctx.lastInvalidationEpoch_ == invalidationNotifyEpoch_) return;
-        ctx.lastInvalidationEpoch_ = invalidationNotifyEpoch_;
+        if (ctx.invalidated_ || ctx.toldAtRead_ == externalReadCount_) return;
+        ctx.toldAtRead_ = externalReadCount_;
+        // It may change its own callback.
+        auto callback = ctx.invalidationCallback_;
+        if (!callback) return;
         if (traceTable_ && traceTable_->beginGraphInvalidation) traceTable_->beginGraphInvalidation(source);
-        ctx.invalidationCallback_(source);
+        // What it reads is not an input of the rule that runs, if any.
+        withoutUpdate([&] { callback(source); });
         if (traceTable_ && traceTable_->endGraphInvalidation) traceTable_->endGraphInvalidation(source);
     };
     if (defaultContext_ && defaultContext_->subgraphContext_ == targetContext) {
@@ -201,6 +204,12 @@ bool Graph::isRuleBacked(Id id) const {
     return false;
 }
 
+bool Graph::hasDependencyBehind(Id id) const {
+    for (; contains(id) && node(id).kind != NodeKind::direct; id = node(id).source)
+        if (contains(node(id).dependency())) return true;
+    return false;
+}
+
 bool Graph::hasLiveTerminal(Id id) const { return contains(producerOf(id)); }
 
 ValueState Graph::valueState(Id id) const {
@@ -231,7 +240,7 @@ std::uint64_t Graph::counter(CounterQueryType query) const {
     case CounterQueryType::contextThreadUpdating:
         return defaultContext_ && isContextUpdating(defaultContext_->subgraphContext_) ? 1 : 0;
     case CounterQueryType::threadUpdating: return insideUpdate() ? 1 : 0;
-    case CounterQueryType::contextNeedsUpdate: return needsUpdate_ ? 1 : 0;
+    case CounterQueryType::contextNeedsUpdate: return defaultContext_->needsUpdate_ ? 1 : 0;
     case CounterQueryType::needsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::mainThreadUpdates: return updateCount_ + mainHandlerPasses_;
     case CounterQueryType::edges: {
@@ -272,7 +281,8 @@ void Graph::prepareExternalRead(Id id) {
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
     noteExternalRead();
     const auto& n = node(id);
-    if (n.kind == NodeKind::direct ? static_cast<bool>(n.evaluate) : isRuleBacked(id)) beginTransaction();
+    if (n.kind != NodeKind::direct) beginTransaction(id);
+    else if (n.evaluate) beginTransaction();
     prefetchValue(id);
 }
 

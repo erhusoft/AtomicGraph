@@ -30,7 +30,6 @@ void GraphContext::setNeedsUpdate() {
         throw std::logic_error("GraphContext invalidated");
     bool wasNeeded = needsUpdate_;
     needsUpdate_ = true;
-    counterNeedsUpdate_ = true;
     graph_->markNeedsUpdateFromContext(!wasNeeded);
 }
 
@@ -46,7 +45,7 @@ std::uint64_t GraphContext::counter(CounterQueryType query) const {
     switch (query) {
     case CounterQueryType::contextID: return contextID_;
     case CounterQueryType::graphID: return graphID_;
-    case CounterQueryType::contextNeedsUpdate: return counterNeedsUpdate_ ? 1 : 0;
+    case CounterQueryType::contextNeedsUpdate: return needsUpdate_ ? 1 : 0;
     case CounterQueryType::contextThreadUpdating:
         return graph_->isContextUpdating(subgraphContext_) ? 1 : 0;
     default:
@@ -58,6 +57,7 @@ void GraphContext::invalidate() {
     if (invalidated_) return;
     invalidated_ = true;
     if (!graph_ || graph_->isInvalidated()) return;
-    graph_->invalidateContext(subgraphContext_);
+    if (graph_->hasContextBesides(*this) || graph_->isUpdating()) graph_->invalidateContext(subgraphContext_);
+    else graph_->invalidate();
 }
 }

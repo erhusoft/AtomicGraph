@@ -19,7 +19,7 @@ enum class CounterQueryType;
 /// (`Graph::makeSharedContext()`). All contexts share the graph's attributes and `graphID`, while
 /// maintaining independent `contextID`, `subgraphContext`, `userContext`, update/invalidation
 /// callbacks, and `needsUpdate` flags.
-class GraphContext {
+class GraphContext : public std::enable_shared_from_this<GraphContext> {
     friend class Graph;
     Graph* graph_ = nullptr;
     std::uint64_t contextID_ = 0;
@@ -29,9 +29,9 @@ class GraphContext {
     std::function<void()> updateCallback_;
     std::optional<std::uint64_t> updateCallbackOrderKey_;
     std::function<void(Id)> invalidationCallback_;
-    std::uint64_t lastInvalidationEpoch_ = 0;
+    /// How many reads from outside there had been when it was last told of a change.
+    std::uint64_t toldAtRead_ = 0;
     bool needsUpdate_ = false;
-    bool counterNeedsUpdate_ = false;
     bool invalidated_ = false;
 
     GraphContext(Graph& graph, std::uint64_t contextID, std::uint64_t graphID, std::uint32_t subgraphContext)
@@ -64,8 +64,11 @@ public:
     void setUpdateCallbackOrderKey(std::uint64_t key) { updateCallbackOrderKey_ = key; }
     /// Removes a previously recorded callback order key.
     void clearUpdateCallbackOrderKey() { updateCallbackOrderKey_.reset(); }
-    /// Registers a callback invoked during dirty propagation when another context dirties a
-    /// clean consumer with outputs belonging to this context.
+    /// Registers a callback invoked during dirty propagation when an attribute of another context dirties a clean
+    /// consumer of this one that some rule reads.
+    ///
+    /// It is told the first time only, until something is read from outside of any update: there is nothing new for it
+    /// before that. What it reads is not an input of the rule that runs, if any.
     void setInvalidationCallback(std::function<void(Id)> callback);
     /// Marks this context and its owning graph as needing an update.
     void setNeedsUpdate();
@@ -73,7 +76,8 @@ public:
     Id makeSubgraph(Id parent = {});
     /// Queries a graph or per-context counter.
     std::uint64_t counter(CounterQueryType query) const;
-    /// Invalidates all live subgraphs belonging to this context without affecting other contexts.
+    /// Invalidates all live subgraphs belonging to this context without affecting other contexts. With the last one goes
+    /// the whole graph.
     void invalidate();
 };
 }
