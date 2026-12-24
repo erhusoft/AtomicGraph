@@ -51,6 +51,24 @@ enum ContentEquality {
         return areEqual(shape, lhs, rhs, reach)
     }
 
+    /// Whether two values have the same in some of their bytes: each property that is all in them by its own `==` when it
+    /// has one, as in the whole, and what is there of the others by its bytes.
+    static func areEqual(_ shape: ContentShape, _ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, in range: Range<Int>,
+                         _ reach: Reach) -> Bool {
+        if range.contains(0..<shape.size) { return areEqual(shape, lhs, rhs, reach) }
+        guard case .fields(let fields) = shape.kind else {
+            return memcmp(lhs + range.lowerBound, rhs + range.lowerBound, range.count) == 0
+        }
+        return fields.allSatisfy { field in
+            let part = (field.offset..<field.offset + field.size).clamped(to: range)
+            guard !part.isEmpty else { return true }
+            if part.count == field.size {
+                return areEqual(field.shape, lhs + field.offset, rhs + field.offset, reach)
+            }
+            return memcmp(lhs + part.lowerBound, rhs + part.lowerBound, part.count) == 0
+        }
+    }
+
     static func areEqual(_ shape: ContentShape, _ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer,
                          _ reach: Reach) -> Bool {
         if shape.isDecidedByBytes, memcmp(lhs, rhs, shape.size) == 0 { return true }

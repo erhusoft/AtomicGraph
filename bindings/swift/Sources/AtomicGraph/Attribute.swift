@@ -135,9 +135,12 @@ public struct Attribute<Value>: Hashable {
     }
 
     /// Projects a property of the attribute's value via a key path.
+    ///
+    /// A stored property is shown where it is, as `unsafeOffset(at:as:)` does. Any other takes a rule.
     /// - Parameter keyPath: The key path to project.
-    /// - Returns: A derived attribute holding the projected property.
+    /// - Returns: A derived attribute with the projected property.
     public subscript<U>(keyPath keyPath: KeyPath<Value, U>) -> Attribute<U> {
+        if let offset = MemoryLayout<Value>.offset(of: keyPath) { return unsafeOffset(at: offset) }
         let targetSubgraph = Subgraph.current ?? Subgraph(graph: graph)
         return targetSubgraph.apply {
             Attribute<U>(KeyPathRule(source: self, keyPath: keyPath))
@@ -148,22 +151,8 @@ public struct Attribute<Value>: Hashable {
 private struct KeyPathRule<Root, Value>: Rule {
     let source: Attribute<Root>
     let keyPath: KeyPath<Root, Value>
-    /// Where a stored property is, which is faster to follow than its key path.
-    let offset: Int?
 
-    init(source: Attribute<Root>, keyPath: KeyPath<Root, Value>) {
-        self.source = source
-        self.keyPath = keyPath
-        self.offset = MemoryLayout<Root>.offset(of: keyPath)
-    }
-
-    var value: Value {
-        guard let active = ActiveEvalContext.current else { return source.value[keyPath: keyPath] }
-        guard let offset else { return source.value[keyPath: keyPath] }
-        return active.borrow(source) {
-            UnsafeRawPointer($0).advanced(by: offset).assumingMemoryBound(to: Value.self).pointee
-        }
-    }
+    var value: Value { source.value[keyPath: keyPath] }
 }
 
 /// Bitmask of attribute flags used for subgraph updates and dirty checks.

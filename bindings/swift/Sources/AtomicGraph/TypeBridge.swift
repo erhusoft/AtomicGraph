@@ -99,6 +99,11 @@ final class TypeRegistry {
             equal_in_mode: { lhs, rhs, mode, rawCtx in
                 guard let lhs, let rhs, let rawCtx else { return false }
                 return Unmanaged<TypeBox>.fromOpaque(rawCtx).takeUnretainedValue().isEqual(lhs, rhs, in: mode)
+            },
+            equal_in_range: { lhs, rhs, offset, size, mode, rawCtx in
+                guard let lhs, let rhs, let rawCtx else { return false }
+                return Unmanaged<TypeBox>.fromOpaque(rawCtx).takeUnretainedValue()
+                    .isEqual(lhs, rhs, range: offset..<offset + size, in: mode)
             }
         )
         var out: atg_type_id_t = 0
@@ -131,14 +136,27 @@ private final class TypeBox {
         size = MemoryLayout<T>.size
     }
 
-    func isEqual(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, in mode: atg_compare_mode_t) -> Bool {
-        let known = switch mode {
+    private func knownShape(in mode: atg_compare_mode_t) -> ContentShape? {
+        switch mode {
         case ATG_COMPARE_BITWISE: shapes.0
         case ATG_COMPARE_INDIRECT: shapes.1
         case ATG_COMPARE_EQUATABLE_UNLESS_POD: shapes.2
         default: shapes.3
         }
-        if let known { return ContentEquality.areEqual(known, lhs, rhs, .graph) }
+    }
+
+    /// Compares some of the bytes of two values that are not equal. The first time that values of the type are compared
+    /// all of it goes by bytes.
+    func isEqual(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, range: Range<Int>,
+                 in mode: atg_compare_mode_t) -> Bool {
+        guard let shape = knownShape(in: mode) else {
+            return memcmp(lhs + range.lowerBound, rhs + range.lowerBound, range.count) == 0
+        }
+        return ContentEquality.areEqual(shape, lhs, rhs, in: range, .graph)
+    }
+
+    func isEqual(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, in mode: atg_compare_mode_t) -> Bool {
+        if let known = knownShape(in: mode) { return ContentEquality.areEqual(known, lhs, rhs, .graph) }
         let isAtOnce = ContentEquality.Reach.graph.isAtOnce
         guard let shape = ContentShape.described(type, ComparisonMode(mode), atOnce: isAtOnce) else {
             return memcmp(lhs, rhs, size) == 0

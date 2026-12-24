@@ -183,17 +183,22 @@ extension Attribute {
     }
 
     /// Creates a field projection at a raw byte offset without checking the source layout.
+    ///
+    /// The field may hold references. The projection keeps nothing of its own: it shows the field where it is, so what the
+    /// source lets go of does not live on for it.
     /// - Parameter byteOffset: The byte offset of the projected member.
     /// - Parameter as: The projected member type.
-    /// - Parameter policy: The comparison policy for projected values.
+    /// - Parameter policy: How the projected values are compared, or `nil` to compare them as the source does with that
+    ///   part of its own value.
     /// - Returns: A typed attribute for the projected field.
     public func unsafeOffset<Member>(at byteOffset: Int,
                                      as _: Member.Type = Member.self,
-                                     policy: ValuePolicy = .comparison(.bitwise)) -> Attribute<Member> {
+                                     policy: ValuePolicy? = nil) -> Attribute<Member> {
         let sg = Subgraph.current ?? graph.rootSubgraph
         let memberTid = graph.typeID(for: Member.self)
         var out: atg_attr_id_t = 0
-        atgCheck(atg_attr_create_offset(graph.handle, sg.id, id, memberTid, byteOffset, policy.cMode, &out))
+        let mode = policy?.cMode ?? ATG_COMPARE_AS_WHOLE
+        atgCheck(atg_attr_create_offset(graph.handle, sg.id, id, memberTid, byteOffset, mode, &out))
         return Attribute<Member>(graph: graph, id: out)
     }
 
