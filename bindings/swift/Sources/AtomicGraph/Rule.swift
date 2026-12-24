@@ -121,16 +121,28 @@ final class ActiveEvalContext {
 public protocol Rule {
     /// The value type produced by this rule.
     associatedtype Value
+    /// What to go on with if the rule needs itself before it has a value. By default there is nothing, and it runs again.
+    static var initialValue: Value? { get }
     /// Computes the rule output; attribute reads inside it register dependencies.
     var value: Value { get }
+}
+
+extension Rule {
+    public static var initialValue: Value? { nil }
 }
 
 /// Synchronous stateful rule that updates its own output via `RuleContext`.
 public protocol StatefulRule {
     /// The value type produced by this rule.
     associatedtype Value
+    /// What to go on with if the rule needs itself before it has a value. By default there is nothing, and it runs again.
+    static var initialValue: Value? { get }
     /// Updates the stateful rule output during graph evaluation.
     mutating func updateValue()
+}
+
+extension StatefulRule {
+    public static var initialValue: Value? { nil }
 }
 
 extension Attribute {
@@ -155,6 +167,9 @@ class RuleRecord {
 
     /// Runs the rule, which gives its output to the C context.
     fileprivate func run(_ cCtx: OpaquePointer, in graph: Graph) {}
+
+    /// Writes in `out` what to go on with in a cycle, if the rule has it.
+    fileprivate func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { false }
 
     /// Goes on with a rule that can wait for its inputs.
     fileprivate func resume(_ cCtx: OpaquePointer, in graph: Graph) -> atg_rule_step_t { .finished }
@@ -193,13 +208,16 @@ private final class PlainRuleRecord<R: Rule>: RuleRecord {
         giveOutput(rule.value, to: cCtx)
     }
 
+    override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
+
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
     }
 }
 
 private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
-    var rule: R
+    /// In a cycle the rule runs again before it ends, and both runs change this same one.
+    @exclusivity(unchecked) var rule: R
 
     init(_ rule: R, in graph: Graph) {
         self.rule = rule
@@ -211,6 +229,8 @@ private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
         // What there was before, for a rule that gave nothing.
         if ActiveEvalContext.current?.hasPendingOutput != true { giveOutput(rule.value, to: cCtx) }
     }
+
+    override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
 
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
@@ -225,6 +245,13 @@ private func giveOutput<Value>(_ value: @autoclosure () -> Value, to cCtx: Opaqu
         out.initialize(to: value())
         atgCheck(atg_eval_move_output(cCtx, out))
     }
+}
+
+/// Writes a value, if there is one, where there was nothing.
+private func give<Value>(_ value: Value?, to out: UnsafeMutableRawPointer) -> Bool {
+    guard let value else { return false }
+    out.initializeMemory(as: Value.self, to: value)
+    return true
 }
 
 /// Mutates a rule if it is a `Body`.
@@ -386,7 +413,11 @@ extension Graph {
             },
             rule_ctx: Unmanaged.passRetained(record).toOpaque(),
             destroy_ctx: { RuleRecord.release($0) },
-            initial_value: nil
+            initial_value: nil,
+            initial_in_cycle: { context, out in
+                guard let context, let out else { return false }
+                return RuleRecord.with(context) { record, _ in record.giveInitialValue(to: out) } ?? false
+            }
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, subgraph.id, &desc, &id))
@@ -412,7 +443,8 @@ extension Graph {
             },
             rule_ctx: Unmanaged.passRetained(ResumableRuleRecord(rule, in: self) as RuleRecord).toOpaque(),
             destroy_ctx: { RuleRecord.release($0) },
-            initial_value: nil
+            initial_value: nil,
+            initial_in_cycle: nil
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &id))
