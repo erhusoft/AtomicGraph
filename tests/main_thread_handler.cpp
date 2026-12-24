@@ -99,6 +99,23 @@ void aHandlerThatFails() {
     f.read(main, 2, {"asked", "main", "done"}, 2);
 }
 
+/// What the handler does by itself is no part of the read that waits.
+void whatTheHandlerDoes() {
+    Fixture f;
+    const auto a = f.g.input<int>(f.g.root(), 1), b = f.g.input<int>(f.g.root(), 1);
+    const auto main = f.rule("main", a, true), other = f.rule("other", b, true);
+    f.g.withMainThreadHandler([&](const std::function<void()>& run) {
+        CHECK(f.g.value(other) == 1);
+        f.g.set(b, 2);
+        run();
+        CHECK(f.g.value(other) == 2 && f.g.value(main) == 1);
+        f.g.set(b, 3);
+    }, [&] { CHECK(f.g.value(main) == 1); });
+    CHECK((f.log == std::vector<std::string>{"other", "main", "other"}));
+    CHECK(!hasFlag(f.g.valueState(main.id), ValueState::dirty) && hasFlag(f.g.valueState(other.id), ValueState::dirty));
+    f.g.verify();
+}
+
 ValueState only(Graph& g, Id id) {
     return static_cast<ValueState>(static_cast<std::uint8_t>(g.valueState(id))
         & (static_cast<std::uint8_t>(ValueState::updating) | static_cast<std::uint8_t>(ValueState::selfModified)
@@ -198,6 +215,7 @@ int main() {
     askedByWhoNeedsIt();
     whatAViewDependsOnIsApart();
     aHandlerThatFails();
+    whatTheHandlerDoes();
     stateOfWhatRuns();
     inputsAreNeverOutOfDate();
     referencesOfTheMainThread();
