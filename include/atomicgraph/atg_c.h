@@ -904,7 +904,10 @@ atg_status_t atg_attr_add_input(
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_with_update(
     atg_graph_t* graph, atg_attr_id_t attr, atg_callback_fn cb, void* user_ctx);
-/// Invalidates cached values across the graph.
+/// Makes every rule of the graph run again when it is needed, with all its inputs changed for it.
+///
+/// Values are kept until then, those of the inputs are not touched, and no callback is called. Native stops the program
+/// if it is called while a rule runs; here it is taken.
 /// - Parameter graph: The graph used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_invalidate_all_values(atg_graph_t* graph);

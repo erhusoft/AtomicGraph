@@ -306,7 +306,8 @@ public:
     /// Marks attribute `id` dirty and forced, propagating dirtiness to its outputs.
     // With `again` false, an attribute that was already out of date is not announced a second time.
     void invalidateValue(Id id, bool again = true);
-    /// Marks all rule attributes dirty and forced while preserving their cached values.
+    /// Marks all rule attributes dirty and forced while preserving their cached values, and every input as changed for
+    /// who reads it. Nobody is told.
     void invalidateAllValues();
     /// Invalidates `subgraph` and all same-context descendants, notifying observers before freeing nodes.
     void invalidate(Id subgraph);

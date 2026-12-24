@@ -30,12 +30,15 @@ void Graph::invalidateValue(Id id, bool again) {
 }
 void Graph::invalidateAllValues() {
     for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
-        if (nodes_.isLiveIndex(i) && nodes_.at(i).evaluate) {
-            ++invalidationCount_;
-            auto& n = nodes_.at(i);
-            n.dirty = true; n.force = true; n.selfModified = false;
-            markDirtyFlags(n.owner, n.flags);
-        }
+        if (!nodes_.isLiveIndex(i)) continue;
+        auto& n = nodes_.at(i);
+        // A write stops at a rule that is out of date, so it will not get to the views of one: they have to look.
+        if (n.kind != NodeKind::direct) { n.pendingView = true; continue; }
+        for (auto& e : n.inputs) e.changed = true;
+        if (!n.evaluate) continue;
+        ++invalidationCount_;
+        n.dirty = true; n.force = true; n.selfModified = false;
+        markDirtyFlags(n.owner, n.flags);
     }
 }
 }
