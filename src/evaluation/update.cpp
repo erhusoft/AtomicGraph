@@ -444,9 +444,14 @@ void Graph::update(Id target) {
             auto& e = *it;
             // Also of the ones that go: the rule had them while they got out of date. A write behind a view that was read
             // leaves the view out of date, but there is nothing to run again unless a rule gives it its value.
-            const auto source = producerOf(e.source);
-            const bool srcDirty = e.prefetches && contains(source) && node(source).dirty
-                && ((node(source).cancelledUpdate && !nodes_.timesInStack(source.index()))
+            const Node* source = &node(e.source);
+            const bool isView = source->kind != NodeKind::direct;
+            if (isView) {
+                const auto producer = producerOf(e.source);
+                source = contains(producer) ? &node(producer) : nullptr;
+            }
+            const bool srcDirty = e.prefetches && source && source->dirty
+                && ((source->cancelledUpdate && !nodes_.timesInStack(source->id.index()))
                     || f.propagationEpoch != propagationEpoch_);
             if (srcDirty) anySourceStillDirty = true;
             if (unused(e)) {
@@ -459,7 +464,7 @@ void Graph::update(Id target) {
                 // A cancelled update preserves input edges' changed/seen state so a real input change
                 // still re-runs on the next read while clearing n.force (AGValueStatePending).
                 if (!f.cancelled && !srcDirty) {
-                    if (source != e.source && contains(source)) settleView(e.source);
+                    if (isView && source) settleView(e.source);
                     e.changed = false;
                     if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
                 }
