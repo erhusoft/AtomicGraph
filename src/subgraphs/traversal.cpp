@@ -32,6 +32,8 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
     endDeferringInvalidation(defer);
 }
 void Graph::updateSubgraph(Id root, std::uint8_t flags) {
+    // What a pass brings up to date is not an input of the rule that asks for it.
+    if (updating_) return withoutUpdate([&] { updateSubgraph(root, flags); });
     if (isValid(root)) drainUpdateCallbacks();
     std::vector<Id> stack;
     bool beganSubgraphUpdate = false;

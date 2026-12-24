@@ -277,7 +277,11 @@ void Graph::update(Id target) {
     };
     static constexpr ActiveUpdate::Frames functions{
         [](void* frames) { for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled = true; },
-        [](const void* frames) { return static_cast<const std::vector<Frame>*>(frames)->back().cancelled; },
+        [](const void* frames) -> std::optional<bool> {
+            const auto& all = *static_cast<const std::vector<Frame>*>(frames);
+            if (all.empty()) return {};
+            return all.back().cancelled;
+        },
         [](const void* frames) -> std::optional<bool> {
             const auto& all = *static_cast<const std::vector<Frame>*>(frames);
             for (auto f = all.rbegin(); f != all.rend(); ++f)

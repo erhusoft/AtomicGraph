@@ -63,7 +63,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
         }
     }
     auto srcOffset = s.reservation.offset();
-    bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || consumer == outsideRunNode_));
+    bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || (activeUpdate_ && activeUpdate_->outsideRun)));
     // A source above the last edge extends the last run; any other starts a run. Either may already have an
     // edge, unless the inputs are a single run and the source is above all of them.
     const bool extends = n.inputs.empty() || node(n.inputs.back().source).reservation.offset() < srcOffset;

@@ -97,7 +97,8 @@ class Graph {
         /// What is asked of its frames, whose type only the evaluation knows.
         struct Frames {
             void (*cancel)(void* frames);
-            bool (*wasCancelled)(const void* frames);
+            /// Whether the last one has been cancelled, if there is any left.
+            std::optional<bool> (*wasCancelled)(const void* frames);
             /// Whether the last rule runs again because of a cycle, if there is any rule.
             std::optional<bool> (*runsAgain)(const void* frames);
             /// Takes the output that a rule has given before its end, if it is one of theirs.
@@ -106,6 +107,8 @@ class Graph {
         void* frames;
         const Frames* functions;
         ActiveUpdate* outer;
+        /// It is of ``withUpdate``: the attribute that reads is not running its rule.
+        bool outsideRun = false;
     };
     ActiveUpdate* activeUpdate_ = nullptr;
     unsigned deferring_ = 0;
@@ -115,7 +118,7 @@ class Graph {
     std::vector<Id> suspended_;
     /// Whether some update has not ended yet, be it left aside or not.
     bool insideUpdate() const { return updating_ || !suspended_.empty(); }
-    Id recycling_, evaluating_, outsideRunNode_;
+    Id recycling_, evaluating_;
     std::vector<Id> pendingInvalidations_;
     std::size_t nodeCount_ = 0;
     std::size_t createdNodeCount_ = 0;
@@ -283,14 +286,19 @@ class Graph {
     std::any (*initialValue_)(const Graph& graph, Id id) = nullptr;
 public:
     /// Marks all frames on the active update stack as cancelled, and those of the updates it was started from.
+    ///
+    /// It is also for an update that ``clearUpdate`` left aside, or that waits for the handler of the main thread. In an
+    /// update callback there is nothing to cancel.
     void cancelUpdate() {
-        if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
+        if (!insideUpdate()) throw std::logic_error("No active update");
         for (auto* update = activeUpdate_; update; update = update->outer) update->functions->cancel(update->frames);
     }
-    /// Returns `true` if the currently executing update frame has been cancelled.
+    /// Returns `true` if the currently executing update frame has been cancelled, or the last one of those left aside.
     bool updateWasCancelled() const {
-        if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
-        return activeUpdate_->functions->wasCancelled(activeUpdate_->frames);
+        if (!insideUpdate() || !activeUpdate_) throw std::logic_error("No active update");
+        for (const auto* update = activeUpdate_; update; update = update->outer)
+            if (const auto cancelled = update->functions->wasCancelled(update->frames)) return *cancelled;
+        return false;
     }
     /// Creates a mutable indirect attribute forwarding reads to `source`.
     template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
@@ -352,6 +360,8 @@ public:
     }
     /// Returns `true` if `id` is a live subgraph that has not started invalidating.
     bool isValid(Id id) const { return isLive(id) && !subgraph(id).falling; }
+    /// Whether `id` was of a subgraph of this graph that has already been torn down.
+    bool hasEnded(Id id) const { return id && id.graph() == tag_ && id.index() < subgraphs_.size() && !isLive(id); }
     /// Flushes any queued subgraph invalidations when not inside an update or deferral scope.
     void flushInvalidations();
     /// Begins a deferred-invalidation scope; returns whether deferral was already active.
@@ -360,8 +370,6 @@ public:
     void endDeferringInvalidation(bool wasDeferring);
     /// Registers an invalidation callback on `id` and returns a removable ``ObserverId``.
     ObserverId onInvalidate(Id id, std::function<void()> callback);
-    /// Whether `id` was of a subgraph of this graph that has already been torn down.
-    bool hasEnded(Id id) const { return id && id.graph() == tag_ && id.index() < subgraphs_.size() && !isLive(id); }
     /// Unregisters a previously added invalidation observer from subgraph `id`.
     void removeObserver(Id id, ObserverId observerId);
     /// Runs a cache aging and expiration pass across all subgraphs.
@@ -565,23 +573,28 @@ public:
     /// Executes `fn` with `id` installed as the active reader outside its own evaluation (`AnyRuleContext.update(body:)`).
     template<class F> decltype(auto) withUpdate(Id id, F&& fn) {
         if (node(id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute for withUpdate");
+        static constexpr ActiveUpdate::Frames functions{
+            [](void* cancelled) { *static_cast<bool*>(cancelled) = true; },
+            [](const void* cancelled) -> std::optional<bool> { return *static_cast<const bool*>(cancelled); },
+            [](const void*) -> std::optional<bool> { return {}; },
+            [](void*, Id) { return std::any{}; }};
         struct Guard {
-            bool& updating;
-            Id& evaluating;
-            Id& outsideRun;
-            bool prevUpdating;
-            Id prevEvaluating;
-            Id prevOutsideRun;
-            std::vector<Id>& suspended;
-            std::size_t prevSuspended;
+            Graph& graph;
+            bool updating;
+            Id evaluating;
+            std::size_t suspended;
+            ActiveUpdate* outer;
             ~Guard() {
-                updating = prevUpdating; evaluating = prevEvaluating; outsideRun = prevOutsideRun;
-                suspended.resize(prevSuspended);
+                graph.updating_ = updating; graph.evaluating_ = evaluating;
+                graph.suspended_.resize(suspended); graph.activeUpdate_ = outer;
             }
-        } guard{updating_, evaluating_, outsideRunNode_, updating_, evaluating_, outsideRunNode_, suspended_, suspended_.size()};
+        } guard{*this, updating_, evaluating_, suspended_.size(), activeUpdate_};
+        if (updating_) suspended_.push_back(evaluating_);
+        bool cancelled = false;
+        ActiveUpdate active{&cancelled, &functions, activeUpdate_, true};
+        activeUpdate_ = &active;
         updating_ = true;
         evaluating_ = id;
-        outsideRunNode_ = id;
         return std::forward<F>(fn)();
     }
     /// Runs `fn` with the active update context suspended as ``clearUpdate`` does.

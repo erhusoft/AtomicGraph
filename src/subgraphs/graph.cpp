@@ -266,7 +266,7 @@ bool Graph::hasDeadlinePassed() {
 }
 
 void Graph::cancelUpdateIfNeeded() {
-    if (!updating_) throw std::logic_error("No active update");
+    if (!insideUpdate()) throw std::logic_error("No active update");
     if (hasDeadlinePassed()) cancelUpdate();
 }
 
