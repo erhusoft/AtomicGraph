@@ -284,20 +284,15 @@ void Graph::cancelUpdateIfNeeded() {
     if (hasDeadlinePassed()) cancelUpdate();
 }
 
-bool Graph::beginTransaction(Id view) {
-    // What is read while an update is left aside belongs to it.
-    const bool separate = !insideUpdate();
-    if (separate) {
-        for (auto at = view; contains(at) && node(at).kind != NodeKind::direct; at = node(at).source) {
-            const auto dependency = node(at).dependency();
-            if (!contains(dependency)) continue;
-            drainUpdateCallbacks();
-            if (contains(dependency)) prefetchValue(dependency);
-            if (!contains(at)) break;
-        }
+void Graph::updateDependencies(Id view) {
+    for (auto at = view; contains(at) && node(at).kind != NodeKind::direct; at = node(at).source) {
+        const auto dependency = node(at).dependency();
+        if (!contains(dependency)) continue;
+        drainUpdateCallbacks();
+        if (contains(dependency)) prefetchValue(dependency);
+        // Its rule, or who is told of the update, may have ended the view.
+        if (!contains(at)) return;
     }
-    if (contains(view) && isRuleBacked(view)) beginTransaction();
-    return separate;
 }
 
 void Graph::prefetchValue(Id id, bool dependenciesUpdated) {

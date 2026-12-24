@@ -709,7 +709,31 @@ public:
     /// ``beginTransaction`` for an indirect or an offset, if there is a rule behind it. First comes what each view on the
     /// way depends on, in an update of its own, which begins even with nothing to run.
     /// - Returns: Whether those are done, so that the read is only of what the view follows.
-    bool beginTransaction(Id view);
+    bool beginTransaction(Id view) {
+        // What is read while an update is left aside belongs to it.
+        if (insideUpdate()) return false;
+        bool outdated = false, hasRule = false;
+        for (auto at = view; contains(at);) {
+            const auto& n = nodes_.at(at.index());
+            if (n.kind == NodeKind::direct) {
+                hasRule = static_cast<bool>(n.evaluate);
+                break;
+            }
+            if (const auto dependency = n.dependency(); contains(dependency)) {
+                const auto& on = nodes_.at(dependency.index());
+                outdated |= needsUpdate_ || on.dirty || on.pendingView || !on.hasValue();
+            }
+            at = n.source;
+        }
+        if (outdated) {
+            updateDependencies(view);
+            hasRule = isRuleBacked(view);
+        }
+        if (hasRule) beginTransaction();
+        return true;
+    }
+    /// Brings what each view from `view` on depends on up to date, from the outside in. Each one is an update.
+    void updateDependencies(Id view);
     /// Counts a read from outside of any update.
     void noteExternalRead() { ++externalReadCount_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.
