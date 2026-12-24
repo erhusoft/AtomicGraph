@@ -201,16 +201,7 @@ bool Graph::isRuleBacked(Id id) const {
     return false;
 }
 
-bool Graph::hasLiveTerminal(Id id) const {
-    auto cur = id;
-    while (contains(cur)) {
-        auto& n = node(cur);
-        if (n.kind == NodeKind::direct) return true;
-        if (!n.source) return false;
-        cur = n.source;
-    }
-    return false;
-}
+bool Graph::hasLiveTerminal(Id id) const { return contains(producerOf(id)); }
 
 ValueState Graph::valueState(Id id) const {
     auto& n = node(id);

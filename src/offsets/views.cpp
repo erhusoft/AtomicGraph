@@ -58,6 +58,19 @@ void Graph::refreshView(Id id) {
     if (changed) ++n.version;
     for (auto& e : n.inputs) { e.seen = node(e.source).version; e.changed = false; }
 }
+void Graph::settleView(Id id) {
+    std::vector<Id> views;
+    for (; node(id).kind != NodeKind::direct && (node(id).dirty || node(id).pendingView); id = node(id).source)
+        views.push_back(id);
+    for (; !views.empty(); views.pop_back()) {
+        auto& n = node(views.back());
+        const auto dependency = n.dependency();
+        refreshView(views.back());
+        // Its dependency may still give it another source.
+        n.dirty = node(n.source).dirty || (contains(dependency) && node(dependency).dirty);
+        n.force = false; n.pendingView = false;
+    }
+}
 void Graph::refreshViews(Id id) {
     std::vector<Id> sources{id};
     while (!sources.empty()) {

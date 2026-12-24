@@ -368,7 +368,8 @@ void Graph::update(Id target) {
                 bool wasDirty = n.dirty;
                 bool newDirty = n.evaluate && f.propagationEpoch != propagationEpoch_
                     && std::any_of(n.inputs.begin(), n.inputs.end(), [&](const auto& edge) {
-                        return edge.prefetches && contains(edge.source) && node(edge.source).dirty;
+                        const auto source = producerOf(edge.source);
+                        return edge.prefetches && contains(source) && node(source).dirty;
                     });
                 bool initialExternal = !n.evaluate && n.needsInitialUpdate && n.value.has_value();
                 if (initialExternal && !traces_.empty()) {
@@ -441,9 +442,11 @@ void Graph::update(Id target) {
         const auto unused = [&f](const InputEdge& e) { return !e.read && !e.always && !f.cancelled; };
         for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
             auto& e = *it;
-            // Also of the ones that go: the rule had them while they got out of date.
-            const bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
-                && ((node(e.source).cancelledUpdate && !nodes_.timesInStack(e.source.index()))
+            // Also of the ones that go: the rule had them while they got out of date. A write behind a view that was read
+            // leaves the view out of date, but there is nothing to run again unless a rule gives it its value.
+            const auto source = producerOf(e.source);
+            const bool srcDirty = e.prefetches && contains(source) && node(source).dirty
+                && ((node(source).cancelledUpdate && !nodes_.timesInStack(source.index()))
                     || f.propagationEpoch != propagationEpoch_);
             if (srcDirty) anySourceStillDirty = true;
             if (unused(e)) {
@@ -456,6 +459,7 @@ void Graph::update(Id target) {
                 // A cancelled update preserves input edges' changed/seen state so a real input change
                 // still re-runs on the next read while clearing n.force (AGValueStatePending).
                 if (!f.cancelled && !srcDirty) {
+                    if (source != e.source && contains(source)) settleView(e.source);
                     e.changed = false;
                     if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
                 }

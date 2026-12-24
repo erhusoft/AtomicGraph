@@ -246,6 +246,13 @@ class Graph {
     bool hasValueInCycle(Id id);
     /// Gives an attribute without a value the one that its rule has to begin with, if there is any.
     bool takeInitialValue(Id id);
+    /// What gives `id` its value: itself, or what is behind it if it is a view. It may no longer exist.
+    Id producerOf(Id id) const {
+        while (contains(id) && node(id).kind != NodeKind::direct) id = node(id).source;
+        return id;
+    }
+    /// Brings a view that is out of date to the value that is behind it now, without running anything.
+    void settleView(Id id);
     /// Brings to the value of `id` the views of it that are up to date with another one.
     void refreshViews(Id id);
     /// How many times an attribute has been found to need itself.
