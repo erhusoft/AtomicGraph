@@ -702,16 +702,32 @@ public:
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, false, always);
     }
-    /// Reads `source` for the rule of `consumer`, which is running, in an update of its own.
+    /// Reads `source` for `reader`, in an update of its own. The rule of `reader` may be running, or not: it depends on
+    /// `source` anyway, at least until it has run once more.
     ///
     /// The input is there before `source` is up to date: in a cycle the rule may run again meanwhile, and leave it out.
-    void readInRule(Id consumer, Id source) {
+    /// Only for a reader that is up to date it comes after, so that what changes then is not new for it.
+    void readInput(Id reader, Id source) {
+        const auto update = [&](bool tells) {
+            if (tells && needsUpdate_ && !insideUpdate()) runWaitingCallbacks();
+            withoutUpdate([&] { prefetchValue(source); });
+        };
+        if (!node(reader).dirty && findInput(node(reader), source) == std::string::npos) update(true);
         const auto& n = node(source);
         const bool outdated = n.dirty || n.pendingView || !n.value.has_value();
-        recordDynamicRead(consumer, source);
+        recordDynamicRead(reader, source);
         if (!outdated) return;
-        withoutUpdate([&] { prefetchValue(source); });
-        propagateMainRef(consumer, source, false);
+        // A view is out of date until it is read, but there may be nothing to run behind it.
+        update(needsUpdate_ && needsRun(source));
+        propagateMainRef(reader, source, false);
+    }
+    /// Whether to read `id` some rule has to run, or at least to be looked at.
+    bool needsRun(Id id) const {
+        for (; node(id).kind != NodeKind::direct; id = node(id).source) {
+            const auto dependency = node(id).dependency();
+            if (!contains(node(id).source) || (contains(dependency) && node(dependency).dirty)) return true;
+        }
+        return node(id).dirty || !node(id).value.has_value();
     }
     /// Sets what gives the first value of an attribute that needs itself, or whose first run is cancelled before it
     /// begins. If it gives nothing, the rule runs.

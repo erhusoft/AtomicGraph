@@ -64,9 +64,6 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     }
     auto srcOffset = s.reservation.offset();
     bool externalAdd = (n.kind == NodeKind::direct && (consumer != evaluating_ || consumer == outsideRunNode_));
-    // Dynamic reads recorded outside a rule's own evaluation (withUpdate) survive one
-    // subsequent evaluation; explicit addInput edges (read == false) prune normally.
-    bool keepOnce = externalAdd && read;
     // A source above the last edge extends the last run; any other starts a run. Either may already have an
     // edge, unless the inputs are a single run and the source is above all of them.
     const bool extends = n.inputs.empty() || node(n.inputs.back().source).reservation.offset() < srcOffset;
@@ -76,8 +73,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
         if (auto found = findInput(n, source); found != std::string::npos) {
             auto& e = n.inputs[found];
             e.read |= read; e.always |= always; e.prefetches |= prefetches;
-            if (keepOnce) e.keepForNextRun = true;
-            if (externalAdd && n.dirty) {
+            if (externalAdd && !read && n.dirty) {
                 e.changed = true;
                 if (traceTable_ && traceTable_->nodeSetEdgePending)
                     traceTable_->nodeSetEdgePending(consumer, source, true);
@@ -91,7 +87,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     }
     const auto target = reserveOutput ? outputTarget(source) : Id{};
     if (target) registerOutput(target, consumer, source);
-    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, keepOnce, prefetches, target};
+    InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, prefetches, target};
     auto index = n.inputs.size();
     n.inputs.push_back(edge); s.outputs.push_back(consumer);
     if (!extends) {

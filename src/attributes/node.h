@@ -18,7 +18,9 @@ namespace atg {
 struct InputEdge {
     Id source;
     std::uint64_t seen = 0;
-    bool read = false, changed = true, always = false, keepForNextRun = false, prefetches = true;
+    /// Whether it was read since the rule last ran to its end. The ones that were not go when it does.
+    bool read = false;
+    bool changed = true, always = false, prefetches = true;
     Id outputTarget;
 };
 struct OutputEdge {

@@ -342,6 +342,25 @@ atg_status_t atg_attr_get_value(
     atg_type_id_t expected_type,
     void* out_value);
 
+/// Reads `input` for `reader`, which depends on it from then on. It is for what an attribute hands out to be used
+/// later, when it is not its rule that runs: if `input` changes, `reader` gets out of date. The rule that is running, if
+/// any, does not depend on `input`. A dependency that the rule of `reader` does not read itself lasts until it has run once
+/// more.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter reader: The direct attribute that depends on `input`.
+/// - Parameter input: The attribute to read.
+/// - Parameter expected_type: The expected registered value type of `input`.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Parameter out_changed: Receives whether `input` changed since the rule of `reader` last ran. It may be null.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_get_input_value(
+    atg_graph_t* graph,
+    atg_attr_id_t reader,
+    atg_attr_id_t input,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_changed);
+
 /// Writes a new input value and applies its equality policy.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter attr: The attribute identifier.

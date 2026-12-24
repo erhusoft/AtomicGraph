@@ -104,12 +104,11 @@ atg_status_t atg_attr_create_resumable_rule(
 }
 
 namespace {
-/// Brings an attribute up to date and records that the rule of `ctx` read it.
+/// Brings an attribute up to date and records that `reader` read it.
 /// - Parameter out: Receives the stored value, which stays where it is until the graph is used again.
-atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
-    if (!ctx || !ctx->owner) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+atg_status_t readStoredFor(
+    atg_graph_t* g, atg::Id reader, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
-    auto* g = ctx->owner;
     const auto id = toId(attr);
     if (!g->graph.contains(id)) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
     try {
@@ -124,15 +123,44 @@ atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t e
             if (!it) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
             if (it->type != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         }
-        if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
-        g->graph.readInRule(ctx->selfId, id);
+        if (id == reader) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
+        g->graph.readInput(reader, id);
         *out = &g->graph.stored(attribute);
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
     }
 }
+
+atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
+    if (!ctx || !ctx->owner) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    return readStoredFor(ctx->owner, ctx->selfId, attr, expected_type, out);
+}
 } // namespace
+
+atg_status_t atg_attr_get_input_value(
+    atg_graph_t* graph,
+    atg_attr_id_t reader,
+    atg_attr_id_t input,
+    atg_type_id_t expected_type,
+    void* out_value,
+    bool* out_changed) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    const auto id = toId(reader);
+    if (!graph->graph.contains(id)) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead reader");
+    try {
+        const CValue* stored = nullptr;
+        const auto status = readStoredFor(graph, id, input, expected_type, &stored);
+        if (status != ATG_OK) return status;
+        if (stored->type->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+        if (out_changed) *out_changed = atg::Context(graph->graph, id).hasChanged(toId(input));
+        stored->type->copyInit(out_value, stored->ptr);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
 
 atg_status_t atg_eval_read(
     atg_eval_ctx_t* ctx,

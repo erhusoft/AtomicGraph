@@ -384,11 +384,7 @@ void Graph::update(Id target) {
                 if (wasDirty && !n.dirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
                 pop(); continue;
             }
-            for (auto& e : n.inputs) {
-                e.changed |= e.seen != node(e.source).version;
-                e.read = e.always || e.keepForNextRun;
-                e.keepForNextRun = false;
-            }
+            for (auto& e : n.inputs) e.changed |= e.seen != node(e.source).version;
             f.changeCountBefore = changeCount_;
             if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
             f.context = std::make_unique<Context>(*this, f.id);
@@ -467,8 +463,8 @@ void Graph::update(Id target) {
             }
         }
         std::erase_if(n.inputs, unused);
-        // The run that this one is inside of keeps only what it reads from now on.
-        if (f.again) for (auto& e : n.inputs) e.read = false;
+        // What is read from now on is for the next run, or for the one of the same rule that this one is inside of.
+        if (!f.cancelled) for (auto& e : n.inputs) e.read = false;
         bool wasDirty = n.dirty;
         if (nodeTracked(f.id.index()) && wasDirty != (f.cancelled || anySourceStillDirty))
             std::fprintf(stderr, "[node %u] dirty->%d by frame-complete\n", f.id.index(), (int)(f.cancelled || anySourceStillDirty));
