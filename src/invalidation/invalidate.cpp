@@ -172,6 +172,8 @@ void Graph::flushInvalidations() {
         }
         // Every notice sees every value in this invalidation closure still alive.
         for (auto id : plan) tellObservers(id);
+        // Who reads an attribute hears of its change even if it goes because of what its last value held.
+        if (contains(writing_) && subgraph(node(writing_).owner).removing) propagate(std::exchange(writing_, {}));
         // Keep every node alive while disconnecting the removal closure.
         // Offset and indirect paths may still be traversed by later removals.
         std::vector<Id> gone;

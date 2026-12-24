@@ -67,4 +67,21 @@ struct LetGoTests {
         let input = graph.rootSubgraph.apply { Attribute(value: 1) }
         #expect(input.subgraph == graph.rootSubgraph && input.value == 1 && graph.rootSubgraph.isValid)
     }
+
+    private struct Has: Rule { var subgraph: Subgraph?; var value: Int { 1 } }
+
+    @Test func whatIsWrittenMayBeWhatHeldItsSubgraph() {
+        let graph = Graph(), log = Log(), value = held(graph, "value", log), body = held(graph, "body", log)
+        let row = value.subgraph!.apply { Attribute(value: Row(number: 1, subgraph: value.subgraph!)) }
+        let rule = body.subgraph!.apply { Attribute(Has(subgraph: body.subgraph!)) }
+        let reader = graph.rootSubgraph.apply { graph.makeRule { row.value.number + rule.value } }, weak = (WeakAttribute(row), WeakAttribute(rule))
+        #expect(reader.value == 2)
+        value.subgraph = nil
+        body.subgraph = nil
+        #expect(log.all.isEmpty)
+        row.value = Row(number: 2, subgraph: graph.rootSubgraph)
+        #expect(log.told() == ["value"] && weak.0.attribute == nil)
+        rule.mutateBody(as: Has.self, invalidating: false) { $0.subgraph = nil }
+        #expect(log.told() == ["body"] && weak.1.attribute == nil)
+    }
 }

@@ -5,6 +5,7 @@
 // Subgraphs that end because nobody holds them any more.
 #include "rules/context.h"
 #include "tests/check.h"
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -117,6 +118,28 @@ void inAPass() {
     Graph::letGo(held[0]);
     CHECK((f.told() == Log{"last"}));
 }
+
+/// The value that is written may be what held the subgraph of the attribute, which goes meanwhile. Its readers are told.
+void byItsOwnValue() {
+    struct Holds {
+        std::shared_ptr<SubgraphHold> held;
+        int n;
+        bool operator==(const Holds& other) const { return n == other.n; }
+    };
+    Fixture f;
+    auto& g = f.g;
+    const auto s = f.make("s"), t = f.make("t");
+    const auto a = g.input<Holds>(s, {{g.hold(s), Graph::letGo}, 1});
+    const auto r = g.rule<int>(t, [&f, a](Context& c) -> RuleTask {
+        const auto n = (co_await c.read(a)).n;
+        f.log.push_back("run");
+        co_return n;
+    });
+    CHECK(g.value(r) == 1);
+    CHECK((f.told() == Log{"run"}));
+    g.set(a, Holds{nullptr, 2});
+    CHECK((f.told() == Log{"s"}) && !g.contains(a.id) && g.isDirty(r.id));
+}
 }
 
 int main() {
@@ -125,4 +148,5 @@ int main() {
     afterItEnded();
     theRoot();
     inAPass();
+    byItsOwnValue();
 }

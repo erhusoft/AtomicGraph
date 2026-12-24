@@ -89,6 +89,8 @@ class Graph {
     std::vector<Slot<Subgraph>> subgraphs_;
     std::vector<std::uint32_t> freeSubgraphs_;
     Id root_;
+    /// The attribute that is being written from outside of a rule, if any.
+    Id writing_;
     std::size_t maxDepth_ = 0;
     std::uint64_t listCounter_ = 0;
     bool updating_ = false, invalidating_ = false, ending_ = false, invalidated_ = false, needsUpdate_ = false;
@@ -938,7 +940,10 @@ public:
         if (node(a.id).type != typeid(T)) throw std::invalid_argument("Invalid value type");
         if (evaluating_ && !node(a.id).terminalOutputs.empty())
             throw std::logic_error("Cannot write a value with readers during evaluation");
-        if (commitValue(a.id, std::move(value))) propagate(a.id);
+        const auto outer = std::exchange(writing_, a.id);
+        struct Reset { Id& writing; Id outer; ~Reset() { writing = outer; } } reset{writing_, outer};
+        // The value before may have been what held the subgraph of the attribute.
+        if (commitValue(a.id, std::move(value)) && contains(a.id)) propagate(a.id);
     }
     /// Creates a stateful rule attribute in `owner` with an optional initial value.
     template<class T, class F> Attribute<T> stateful(Id owner, F function,
