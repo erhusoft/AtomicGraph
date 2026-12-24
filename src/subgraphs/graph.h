@@ -244,6 +244,10 @@ class Graph {
     /// Tells of a cycle, and gives an attribute that needs itself the value to go on with if it has none.
     /// - Returns: Whether it has a value.
     bool hasValueInCycle(Id id);
+    /// Brings to the value of `id` the views of it that are up to date with another one.
+    void refreshViews(Id id);
+    /// How many times an attribute has been found to need itself.
+    std::uint64_t cycleCount_ = 0;
     std::any (*initialValueInCycle_)(const Graph& graph, Id id) = nullptr;
 public:
     /// Marks all frames on the active update stack as cancelled, and those of the updates it was started from.

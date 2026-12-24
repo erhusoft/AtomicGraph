@@ -152,6 +152,7 @@ void Graph::propagate(Id id) {
     }
 }
 bool Graph::hasValueInCycle(Id id) {
+    ++cycleCount_;
     // A rule that runs again needs itself again: it is the same cycle.
     std::optional<bool> told;
     for (auto* update = activeUpdate_; update && !told; update = update->outer)
@@ -228,6 +229,7 @@ void Graph::update(Id target) {
         std::optional<RuleTask> task;
         std::uint64_t changeCountBefore = 0;
         std::uint64_t propagationEpoch = 0;
+        std::uint64_t cyclesBefore = 0;
         explicit Frame(Id value) : id(value) {}
     };
     std::vector<Frame> stack;
@@ -258,6 +260,10 @@ void Graph::update(Id target) {
         nodes_.enterStack(id.index());
         stack.emplace_back(id);
         stack.back().again = again;
+        // It has to run even if in the meantime, in a cycle, its rule runs and gives a value.
+        const auto& pushed = node(id);
+        stack.back().changed = pushed.force || !pushed.value.has_value();
+        stack.back().cyclesBefore = cycleCount_;
         stack.back().propagationEpoch = propagationEpoch_;
         maxDepth_ = std::max(maxDepth_, stack.size());
         return true;
@@ -421,6 +427,8 @@ void Graph::update(Id target) {
         bool committed = false;
         if (traceTable_ && traceTable_->beginValueUpdate) traceTable_->beginValueUpdate(f.id);
         if (promise.result) committed = commitValue(f.id, std::move(*promise.result), true);
+        // In a cycle, a view may have been read before with the value of another run.
+        if (committed && cycleCount_ != f.cyclesBefore) refreshViews(f.id);
         if (traceTable_ && traceTable_->endValueUpdate) traceTable_->endValueUpdate(f.id, committed);
         if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, committed);
         if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
@@ -432,6 +440,11 @@ void Graph::update(Id target) {
         const auto unused = [&f](const InputEdge& e) { return !e.read && !e.always && !f.cancelled; };
         for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
             auto& e = *it;
+            // Also of the ones that go: the rule had them while they got out of date.
+            const bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
+                && ((node(e.source).cancelledUpdate && !nodes_.timesInStack(e.source.index()))
+                    || f.propagationEpoch != propagationEpoch_);
+            if (srcDirty) anySourceStillDirty = true;
             if (unused(e)) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
                 if (traceTable_ && traceTable_->nodeRemoveEdge) traceTable_->nodeRemoveEdge(f.id, e.source);
@@ -439,10 +452,6 @@ void Graph::update(Id target) {
                 std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
             }
             else {
-                bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
-                    && ((node(e.source).cancelledUpdate && !nodes_.timesInStack(e.source.index()))
-                        || f.propagationEpoch != propagationEpoch_);
-                if (srcDirty) anySourceStillDirty = true;
                 // A cancelled update preserves input edges' changed/seen state so a real input change
                 // still re-runs on the next read while clearing n.force (AGValueStatePending).
                 if (!f.cancelled && !srcDirty) {

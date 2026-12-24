@@ -129,7 +129,9 @@ public:
         graph_.settleInputs(graph_.node(self_));
         for (auto& e : graph_.node(self_).inputs) {
             e.read = true;
-            if (e.changed && std::find(excluded.begin(), excluded.end(), e.source) == excluded.end())
+            // One that was brought up to date after the run began has another version.
+            const bool changed = e.changed || (graph_.contains(e.source) && e.seen != graph_.node(e.source).version);
+            if (changed && std::find(excluded.begin(), excluded.end(), e.source) == excluded.end())
                 return true;
         }
         return false;

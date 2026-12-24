@@ -58,6 +58,20 @@ void Graph::refreshView(Id id) {
     if (changed) ++n.version;
     for (auto& e : n.inputs) { e.seen = node(e.source).version; e.changed = false; }
 }
+void Graph::refreshViews(Id id) {
+    std::vector<Id> sources{id};
+    while (!sources.empty()) {
+        const auto source = sources.back();
+        sources.pop_back();
+        for (auto view : node(source).outputs) {
+            const auto& n = node(view);
+            // One that is out of date is refreshed when it is read.
+            if (n.kind == NodeKind::direct || n.dirty || n.source != source) continue;
+            refreshView(view);
+            sources.push_back(view);
+        }
+    }
+}
 void Graph::setSource(Id id, Id source) {
     auto& n = node(id); auto& s = node(source);
     if (n.kind != NodeKind::indirect) throw std::invalid_argument("Source requires mutable indirect");
