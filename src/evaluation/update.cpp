@@ -16,6 +16,13 @@ bool nodeTracked(std::uint32_t idx) {
     std::string list(env);
     return list.find(std::to_string(idx)) != std::string::npos;
 }
+bool isSet(const char* variable, bool otherwise) {
+    const char* value = std::getenv(variable);
+    return value ? std::atoi(value) != 0 : otherwise;
+}
+/// How many times a rule can be on the stacks. One that needs itself and has no value runs again inside its own run,
+/// which may give something without it.
+constexpr unsigned maxRuns = 3;
 } // namespace
 
 namespace atg {
@@ -144,6 +151,27 @@ void Graph::propagate(Id id) {
         }
     }
 }
+bool Graph::hasValueInCycle(Id id) {
+    // A rule that runs again needs itself again: it is the same cycle.
+    std::optional<bool> told;
+    for (auto* update = activeUpdate_; update && !told; update = update->outer)
+        told = update->functions->runsAgain(*this, update->frames);
+    if (!told.value_or(false)) {
+        static const bool prints = isSet("ATG_PRINT_CYCLES", true), stops = isSet("ATG_TRAP_CYCLES", false);
+        if (prints) std::fprintf(stderr, "=== AtomicGraph: cycle detected through attribute %llu ===\n",
+                                 static_cast<unsigned long long>(id.raw()));
+        if (stops) throw std::logic_error("Evaluation cycle");
+    }
+    std::any output;
+    for (auto* update = activeUpdate_; update && !output.has_value(); update = update->outer)
+        output = update->functions->takeOutput(update->frames, id);
+    if (output.has_value()) commitValue(id, std::move(output), true);
+    if (node(id).value.has_value()) return true;
+    if (initialValueInCycle_) output = initialValueInCycle_(*this, id);
+    if (!output.has_value()) return false;
+    commitValue(id, std::move(output), true);
+    return true;
+}
 void Graph::update(Id target) {
     node(target);
     if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
@@ -189,6 +217,8 @@ void Graph::update(Id target) {
         Id id;
         std::size_t next = 0;
         bool changed = false, started = false, cancelled = false;
+        // Its rule is already running, and needs itself.
+        bool again = false;
         // An indirect frame brings its dependency and its source up to date once each.
         bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
@@ -202,15 +232,15 @@ void Graph::update(Id target) {
     };
     std::vector<Frame> stack;
     struct ClearActive {
-        NodeTable& table;
+        Graph& graph;
         std::vector<Frame>& frames;
         ~ClearActive() {
-            for (auto& f : frames) table.setInStack(f.id.index(), false);
+            for (auto& f : frames) if (graph.contains(f.id)) graph.nodes_.leaveStack(f.id.index());
         }
-    } clearActive{nodes_, stack};
+    } clearActive{*this, stack};
+    // Puts an attribute on the stack, unless it needs itself and there is a value to go on with.
     auto push = [&](Id id) {
-        if (nodes_.isInStack(id.index())) throw std::logic_error("Evaluation cycle");
-        nodes_.setInStack(id.index(), true);
+        const auto times = nodes_.timesInStack(id.index());
         if (stack.empty()) {
             ++updateCount_;
         } else {
@@ -218,24 +248,46 @@ void Graph::update(Id target) {
             if (pushedNode.kind == NodeKind::direct && pushedNode.evaluate && !pushedNode.value.has_value())
                 ++updateCount_;
         }
+        bool again = false;
+        if (times) {
+            again = node(id).kind == NodeKind::direct;
+            if (again && hasValueInCycle(id)) return false;
+            // A view can be needed again each time that one of the two it follows runs.
+            if (times >= (again ? maxRuns : 2 * maxRuns + 1)) throw std::logic_error("Evaluation cycle");
+        }
+        nodes_.enterStack(id.index());
         stack.emplace_back(id);
+        stack.back().again = again;
         stack.back().propagationEpoch = propagationEpoch_;
         maxDepth_ = std::max(maxDepth_, stack.size());
+        return true;
     };
     auto pop = [&] {
         const auto id = stack.back().id;
         if (contains(id)) {
             auto& attribute = node(id);
             if (!attribute.dirty && !attribute.requiresMainThread) attribute.mainThreadDirty = false;
+            nodes_.leaveStack(id.index());
         }
-        nodes_.setInStack(id.index(), false);
         stack.pop_back();
     };
-    ActiveUpdate active{
-        &stack,
+    static constexpr ActiveUpdate::Frames functions{
         [](void* frames) { for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled = true; },
         [](const void* frames) { return static_cast<const std::vector<Frame>*>(frames)->back().cancelled; },
-        activeUpdate_};
+        [](const Graph& graph, const void* frames) -> std::optional<bool> {
+            const auto& all = *static_cast<const std::vector<Frame>*>(frames);
+            for (auto f = all.rbegin(); f != all.rend(); ++f)
+                if (graph.node(f->id).kind == NodeKind::direct) return f->again;
+            return {};
+        },
+        [](void* frames, Id id) {
+            auto& all = *static_cast<std::vector<Frame>*>(frames);
+            for (auto f = all.rbegin(); f != all.rend(); ++f)
+                if (f->id == id && f->context)
+                    if (auto output = f->context->takeOutput(); output.has_value()) return output;
+            return std::any{};
+        }};
+    ActiveUpdate active{&stack, &functions, activeUpdate_};
     activeUpdate_ = &active;
     push(target);
     while (!stack.empty()) {
@@ -245,12 +297,12 @@ void Graph::update(Id target) {
                 if (!f.cancelled && !f.dependencyUpdated && contains(n.dependency())
                     && (node(n.dependency()).dirty || node(n.dependency()).pendingView)) {
                     f.dependencyUpdated = true;
-                    push(n.dependency()); continue;
+                    if (push(n.dependency())) continue;
                 }
                 if (!f.cancelled && !f.sourceUpdated && contains(n.source)
                     && (node(n.source).dirty || node(n.source).pendingView)) {
                     f.sourceUpdated = true;
-                    push(n.source); continue;
+                    if (push(n.source)) continue;
                 }
                 // A source left dirty by its own update is not pushed again: the view is as out of date as what it
                 // projects, and its readers see it dirty.
@@ -276,11 +328,18 @@ void Graph::update(Id target) {
                     // Native checks the owner of the resolved producer only when it would push it: a dirty
                     // producer whose subgraph is being invalidated is not updated, and the reader must re-run.
                     // A frame already on the stack keeps running even if its subgraph starts falling.
+                    // Neither is one that waits for this reader to be up to date. If the rule still reads it, it is
+                    // a cycle.
                     auto producer = e.source;
-                    while (contains(producer) && node(producer).kind != NodeKind::direct && contains(node(producer).source))
+                    bool waits = false;
+                    while (contains(producer) && node(producer).kind != NodeKind::direct && contains(node(producer).source)) {
+                        const auto dependency = node(producer).dependency();
+                        waits |= contains(dependency) && nodes_.timesInStack(dependency.index());
                         producer = node(producer).source;
-                    if (contains(producer) && node(producer).kind == NodeKind::direct
-                        && (node(producer).dirty || !node(producer).value.has_value()) && !isValid(node(producer).owner)) {
+                    }
+                    waits |= contains(producer) && nodes_.timesInStack(producer.index());
+                    if (waits || (contains(producer) && node(producer).kind == NodeKind::direct
+                        && (node(producer).dirty || !node(producer).value.has_value()) && !isValid(node(producer).owner))) {
                         f.prefetched = {};
                         f.changed = true;
                         ++f.next;
@@ -368,10 +427,12 @@ void Graph::update(Id target) {
         if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
         bool anySourceStillDirty = false;
         settleInputs(n);
-        // Native prunes unused inputs from the end of the edge vector.
+        // Native prunes unused inputs from the end of the edge vector. A cancelled run leaves them all: it may not have
+        // read what the next one needs, and without them there would be no next one.
+        const auto unused = [&f](const InputEdge& e) { return !e.read && !e.always && !f.cancelled; };
         for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
             auto& e = *it;
-            if (!e.read && !e.always) {
+            if (unused(e)) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
                 if (traceTable_ && traceTable_->nodeRemoveEdge) traceTable_->nodeRemoveEdge(f.id, e.source);
                 releaseOutput(e, f.id);
@@ -379,7 +440,8 @@ void Graph::update(Id target) {
             }
             else {
                 bool srcDirty = e.prefetches && contains(e.source) && node(e.source).dirty
-                    && (node(e.source).cancelledUpdate || f.propagationEpoch != propagationEpoch_);
+                    && ((node(e.source).cancelledUpdate && !nodes_.timesInStack(e.source.index()))
+                        || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
                 // A cancelled update preserves input edges' changed/seen state so a real input change
                 // still re-runs on the next read while clearing n.force (AGValueStatePending).
@@ -390,7 +452,9 @@ void Graph::update(Id target) {
                 if (!f.cancelled) e.seen = node(e.source).version;
             }
         }
-        std::erase_if(n.inputs, [](auto& e) { return !e.read && !e.always; });
+        std::erase_if(n.inputs, unused);
+        // The run that this one is inside of keeps only what it reads from now on.
+        if (f.again) for (auto& e : n.inputs) e.read = false;
         bool wasDirty = n.dirty;
         if (nodeTracked(f.id.index()) && wasDirty != (f.cancelled || anySourceStillDirty))
             std::fprintf(stderr, "[node %u] dirty->%d by frame-complete\n", f.id.index(), (int)(f.cancelled || anySourceStillDirty));

@@ -94,9 +94,17 @@ class Graph {
     bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
     /// An update under way and the one that was left aside for it to run, if any.
     struct ActiveUpdate {
+        /// What is asked of its frames, whose type only the evaluation knows.
+        struct Frames {
+            void (*cancel)(void* frames);
+            bool (*wasCancelled)(const void* frames);
+            /// Whether the last rule runs again because of a cycle, if there is any rule.
+            std::optional<bool> (*runsAgain)(const Graph& graph, const void* frames);
+            /// Takes the output that a rule has given before its end, if it is one of theirs.
+            std::any (*takeOutput)(void* frames, Id id);
+        };
         void* frames;
-        void (*cancel)(void* frames);
-        bool (*wasCancelled)(const void* frames);
+        const Frames* functions;
         ActiveUpdate* outer;
     };
     ActiveUpdate* activeUpdate_ = nullptr;
@@ -233,16 +241,20 @@ class Graph {
     void propagate(Id id);
     /// Commits a value and reports whether it changed.
     bool commitValue(Id id, std::any value, bool selfCommit = false);
+    /// Tells of a cycle, and gives an attribute that needs itself the value to go on with if it has none.
+    /// - Returns: Whether it has a value.
+    bool hasValueInCycle(Id id);
+    std::any (*initialValueInCycle_)(const Graph& graph, Id id) = nullptr;
 public:
     /// Marks all frames on the active update stack as cancelled, and those of the updates it was started from.
     void cancelUpdate() {
         if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
-        for (auto* update = activeUpdate_; update; update = update->outer) update->cancel(update->frames);
+        for (auto* update = activeUpdate_; update; update = update->outer) update->functions->cancel(update->frames);
     }
     /// Returns `true` if the currently executing update frame has been cancelled.
     bool updateWasCancelled() const {
         if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
-        return activeUpdate_->wasCancelled(activeUpdate_->frames);
+        return activeUpdate_->functions->wasCancelled(activeUpdate_->frames);
     }
     /// Creates a mutable indirect attribute forwarding reads to `source`.
     template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
@@ -683,6 +695,19 @@ public:
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, false, always);
     }
+    /// Reads `source` for the rule of `consumer`, which is running, in an update of its own.
+    ///
+    /// The input is there before `source` is up to date: in a cycle the rule may run again meanwhile, and leave it out.
+    void readInRule(Id consumer, Id source) {
+        const auto& n = node(source);
+        const bool outdated = n.dirty || n.pendingView || !n.value.has_value();
+        recordDynamicRead(consumer, source);
+        if (!outdated) return;
+        withoutUpdate([&] { prefetchValue(source); });
+        propagateMainRef(consumer, source, false);
+    }
+    /// Sets what gives the first value of an attribute that needs itself, or nothing for its rule to run again.
+    void setInitialValueInCycles(std::any (*function)(const Graph& graph, Id id)) { initialValueInCycle_ = function; }
     /// Records a dynamic read edge (`read = true`, pruned if unread in a later evaluation).
     void recordDynamicRead(Id consumer, Id source, bool prefetches = true, bool syncMainRef = false) {
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");

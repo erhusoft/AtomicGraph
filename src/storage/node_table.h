@@ -24,7 +24,7 @@ class NodeTable {
     std::vector<std::unique_ptr<std::array<Node, kChunkSize>>> chunks_;
     std::vector<std::uint16_t> generations_;
     std::vector<std::uint8_t> live_;
-    std::vector<std::uint8_t> inStack_;
+    std::vector<std::uint8_t> timesInStack_;
     std::vector<std::uint32_t> visitEpoch_;
     std::vector<std::uint32_t> freeList_;
     std::uint32_t currentEpoch_ = 0;
@@ -65,13 +65,13 @@ public:
             }
             generations_.push_back(1);
             live_.push_back(1);
-            inStack_.push_back(0);
+            timesInStack_.push_back(0);
             visitEpoch_.push_back(0);
         } else {
             idx = freeList_.back();
             freeList_.pop_back();
             live_[idx] = 1;
-            inStack_[idx] = 0;
+            timesInStack_[idx] = 0;
         }
         auto id = Id::make(idx, graphTag, generations_[idx]);
         auto& n = at(idx);
@@ -83,7 +83,7 @@ public:
     /// Frees slot `idx`, advancing its generation or retiring the slot if exhausted.
     void free(std::uint32_t idx) {
         live_[idx] = 0;
-        inStack_[idx] = 0;
+        timesInStack_[idx] = 0;
         at(idx) = Node{};
         if (generations_[idx] != UINT16_MAX) {
             ++generations_[idx];
@@ -93,10 +93,12 @@ public:
         }
     }
 
-    /// Returns `true` if slot `idx` is currently on the active evaluation stack.
-    bool isInStack(std::uint32_t idx) const { return inStack_[idx] != 0; }
-    /// Marks or unmarks slot `idx` on the active evaluation stack.
-    void setInStack(std::uint32_t idx, bool active) { inStack_[idx] = active ? 1 : 0; }
+    /// Returns how many times slot `idx` is on the stacks of the updates under way: more than once only in a cycle.
+    unsigned timesInStack(std::uint32_t idx) const { return timesInStack_[idx]; }
+    /// Notes that slot `idx` has been put on a stack.
+    void enterStack(std::uint32_t idx) { ++timesInStack_[idx]; }
+    /// Notes that slot `idx` has been taken from a stack.
+    void leaveStack(std::uint32_t idx) { if (timesInStack_[idx]) --timesInStack_[idx]; }
 
     /// Advances and returns a fresh visitation epoch for zero-allocation graph traversals.
     std::uint32_t nextVisitEpoch() {

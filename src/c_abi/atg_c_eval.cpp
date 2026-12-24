@@ -13,6 +13,10 @@ atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
     evaluation.outputType = record->type;
     evaluation.outputMode = record->mode;
     evaluation.isResumable = record->resume != nullptr;
+    context.setOutput(&evaluation.output, [](void* output) -> std::any {
+        auto value = std::exchange(*static_cast<std::optional<CValue>*>(output), std::nullopt);
+        return value ? std::any(std::move(*value)) : std::any{};
+    });
     if (record->eval) record->eval(&evaluation, record->ctx);
     while (evaluation.isResumable) {
         const atg_rule_step_t step = record->resume(&evaluation, record->ctx);
@@ -26,7 +30,23 @@ atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
     co_return atg::keepValue;
 }
 
+std::any atg_c_abi::initialValueInCycle(const atg::Graph& graph, atg::Id id) {
+    const auto* rule = graph.ruleFunction<RuleFunction>(id);
+    if (!rule || !rule->record->initialValue) return {};
+    const auto& record = *rule->record;
+    const std::align_val_t align{record.type->align};
+    auto release = [align](void* place) { ::operator delete(place, align); };
+    std::unique_ptr<void, decltype(release)> place(::operator new(std::max<size_t>(record.type->size, 1), align), release);
+    if (!record.initialValue(record.ctx, place.get())) return {};
+    return CValue(record.type, record.mode, place.get(), CValue::Moving{});
+}
+
 namespace {
+/// Whether a descriptor of `size` bytes is of this version, or of the one before `initial_in_cycle`.
+template<class Desc> bool isDescriptor(uint32_t size) {
+    return size >= offsetof(Desc, initial_in_cycle);
+}
+
 atg_attr_id_t createRule(atg_graph_t* graph, atg_subgraph_id_t subgraph, RuleFunction rule, const void* initialValue) {
     const auto type = rule.record->type;
     const auto mode = rule.record->mode;
@@ -47,7 +67,7 @@ atg_status_t atg_attr_create_rule(
     const atg_rule_desc_t* desc,
     atg_attr_id_t* out_attr) {
     if (!graph || !desc || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
-    if (desc->struct_size < sizeof(atg_rule_desc_t))
+    if (!isDescriptor<atg_rule_desc_t>(desc->struct_size))
         return setError(ATG_ERR_INVALID_ARG, "invalid atg_rule_desc_t struct_size");
     if (!desc->eval) return setError(ATG_ERR_INVALID_ARG, "rule eval callback is null");
     auto type = graph->findType(desc->value_type);
@@ -68,7 +88,7 @@ atg_status_t atg_attr_create_resumable_rule(
     const atg_resumable_rule_desc_t* desc,
     atg_attr_id_t* out_attr) {
     if (!graph || !desc || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
-    if (desc->struct_size < sizeof(atg_resumable_rule_desc_t))
+    if (!isDescriptor<atg_resumable_rule_desc_t>(desc->struct_size))
         return setError(ATG_ERR_INVALID_ARG, "invalid atg_resumable_rule_desc_t struct_size");
     if (!desc->resume) return setError(ATG_ERR_INVALID_ARG, "resumable callback is null");
     auto type = graph->findType(desc->value_type);
@@ -105,10 +125,7 @@ atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t e
             if (it->type != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         }
         if (id == ctx->selfId) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
-        if (!hasValue || g->graph.isDirty(id)) {
-            g->graph.withoutUpdate([&] { g->graph.prefetchValue(id); });
-        }
-        g->graph.recordDynamicRead(ctx->selfId, id);
+        g->graph.readInRule(ctx->selfId, id);
         *out = &g->graph.stored(attribute);
         return ATG_OK;
     } catch (const std::exception& ex) {

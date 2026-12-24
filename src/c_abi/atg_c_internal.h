@@ -356,8 +356,13 @@ struct RuleRecord : RuleCtxHolder {
     /// Runs the rule at once. Null in a rule that can wait for its inputs, which has `resume`.
     atg_rule_eval_fn eval = nullptr;
     atg_resumable_rule_fn resume = nullptr;
+    /// Gives what to go on with if it needs itself before it has a value. It may be null.
+    atg_rule_initial_value_fn initialValue = nullptr;
     atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
 };
+
+/// What ``RuleRecord::initialValue`` gives for an attribute, if it has a rule and gives something.
+std::any initialValueInCycle(const atg::Graph& graph, atg::Id id);
 
 /// What an attribute runs to update itself. It is small enough for the attribute to have it inside.
 struct RuleFunction {
@@ -370,6 +375,7 @@ struct RuleFunction {
         record->graph = graph;
         record->type = type;
         record->mode = desc.compare_mode;
+        if (desc.struct_size >= sizeof(Desc)) record->initialValue = desc.initial_in_cycle;
     }
 
     atg::RuleTask operator()(atg::Context& context) const;

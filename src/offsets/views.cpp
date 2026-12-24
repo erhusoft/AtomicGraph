@@ -67,6 +67,8 @@ void Graph::setSource(Id id, Id source) {
         auto next = stack.back(); stack.pop_back();
         if (next == id) throw std::logic_error("Indirect cycle");
         if (!seen.insert(next.raw()).second) continue;
+        // A rule in between makes it a cycle like any other, which its evaluation can end.
+        if (node(next).kind == NodeKind::direct) continue;
         for (auto& e : node(next).inputs) stack.push_back(e.source);
     }
     if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);

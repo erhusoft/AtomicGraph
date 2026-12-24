@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 5u
+#define ATG_ABI_VERSION_MINOR 6u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -162,6 +162,14 @@ typedef struct atg_type_desc_t {
 /// - Parameter rule_ctx: The context retained by the graph for this rule.
 typedef void (*atg_rule_eval_fn)(atg_eval_ctx_t* ctx, void* rule_ctx);
 
+/// Callback that gives a value to an attribute that needs itself before its rule has given any.
+///
+/// It is called only in a cycle. Without it, or if it gives nothing, the rule runs again inside its own run.
+/// - Parameter rule_ctx: The context retained by the graph for this rule.
+/// - Parameter out_value: Receives the initialized value, which the graph then owns.
+/// - Returns: Whether it gave a value.
+typedef bool (*atg_rule_initial_value_fn)(void* rule_ctx, void* out_value);
+
 /// Descriptor for a lazy rule; the graph owns `rule_ctx` after creation.
 typedef struct atg_rule_desc_t {
     uint32_t struct_size; /* Must be sizeof(atg_rule_desc_t). */
@@ -171,6 +179,7 @@ typedef struct atg_rule_desc_t {
     void* rule_ctx;                 /* Owned by engine once created. */
     atg_destroy_ctx_fn destroy_ctx; /* Optional destructor for rule_ctx. */
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
+    atg_rule_initial_value_fn initial_in_cycle; /* Optional (ABI 1.6). */
 } atg_rule_desc_t;
 
 /// Result kind returned by a resumable rule step.
@@ -200,6 +209,7 @@ typedef struct atg_resumable_rule_desc_t {
     void* rule_ctx;                 /* Owned by engine once created. */
     atg_destroy_ctx_fn destroy_ctx; /* Optional destructor for rule_ctx. */
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
+    atg_rule_initial_value_fn initial_in_cycle; /* Optional (ABI 1.6). */
 } atg_resumable_rule_desc_t;
 
 /* =========================================================================

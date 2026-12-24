@@ -41,6 +41,7 @@ atg_status_t atg_graph_create(atg_graph_t** out_graph) {
     if (!out_graph) return setError(ATG_ERR_INVALID_ARG, "out_graph is null");
     try {
         *out_graph = new atg_graph();
+        (*out_graph)->graph.setInitialValueInCycles(initialValueInCycle);
         // Serialize ABI values (CValue) in descriptions as their integer bytes.
         (*out_graph)->graph.setDescriptionValueFormatter([](const std::any& value) -> std::string {
             auto record = std::any_cast<const CValue>(&value);

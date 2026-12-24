@@ -11,6 +11,8 @@ namespace atg {
 class Context {
     Graph& graph_;
     Id self_;
+    void* output_ = nullptr;
+    std::any (*takeOutput_)(void* output) = nullptr;
 public:
     /// Creates an evaluation context bound to `graph` and the executing attribute `self`.
     Context(Graph& graph, Id self) : graph_(graph), self_(self) {}
@@ -132,6 +134,11 @@ public:
         }
         return false;
     }
+    /// Says where the rule leaves its output until it ends. In a cycle, those that need it have it before.
+    /// - Parameter take: Gives what there is in `output`, and leaves nothing.
+    void setOutput(void* output, std::any (*take)(void* output)) { output_ = output; takeOutput_ = take; }
+    /// Takes the output that the rule has given, if any.
+    std::any takeOutput() { return output_ ? takeOutput_(output_) : std::any{}; }
     /// Returns the ``Id`` of the attribute currently being evaluated.
     Id attribute() const { return self_; }
 };
