@@ -46,6 +46,7 @@ final class GraphStore {
     let identity = Identity()
     /// The context that the storage has from the start, which is that of the first graph.
     let contextID: UInt64
+    let rootID: atg_subgraph_id_t
     /// Live `Graph` objects backed by this store, primary first; never retained.
     private var graphs: [WeakGraph] = []
 
@@ -59,6 +60,7 @@ final class GraphStore {
         atgCheck(atg_graph_get_counter(h, ATG_COUNTER_CONTEXT_ID, &context))
         handle = h
         contextID = context
+        self.rootID = rootId
         tag = UInt16(truncatingIfNeeded: rootId >> 32)
         GraphRegistry.register(tag: tag, handle: h)
     }
@@ -155,12 +157,15 @@ struct GraphLink {
 /// keep a strong reference to the `Graph` for as long as its handles are used.
 public final class Graph {
     let store: GraphStore
-    private let sharedParent: Graph?
     /// What the handles to this graph point at.
     let linkTarget: GraphLink.Target
     /// The `GraphContext` of what is made through this graph, which it has from the start.
     public let currentContext: GraphContext
     let contextID: UInt64
+    /// The root subgraph, whose lifetime is managed by the graph.
+    public let rootSubgraph: Subgraph
+    /// Whether it takes the place of one that nobody holds any more, for those who are told of its end.
+    private let isLast: Bool
     /// Contexts of rules that ended, for the next ones.
     var spareContexts: [ActiveEvalContext] = []
 
@@ -170,8 +175,9 @@ public final class Graph {
     /// Creates an empty graph and takes ownership of its C ABI handle.
     public init() {
         self.store = GraphStore()
-        self.sharedParent = nil
+        isLast = false
         linkTarget = GraphLink.Target(store)
+        rootSubgraph = Subgraph(root: store.rootID, GraphLink(linkTarget))
         currentContext = GraphContext(GraphLink(linkTarget), store, shared: false)
         contextID = store.contextID
         linkTarget.object = self
@@ -183,24 +189,35 @@ public final class Graph {
     public init(shared: Graph) {
         // Only one that has not ended has a number.
         _ = shared.currentContext.id
-        self.sharedParent = shared
         self.store = shared.store
+        isLast = false
         linkTarget = GraphLink.Target(store)
+        rootSubgraph = Subgraph(root: store.rootID, GraphLink(linkTarget))
         currentContext = GraphContext(GraphLink(linkTarget), store, shared: true)
         contextID = currentContext.id
         linkTarget.object = self
         store.register(self)
     }
 
-    static func handle(forAttrId id: atg_attr_id_t) -> OpaquePointer? {
-        GraphRegistry.handle(forAttrId: id)
+    private init(insteadOf graph: Graph) {
+        store = graph.store
+        isLast = true
+        linkTarget = graph.linkTarget
+        rootSubgraph = graph.rootSubgraph
+        currentContext = graph.currentContext
+        contextID = graph.contextID
+        linkTarget.object = self
+        store.register(self)
     }
 
-    /// Returns the root subgraph, whose lifetime is managed by the graph.
-    public var rootSubgraph: Subgraph {
-        var id: atg_subgraph_id_t = 0
-        atgCheck(atg_graph_root_subgraph(handle, &id))
-        return Subgraph(graph: self, id: id)
+    /// It ends as with `invalidate()`. Those who are told may ask their handles for the graph, which cannot be this one any
+    /// more: another one takes its place meanwhile.
+    deinit {
+        if !isLast { Graph(insteadOf: self).invalidate() }
+    }
+
+    static func handle(forAttrId id: atg_attr_id_t) -> OpaquePointer? {
+        GraphRegistry.handle(forAttrId: id)
     }
 
     /// Invalidates the graph and all of its attributes and subgraphs. Those of the graphs that share its storage stay.
@@ -212,13 +229,19 @@ public final class Graph {
         types.typeID(for: type, in: handle)
     }
 
-    /// The subgraph of an attribute of this storage, through the graph that it was made in, or `nil` if it is gone.
+    /// The subgraph of an attribute of this storage, through the graph that it was made in, or `nil` if it is gone or nobody
+    /// holds it any more.
     func ownerSubgraph(of attribute: atg_attr_id_t) -> Subgraph? {
+        owner(of: attribute).map { $0.id == store.rootID ? $0.graph.rootSubgraph : Subgraph(graph: $0.graph, id: $0.id) }
+    }
+
+    /// The same, without holding the subgraph.
+    func owner(of attribute: atg_attr_id_t) -> (graph: Graph, id: atg_subgraph_id_t)? {
         var id: atg_subgraph_id_t = 0
         var context: UInt64 = 0
-        guard attribute != 0, atg_attr_get_owner_subgraph(handle, attribute, &id) == ATG_OK,
+        guard attribute != 0, atg_attr_get_owner_subgraph(handle, attribute, &id) == ATG_OK, id != 0,
               atg_subgraph_get_context_id(handle, id, &context) == ATG_OK else { return nil }
-        return Subgraph(graph: context == contextID ? self : store.graph(ofContext: context) ?? self, id: id)
+        return (context == contextID ? self : store.graph(ofContext: context) ?? self, id)
     }
 }
 

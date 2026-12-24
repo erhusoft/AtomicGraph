@@ -116,7 +116,7 @@ struct SharedGraphTests {
         #expect(view.projectedValue.graph === second && view.projectedValue.subgraph == theirs)
         #expect(theirs.apply { WeakAttribute(input) } == mine.apply { WeakAttribute(input) })
         #expect(first.rootSubgraph == second.rootSubgraph)
-        let other = Graph(), another = Subgraph(graph: other).apply { Attribute(value: 1) }
+        let other = Graph(), another = other.rootSubgraph.apply { Attribute(value: 1) }
         #expect(another != input && another.subgraph.graph === other)
         second.invalidate()
         #expect(ways[1] == input && ways[1].graph === first)

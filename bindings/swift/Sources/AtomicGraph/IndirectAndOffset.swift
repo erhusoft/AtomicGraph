@@ -68,7 +68,7 @@ public struct IndirectAttribute<Value>: Hashable {
         get {
             var src: atg_attr_id_t = 0
             atgCheck(atg_indirect_get_source(graph.handle, id, &src))
-            return Attribute(link: graph.ownerSubgraph(of: src)?.link ?? link, id: src)
+            return Attribute(link: graph.owner(of: src).map { GraphLink($0.graph) } ?? link, id: src)
         }
         nonmutating set {
             atgCheck(atg_indirect_set_source(graph.handle, id, newValue.id))

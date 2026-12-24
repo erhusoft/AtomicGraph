@@ -76,14 +76,14 @@ struct Block4AdapterTests {
 
     @Test func setValueReportsWhetherTheValueChanged() {
         let graph = Graph()
-        let input = Subgraph(graph: graph).apply { Attribute(value: 1) }
+        let input = graph.rootSubgraph.apply { Attribute(value: 1) }
         #expect(!input.setValue(1))
         #expect(input.setValue(2))
     }
 
     @Test func firstComparisonOfAnAttributeTypeIsBytewise() {
         let graph = Graph()
-        let input = Subgraph(graph: graph).apply { Attribute(value: Tagged(value: 1, tag: 1)) }
+        let input = graph.rootSubgraph.apply { Attribute(value: Tagged(value: 1, tag: 1)) }
         #expect(input.setValue(Tagged(value: 1, tag: 2)))
         #expect(!input.setValue(Tagged(value: 1, tag: 3)))
     }

@@ -317,7 +317,7 @@ struct ContentEqualityTests {
         #expect(modes(labels, ContiguousArray([label(2)])) == [false, false, false, false])
         #expect(!haveSameContent(Holding(content: labels), Holding(content: ContiguousArray([label(2)]))))
         let graph = Graph()
-        let input = Subgraph(graph: graph).apply { Attribute(value: labels) }
+        let input = graph.rootSubgraph.apply { Attribute(value: labels) }
         #expect(!input.setValue(labels))
         #expect(input.setValue(ContiguousArray([label(2)])))
         #expect(input.value[0].title == text(2))
@@ -338,7 +338,7 @@ struct ContentEqualityTests {
         func changes<T>(_ make: () -> T) -> [Bool] {
             let graph = Graph()
             defer { withExtendedLifetime(graph) {} }
-            let input = Subgraph(graph: graph).apply { Attribute(value: make()) }
+            let input = graph.rootSubgraph.apply { Attribute(value: make()) }
             return (0..<3).map { _ in input.setValue(make()) }
         }
         #expect(changes { New(title: text(1)) } == [true, false, false])
@@ -355,7 +355,7 @@ struct ContentEqualityTests {
         final class Runs { var count = 0 }
         let runs = Runs()
         let graph = Graph()
-        let (input, reader) = Subgraph(graph: graph).apply {
+        let (input, reader) = graph.rootSubgraph.apply {
             let input = Attribute(value: 1)
             let plain = graph.makeRule { Holding(content: Plain(number: 1, tag: input.value)) }
             return (input, graph.makeRule { () -> Int in runs.count += 1; return plain.value.content.tag })
@@ -364,7 +364,7 @@ struct ContentEqualityTests {
         input.value = 2
         #expect(reader.value == 2 && runs.count == 2)
 
-        let held = Subgraph(graph: graph).apply { Attribute(value: Holding(content: Plain(number: 1, tag: 1))) }
+        let held = graph.rootSubgraph.apply { Attribute(value: Holding(content: Plain(number: 1, tag: 1))) }
         _ = held.setValue(Holding(content: Plain(number: 2, tag: 1)))
         #expect(!held.setValue(Holding(content: Plain(number: 2, tag: 2))))
         #expect(held.value.content.tag == 1)
@@ -378,7 +378,7 @@ struct ContentEqualityTests {
         // The first ones of a type that a graph compares go by their bytes.
         func row() -> Row<Label> { Row(label: label(0), content: label(0), action: action(model, label(0))) }
         #expect(haveSameContent(row(), row()))
-        let (number, reader) = Subgraph(graph: graph).apply {
+        let (number, reader) = graph.rootSubgraph.apply {
             let number = Attribute(value: 1)
             let row = graph.makeRule { () -> Row<Label> in
                 let half = number.value / 10

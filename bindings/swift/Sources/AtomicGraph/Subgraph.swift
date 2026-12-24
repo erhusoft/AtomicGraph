@@ -7,12 +7,36 @@ import CAtomicGraph
 import Foundation
 
 /// Lifetime and invalidation container for attributes.
+///
+/// It goes on while somebody holds it: when the last handle to it goes, wherever it was come by, the subgraph ends as with
+/// `invalidate()`. A parent does not hold its children. The root of a graph goes on with the graph.
 public struct Subgraph: Hashable {
+    /// What the copies of a handle share, which is one of those that hold the subgraph.
+    private final class Holder {
+        let link: GraphLink
+        let id: atg_subgraph_id_t
+        private let ref: OpaquePointer?
+
+        init(_ link: GraphLink, _ id: atg_subgraph_id_t, _ ref: OpaquePointer?) {
+            self.link = link
+            self.id = id
+            self.ref = ref
+        }
+
+        deinit {
+            guard let ref else { return }
+            // Those who are told may let go of the graph.
+            withExtendedLifetime(link.graphIfAlive) { atgCheck(atg_subgraph_release(ref)) }
+        }
+    }
+
+    private let holder: Holder
+
     /// The graph that owns this subgraph. The handle does not keep it alive.
     public var graph: Graph { link.graph }
-    let link: GraphLink
+    var link: GraphLink { holder.link }
     /// The subgraph identifier within `graph`.
-    public let id: atg_subgraph_id_t
+    public var id: atg_subgraph_id_t { holder.id }
 
     private static let currentKey = "SwiftAttributeGraph.Subgraph.current"
 
@@ -28,30 +52,37 @@ public struct Subgraph: Hashable {
         }
     }
 
+    /// Holds a subgraph that somebody else holds too.
     init(graph: Graph, id: atg_subgraph_id_t) {
-        self.link = GraphLink(graph)
-        self.id = id
+        var ref: OpaquePointer?
+        atgCheck(atg_subgraph_retain(graph.handle, id, &ref))
+        holder = Holder(GraphLink(graph), id, ref)
     }
 
-    /// Creates a child of the graph root.
+    /// The root of a graph, which nobody has to hold.
+    init(root id: atg_subgraph_id_t, _ link: GraphLink) {
+        holder = Holder(link, id, nil)
+    }
+
+    /// Creates a child of the graph root. It ends when nobody holds it any more, whether it has other parents or not.
     /// - Parameter graph: The graph that will own the new subgraph.
     public init(graph: Graph) {
         var out: atg_subgraph_id_t = 0
         atgCheck(atg_context_create_subgraph(graph.currentContext.cCtx, graph.rootSubgraph.id, &out))
-        self.link = GraphLink(graph)
-        self.id = out
+        self.init(graph: graph, id: out)
     }
 
     /// Whether nobody has asked to invalidate this subgraph. The teardown may come later, when the update or the deferral
     /// under way ends.
     public var isValid: Bool {
         var valid = false
-        if atg_subgraph_is_valid(graph.handle, id, &valid) != ATG_OK { return false }
+        guard let graph = link.graphIfAlive, atg_subgraph_is_valid(graph.handle, id, &valid) == ATG_OK else { return false }
         return valid
     }
 
-    /// Invalidates this subgraph and the attributes it owns.
+    /// Invalidates this subgraph and the attributes it owns. Nothing is done if it is gone, with its graph or without it.
     public func invalidate() {
+        guard let graph = link.graphIfAlive else { return }
         atgCheck(atg_subgraph_invalidate(graph.handle, id))
     }
 
@@ -72,7 +103,7 @@ public struct Subgraph: Hashable {
     /// - Parameter descendant: The possible descendant.
     /// - Returns: `false` when either subgraph was invalidated or they belong to different graphs.
     public func isAncestor(of descendant: Subgraph) -> Bool {
-        guard graph.handle == descendant.graph.handle else { return false }
+        guard let graph = link.graphIfAlive, link.sharesStorage(with: descendant.link) else { return false }
         var result = false
         if atg_subgraph_is_ancestor(graph.handle, id, descendant.id, &result) != ATG_OK { return false }
         return result

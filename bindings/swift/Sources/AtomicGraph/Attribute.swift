@@ -147,7 +147,7 @@ public struct Attribute<Value>: Hashable {
     /// - Returns: A derived attribute with the projected property.
     public subscript<U>(keyPath keyPath: KeyPath<Value, U>) -> Attribute<U> {
         if let offset = MemoryLayout<Value>.offset(of: keyPath) { return unsafeOffset(at: offset) }
-        let targetSubgraph = Subgraph.current ?? Subgraph(graph: graph)
+        let targetSubgraph = Subgraph.current ?? graph.rootSubgraph
         return targetSubgraph.apply {
             Attribute<U>(KeyPathRule(source: self, keyPath: keyPath))
         }
