@@ -64,6 +64,30 @@ struct InputValueTests {
         }
     }
 
+    @Test func aContextGivesTheValueOfItsAttributeWhenItsRuleHasEnded() {
+        final class Kept { var context: RuleContext<Int>? }
+        struct Keeps: StatefulRule {
+            typealias Value = Int
+            let source: Attribute<Int>, kept: Kept
+            func updateValue() { kept.context = context; value = source.value }
+        }
+        struct Uses: StatefulRule {
+            typealias Value = Int
+            let kept: Kept
+            func updateValue() { value = 10; value = kept.context!.value + 1 }
+        }
+        let graph = Graph(), kept = Kept()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1), keeps = Attribute(Keeps(source: source, kept: kept))
+            #expect(keeps.value == 1)
+            let uses = Attribute(Uses(kept: kept))
+            #expect(uses.value == 2)
+            source.value = 5
+            #expect(uses.value == 6)
+            #expect(kept.context?.value == 5)
+        }
+    }
+
     @Test func itSaysWhetherItChangedForTheReader() {
         let graph = Graph()
         Subgraph(graph: graph).apply {

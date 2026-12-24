@@ -271,8 +271,7 @@ extension StatefulRule {
         }
         return RuleContext<Value>(
             graph: active.graph,
-            attribute: Attribute<Value>(graph: active.graph, id: active.selfId),
-            cCtx: active.cCtx
+            attribute: Attribute<Value>(graph: active.graph, id: active.selfId)
         )
     }
 

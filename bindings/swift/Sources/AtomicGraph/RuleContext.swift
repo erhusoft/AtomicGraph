@@ -12,12 +12,15 @@ public struct RuleContext<Value> {
     public let graph: Graph
     /// The attribute whose output this context updates.
     public let attribute: Attribute<Value>
-    let cCtx: OpaquePointer?
 
-    init(graph: Graph, attribute: Attribute<Value>, cCtx: OpaquePointer? = nil) {
+    init(graph: Graph, attribute: Attribute<Value>) {
         self.graph = graph
         self.attribute = attribute
-        self.cCtx = cCtx
+    }
+
+    /// The evaluation of the attribute, if its rule is the one that runs. A context may be kept for longer than that.
+    private var evaluation: ActiveEvalContext? {
+        ActiveEvalContext.current.flatMap { $0.selfId == attribute.id ? $0 : nil }
     }
 
     /// Reads a dependency and reports whether it changed since this rule last ran. The attribute depends on it even if
@@ -35,20 +38,20 @@ public struct RuleContext<Value> {
         changedValue(of: dep).value
     }
 
-    /// Gets or sets the rule output; a setter inside evaluation writes through the active C context.
+    /// Gets or sets the rule output while the rule runs, or else the value of the attribute.
     public var value: Value {
         get {
-            if let active = ActiveEvalContext.current, let cCtx = cCtx ?? (attribute.id == active.selfId ? active.cCtx : nil) {
+            if let active = evaluation {
                 active.reads &+= 1
                 let tid = graph.typeID(for: Value.self)
                 let known: Value? = withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
                     let value = buffer.baseAddress!
                     var hasValue = false
                     if active.hasPendingOutput {
-                        atgCheck(atg_eval_get_output(cCtx, tid, value, &hasValue))
+                        atgCheck(atg_eval_get_output(active.cCtx, tid, value, &hasValue))
                     }
-                    if !hasValue, attribute.id == active.selfId {
-                        atgCheck(atg_eval_get_previous(cCtx, tid, value, &hasValue))
+                    if !hasValue {
+                        atgCheck(atg_eval_get_previous(active.cCtx, tid, value, &hasValue))
                     }
                     return hasValue ? value.move() : nil
                 }
@@ -57,11 +60,10 @@ public struct RuleContext<Value> {
             return attribute.value
         }
         nonmutating set {
-            let active = ActiveEvalContext.current
-            if let cCtx = cCtx ?? (attribute.id == active?.selfId ? active?.cCtx : nil) {
-                active?.hasPendingOutput = true
+            if let active = evaluation {
+                active.hasPendingOutput = true
                 withUnsafePointer(to: newValue) { ptr in
-                    atgCheck(atg_eval_set_output(cCtx, ptr))
+                    atgCheck(atg_eval_set_output(active.cCtx, ptr))
                 }
             } else {
                 attribute.value = newValue
@@ -98,7 +100,7 @@ extension RuleContext {
     /// - Parameter excluding: Attributes to exclude from the check.
     /// - Returns: `true` if any non-excluded input changed.
     public func anyInputsChanged(excluding: [AnyAttribute] = []) -> Bool {
-        guard let context = cCtx ?? ActiveEvalContext.current?.cCtx else {
+        guard let context = ActiveEvalContext.current?.cCtx else {
             preconditionFailure("anyInputsChanged(excluding:) requires an attribute being evaluated")
         }
         let excluded = excluding.map(\.rawValue)
