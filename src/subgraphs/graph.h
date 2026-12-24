@@ -215,6 +215,19 @@ class Graph {
     std::vector<Id> membersInDisconnectOrder(Id owner) const;
     /// Rebuilds the source view of an indirect or offset attribute.
     void rebuildView(Id id);
+    /// What following `given` comes to: the attribute behind it that is not an offset, and the part of it, or null if it
+    /// is all of it. An offset may go while what it is a part of stays.
+    std::pair<Id, std::shared_ptr<const Part>> placeOf(Id given) const;
+    /// Makes an indirect attribute follow something else, or nothing, and leaves it out of date. Nobody is told.
+    void moveView(Id id, Id source, std::shared_ptr<const Part> part);
+    /// Makes an indirect attribute follow something else, or nothing, and tells who reads it.
+    void redirect(Id id, Id source, std::shared_ptr<const Part> part);
+    /// Makes an indirect attribute whose source goes follow its first one, or nothing if that one is gone too.
+    ///
+    /// This is no change for who read it: what it has is out of date only once what is followed now changes.
+    void fallBack(Id id);
+    /// Whether `id` is `other`, or follows it through views only.
+    bool follows(Id id, Id other) const;
     /// Refreshes a view after its source or dependency changes.
     void refreshView(Id id);
     /// Records changes produced while refreshing a view.
@@ -233,6 +246,8 @@ class Graph {
     void destroyNode(Id id);
     /// Removes all dependency inputs of an attribute.
     void removeAllInputs(Id id);
+    /// Removes the input `source` of an attribute, if it has it.
+    void removeInput(Id id, Id source);
     /// Parks a cached attribute when it has no readers.
     void parkIfUnreferenced(Id id);
     /// Evaluates a dirty attribute by its identifier.
@@ -279,18 +294,22 @@ public:
     }
     /// Creates a slice attribute reading `source` while comparing only the byte range `[offset, offset + size)`.
     template<class T> Attribute<T> slice(Id owner, Attribute<T> source, std::size_t offset, std::size_t size);
-    /// Returns the source attribute ID of an indirect or offset attribute.
-    Id source(Id id) const { return node(id).source; }
+    /// Returns the source attribute ID of an indirect or offset attribute, or none if it follows nothing.
+    ///
+    /// For an indirect that was given an offset it is the offset, and once that is gone what it was a part of.
+    Id source(Id id) const {
+        const auto& n = node(id);
+        return n.projection && n.projection->part && contains(n.projection->part->given) ? n.projection->part->given : n.source;
+    }
     /// Returns the auxiliary producer dependency ID of a mutable indirect attribute.
     Id dependency(Id id) const { return node(id).dependency(); }
-    /// Redirects a mutable indirect attribute to a new `source` attribute.
+    /// Redirects a mutable indirect attribute to a new `source` attribute, or back to its first one if it is none.
     void setSource(Id id, Id source);
-    /// Resets a mutable indirect attribute back to its initial source.
-    void resetSource(Id id) {
-        const auto& projection = node(id).projection;
-        setSource(id, projection ? projection->initialSource : Id{});
-    }
-    /// Sets or clears the auxiliary producer dependency of a mutable indirect attribute.
+    /// Resets a mutable indirect attribute back to its initial source, or to nothing if that one is gone. Who reads it runs
+    /// again even if it was there already.
+    void resetSource(Id id);
+    /// Sets or clears the auxiliary producer dependency of a mutable indirect attribute. Who reads it is out of date only
+    /// if the new one is.
     void setDependency(Id id, Id dependency);
     /// Sets the 8-bit user flags on attribute `id` and updates subgraph flag summaries.
     void setFlags(Id id, std::uint8_t flags);
@@ -686,7 +705,8 @@ public:
         std::type_index valueType,
         Layout valueLayout,
         std::function<std::any(const std::any&)> project,
-        std::function<bool(const std::any&, const std::any&)> equal);
+        std::function<bool(const std::any&, const std::any&)> equal,
+        std::size_t start = unknownStart);
     /// Returns `true` if `id` refers to a live subgraph in this graph.
     bool isLive(Id id) const;
     /// Returns the total number of live attributes (direct, indirect, and offset).

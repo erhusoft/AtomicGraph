@@ -83,6 +83,22 @@ enum class NodeKind : std::uint8_t {
     /// Mutable indirect attribute forwarding reads to a redirectable source.
     indirect
 };
+/// Where a part of a value begins when it is not known, because it is not some bytes of it.
+inline constexpr std::size_t unknownStart = SIZE_MAX;
+/// What an indirect attribute follows when its source is given as an offset: a part of the value of what is behind the
+/// offset, which may outlive it.
+struct Part {
+    /// The offset that was given. It may no longer exist.
+    Id given;
+    std::size_t start = 0;
+    bool fullRange = true;
+    std::function<std::any(const std::any&)> project;
+    std::function<bool(const std::any&, const std::any&)> equal;
+
+    bool isSame(const Part& other) const {
+        return given == other.given || (start != unknownStart && start == other.start && fullRange == other.fullRange);
+    }
+};
 /// What only an offset or an indirect attribute has.
 struct Projection {
     /// Makes the value of the attribute from that of its source.
@@ -90,9 +106,16 @@ struct Projection {
     /// The last value seen through the attribute, read or not.
     std::any observed;
     Id initialSource, dependency;
+    /// What an indirect attribute follows of its source and of its first one, or null if it is all of it.
+    std::shared_ptr<const Part> part, initialPart;
+    /// Where an offset begins in its source.
+    std::size_t start = unknownStart;
+    /// Whether any change of the source counts, and not only one in the part that is seen.
     bool sticky = false, fullRange = false;
 
     explicit Projection(std::function<std::any(const std::any&)> project) : project(std::move(project)) {}
+    /// The value of the attribute when that of its source is `value`.
+    std::any of(const std::any& value) const { return part ? part->project(value) : project(value); }
 };
 /// What few attributes have.
 struct NodeExtras {

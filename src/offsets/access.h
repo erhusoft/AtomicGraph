@@ -10,13 +10,16 @@ namespace atg {
 template<class T> Attribute<T> Graph::indirect(Id owner, Attribute<T> source) {
     auto& original = node(source.id);
     if (original.type != typeid(T)) throw std::invalid_argument("Invalid source type");
+    auto [attribute, part] = placeOf(source.id);
     auto id = createNode(owner, {}, {}, false, 40);
     ++liveIndirectNodes_; ++createdIndirectNodes_;
     auto& n = node(id); n.kind = NodeKind::indirect;
-    n.type = typeid(T); n.source = source.id;
+    n.type = typeid(T); n.source = attribute;
     n.valueLayout = Layout::of<T>();
     n.projection = std::make_unique<Projection>([](const std::any& value) { return value; });
-    n.projection->initialSource = source.id;
+    n.projection->initialSource = attribute;
+    n.projection->fullRange = !part || part->fullRange;
+    n.projection->part = part; n.projection->initialPart = std::move(part);
     n.equal = original.equal; n.pendingView = true;
     rebuildView(id);
     if (traceTable_ && traceTable_->indirectNodeAdded) traceTable_->indirectNodeAdded(id);
@@ -42,6 +45,7 @@ Attribute<T> Graph::offset(Id owner, Attribute<S> source, std::size_t offset) {
         std::memcpy(&field, reinterpret_cast<const std::byte*>(&source) + offset, sizeof(T));
         return field;
     });
+    n.projection->start = offset;
     n.equal = [](const std::any& a, const std::any& b) {
         return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
     };

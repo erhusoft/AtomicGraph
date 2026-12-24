@@ -369,7 +369,8 @@ Id Graph::createCustomOffset(
     std::type_index valueType,
     Layout valueLayout,
     std::function<std::any(const std::any&)> project,
-    std::function<bool(const std::any&, const std::any&)> equal) {
+    std::function<bool(const std::any&, const std::any&)> equal,
+    std::size_t start) {
     auto& original = node(source);
     auto id = createNode(owner, {}, {}, false, 16);
     ++liveIndirectNodes_;
@@ -381,6 +382,7 @@ Id Graph::createCustomOffset(
     n.valueLayout = valueLayout;
     n.pendingView = true;
     n.projection = std::make_unique<Projection>(std::move(project));
+    n.projection->start = start;
     n.equal = std::move(equal);
     if (original.seen().has_value()) n.projection->observed = n.projection->project(original.seen());
     rebuildView(id);

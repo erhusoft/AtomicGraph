@@ -15,7 +15,7 @@ void Graph::recordViewChanges(Id id) {
         auto& value = node(n.source).seen();
         if (!value.has_value()) continue;
         auto& projection = *n.projection;
-        auto projected = projection.project(value);
+        auto projected = projection.of(value);
         projection.sticky |= projection.observed.has_value() && !n.equal(projection.observed, projected);
         projection.observed = std::move(projected);
         for (auto out : n.outputs) if (node(out).kind != NodeKind::direct) stack.push_back(out);

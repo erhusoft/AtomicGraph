@@ -19,6 +19,16 @@ void Graph::removeAllInputs(Id id) {
     }
     n.inputs.clear(); n.inputRuns.clear();
 }
+void Graph::removeInput(Id id, Id source) {
+    auto& n = node(id);
+    settleInputs(n);
+    const auto found = std::find_if(n.inputs.begin(), n.inputs.end(), [&](const auto& edge) { return edge.source == source; });
+    if (found == n.inputs.end()) return;
+    releaseOutput(*found, id);
+    n.inputs.erase(found);
+    if (!contains(source)) return;
+    std::erase(node(source).outputs, id); parkIfUnreferenced(source);
+}
 void Graph::freeNode(Id id) {
     if (!contains(id)) return;
     disconnectNode(id);
@@ -47,18 +57,6 @@ void Graph::disconnectNode(Id id) {
         auto& other = node(reader);
         if (subgraph(other.owner).removing) return;
         settleInputs(other);
-        if (attribute.kind == NodeKind::offset && other.kind == NodeKind::indirect) {
-            // Native offset removal stops at an intermediate offset in the
-            // removal batch. A removed terminal producer still cleans up its
-            // own outputs, including producers already queued for teardown.
-            auto source = attribute.source;
-            bool blocked = false;
-            while (contains(source) && node(source).kind == NodeKind::offset) {
-                blocked |= subgraph(node(source).owner).removing;
-                source = node(source).source;
-            }
-            if (blocked && contains(source) && !subgraph(node(source).owner).falling) return;
-        }
         bool hadInput = false;
         for (const auto& edge : other.inputs) {
             if (edge.source != input) continue;
@@ -74,25 +72,17 @@ void Graph::disconnectNode(Id id) {
             traceTable_->nodeRemoveEdge(reader, input);
         }
         if (other.owner != attribute.owner && other.kind != NodeKind::direct) {
-            if (other.kind == NodeKind::offset) detachOffsetReaders(reader);
-            bool isMutableIndirect = other.kind == NodeKind::indirect;
-            auto& projection = *other.projection;
-            if (projection.dependency == input) {
-                projection.dependency = {};
-                if (isMutableIndirect) {
+            if (other.kind == NodeKind::offset) {
+                detachOffsetReaders(reader);
+                other.source = {}; removeAllInputs(reader); other.dirty = true;
+            } else {
+                if (other.projection->dependency == input) {
+                    other.projection->dependency = {};
                     if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, reader, Id{});
                     if (traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(reader, Id{});
                 }
+                if (other.source == input) fallBack(reader);
             }
-            if (other.source == input) {
-                const auto initial = projection.initialSource;
-                other.source = initial != input && contains(initial) && isValid(node(initial).owner) ? initial : Id{};
-                if (isMutableIndirect) {
-                    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, reader, other.source);
-                    if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(reader, other.source);
-                }
-            }
-            rebuildView(reader); other.dirty = true;
         }
         if (hadInput && input != id) std::erase(attribute.outputs, reader);
     };

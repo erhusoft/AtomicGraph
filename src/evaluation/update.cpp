@@ -334,6 +334,11 @@ void Graph::update(Id target) {
             settleInputs(n);
             while (f.next < n.inputs.size()) {
                 auto& e = n.inputs[f.next]; auto& source = node(e.source);
+                // An indirect that follows nothing is no reason to run: if the rule reads it, it fails then.
+                if (source.kind != NodeKind::direct && !contains(producerOf(e.source))) {
+                    f.prefetched = {}; ++f.next;
+                    continue;
+                }
                 // Resume past this input even if its update leaves it dirty.
                 if (e.prefetches && f.prefetched != e.source && (source.dirty || source.pendingView)) {
                     // Native checks the owner of the resolved producer only when it would push it: a dirty
@@ -450,8 +455,9 @@ void Graph::update(Id target) {
                 const auto producer = producerOf(e.source);
                 source = contains(producer) ? &node(producer) : nullptr;
             }
-            const bool srcDirty = e.prefetches && source && source->dirty
-                && ((source->cancelledUpdate && !nodes_.timesInStack(source->id.index()))
+            // A view that follows nothing is never up to date.
+            const bool srcDirty = e.prefetches && (!source || source->dirty)
+                && ((source && source->cancelledUpdate && !nodes_.timesInStack(source->id.index()))
                     || f.propagationEpoch != propagationEpoch_);
             if (srcDirty) anySourceStillDirty = true;
             if (unused(e)) {
