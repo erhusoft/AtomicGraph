@@ -362,7 +362,7 @@ struct RuleRecord : RuleCtxHolder {
 };
 
 /// What ``RuleRecord::initialValue`` gives for an attribute, if it has a rule and gives something.
-std::any initialValueInCycle(const atg::Graph& graph, atg::Id id);
+std::any initialValue(const atg::Graph& graph, atg::Id id);
 
 /// What an attribute runs to update itself. It is small enough for the attribute to have it inside.
 struct RuleFunction {

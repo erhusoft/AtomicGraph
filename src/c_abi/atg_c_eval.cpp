@@ -30,7 +30,7 @@ atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
     co_return atg::keepValue;
 }
 
-std::any atg_c_abi::initialValueInCycle(const atg::Graph& graph, atg::Id id) {
+std::any atg_c_abi::initialValue(const atg::Graph& graph, atg::Id id) {
     const auto* rule = graph.ruleFunction<RuleFunction>(id);
     if (!rule || !rule->record->initialValue) return {};
     const auto& record = *rule->record;

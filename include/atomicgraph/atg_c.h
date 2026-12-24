@@ -164,7 +164,8 @@ typedef void (*atg_rule_eval_fn)(atg_eval_ctx_t* ctx, void* rule_ctx);
 
 /// Callback that gives a value to an attribute that needs itself before its rule has given any.
 ///
-/// It is called only in a cycle. Without it, or if it gives nothing, the rule runs again inside its own run.
+/// It is called only in a cycle, or when the update is cancelled before the first run of the rule. Without it, or if it
+/// gives nothing, the rule runs: in a cycle, again inside its own run.
 /// - Parameter rule_ctx: The context retained by the graph for this rule.
 /// - Parameter out_value: Receives the initialized value, which the graph then owns.
 /// - Returns: Whether it gave a value.

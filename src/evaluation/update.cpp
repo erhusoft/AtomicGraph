@@ -167,10 +167,13 @@ bool Graph::hasValueInCycle(Id id) {
     for (auto* update = activeUpdate_; update && !output.has_value(); update = update->outer)
         output = update->functions->takeOutput(update->frames, id);
     if (output.has_value()) commitValue(id, std::move(output), true);
-    if (node(id).value.has_value()) return true;
-    if (initialValueInCycle_) output = initialValueInCycle_(*this, id);
-    if (!output.has_value()) return false;
-    commitValue(id, std::move(output), true);
+    return node(id).value.has_value() || takeInitialValue(id);
+}
+bool Graph::takeInitialValue(Id id) {
+    if (!initialValue_) return false;
+    auto value = initialValue_(*this, id);
+    if (!value.has_value()) return false;
+    commitValue(id, std::move(value), true);
     return true;
 }
 void Graph::update(Id target) {
@@ -321,8 +324,9 @@ void Graph::update(Id target) {
                 n.cancelledUpdate = f.cancelled;
                 n.pendingView = false; pop(); continue;
             }
-            if (f.cancelled) {
-                n.dirty = true; n.force = false; n.cancelledUpdate = true;
+            // Without any value it has to run all the same. One that had to run anyway still has to.
+            if (f.cancelled && (n.value.has_value() || takeInitialValue(f.id))) {
+                n.dirty = true; n.cancelledUpdate = true;
                 if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, false);
                 pop(); continue;
             }
