@@ -28,6 +28,10 @@ Graph::~Graph() {
         if (each.object && each.object->hold) each.object->hold->graph_.store(nullptr, std::memory_order_release);
     auto& slot = threadCurrentSubgraph();
     if (slot.graph == this) slot = {};
+    // Another graph may have the tag after this one, but not these identities.
+    for (std::uint32_t i = 0; i < nodes_.size(); ++i) tag_.hasUsed(nodes_.lastGeneration(i));
+    for (const auto& each : subgraphs_)
+        tag_.hasUsed(each.object ? each.generation : static_cast<std::uint16_t>(each.generation - 1));
 }
 
 GraphContext& Graph::defaultContext() {

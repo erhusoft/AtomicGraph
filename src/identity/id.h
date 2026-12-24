@@ -4,14 +4,13 @@
 //  Created by erhusoft on 2026-12-13.
 
 #pragma once
-#include <atomic>
 #include <compare>
 #include <cstdint>
 #include <stdexcept>
 namespace atg {
 /// Generational 64-bit handle identifying a node or subgraph inside a ``Graph``.
 ///
-/// Layout: 32-bit slot index (bits 0..31), 16-bit non-reusable graph tag (bits 32..47),
+/// Layout: 32-bit slot index (bits 0..31), 16-bit graph tag (bits 32..47, see ``GraphTag``),
 /// and 16-bit slot generation (bits 48..63). Stale handles never alias a later node or graph.
 class Id {
     std::uint64_t bits_ = 0;
@@ -38,12 +37,4 @@ public:
     constexpr explicit operator bool() const { return bits_ != 0; }
     constexpr auto operator<=>(const Id&) const = default;
 };
-
-/// Allocates the next unique, non-reusable 16-bit graph tag for a newly constructed ``Graph``.
-inline std::uint16_t nextGraphTag() {
-    static std::atomic<std::uint32_t> next{1};
-    const auto tag = next.fetch_add(1, std::memory_order_relaxed);
-    if (tag > UINT16_MAX) throw std::overflow_error("Graph tag space exhausted");
-    return static_cast<std::uint16_t>(tag);
-}
 }

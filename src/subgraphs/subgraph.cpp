@@ -57,7 +57,7 @@ Id Graph::makeSubgraph(Id parent, std::optional<std::uint32_t> context) {
     if (parent && !isValid(parent)) throw std::invalid_argument("Invalid parent");
     std::uint32_t index;
     if (freeSubgraphs_.empty()) {
-        index = static_cast<std::uint32_t>(subgraphs_.size()); subgraphs_.emplace_back();
+        index = static_cast<std::uint32_t>(subgraphs_.size()); subgraphs_.push_back({nullptr, tag_.firstGeneration()});
     } else { index = freeSubgraphs_.back(); freeSubgraphs_.pop_back(); }
     auto& slot = subgraphs_[index];
     auto id = Id::make(index, tag_, slot.generation);
@@ -73,7 +73,7 @@ Id Graph::makeStandaloneSubgraph(std::optional<std::uint32_t> context, Id treeOw
     if (treeOwner && !contains(treeOwner)) throw std::invalid_argument("Invalid tree owner attribute");
     std::uint32_t index;
     if (freeSubgraphs_.empty()) {
-        index = static_cast<std::uint32_t>(subgraphs_.size()); subgraphs_.emplace_back();
+        index = static_cast<std::uint32_t>(subgraphs_.size()); subgraphs_.push_back({nullptr, tag_.firstGeneration()});
     } else { index = freeSubgraphs_.back(); freeSubgraphs_.pop_back(); }
     auto& slot = subgraphs_[index];
     auto id = Id::make(index, tag_, slot.generation);

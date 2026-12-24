@@ -7,6 +7,7 @@
 #include "attributes/any_attribute.h"
 #include "attributes/node.h"
 #include "debug/description.h"
+#include "identity/graph_tag.h"
 #include "storage/node_table.h"
 #include "subgraphs/context.h"
 #include "subgraphs/scope.h"
@@ -75,7 +76,7 @@ class Graph {
     friend class Context;
     friend class GraphContext;
     friend class SubgraphLease;
-    std::uint16_t tag_ = nextGraphTag();
+    GraphTag tag_;
     std::uint64_t graphCounterID_ = 0;
     std::uint64_t contextCounterID_ = 0;
     std::shared_ptr<GraphContext> defaultContext_;
@@ -83,9 +84,9 @@ class Graph {
     std::uint32_t nextSubgraphContext_ = 2;
     template<class T> struct Slot {
         std::unique_ptr<T> object;
-        std::uint16_t generation = 1;
+        std::uint16_t generation;
     };
-    NodeTable nodes_;
+    NodeTable nodes_{tag_.firstGeneration()};
     std::vector<Slot<Subgraph>> subgraphs_;
     std::vector<std::uint32_t> freeSubgraphs_;
     Id root_;
@@ -388,7 +389,9 @@ public:
     /// Whether `id` is a subgraph that ends because nobody holds it any more.
     bool isLetGo(Id id) const { return subgraph(id).letGo; }
     /// Whether `id` was of a subgraph of this graph that has already been torn down.
-    bool hasEnded(Id id) const { return id && id.graph() == tag_ && id.index() < subgraphs_.size() && !isLive(id); }
+    bool hasEnded(Id id) const {
+        return id && id.graph() == tag_ && id.generation() >= tag_.firstGeneration() && id.index() < subgraphs_.size() && !isLive(id);
+    }
     /// Flushes any queued subgraph invalidations when not inside an update or deferral scope.
     void flushInvalidations();
     /// Begins a deferred-invalidation scope; returns whether deferral was already active.

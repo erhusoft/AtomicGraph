@@ -104,8 +104,10 @@ result = graph.value(doubled);
 
 The whole engine lives in `atg`. The graph owns nodes, bodies, values and subgraphs.
 Handles do not own the graph. Their identities contain a 32-bit index,
-a 16-bit graph tag and a 16-bit generation. Tags are never recycled; a slot
-exhausts its generations and is retired. A stale handle never names its replacement.
+a 16-bit graph tag and a 16-bit generation. A slot that exhausts its generations is
+retired. Once 65,535 graphs have been created, a new one takes the tag of one that has
+ended and begins with a generation that the graphs before it did not get to, so a stale
+handle never names its replacement. At most 65,535 graphs can be alive at the same time.
 This deliberately differs from the original's public 32-bit offsets.
 
 Each graph is single-thread only. Independent graphs may live on different threads:

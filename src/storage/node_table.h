@@ -28,8 +28,11 @@ class NodeTable {
     std::vector<std::uint32_t> visitEpoch_;
     std::vector<std::uint32_t> freeList_;
     std::uint32_t currentEpoch_ = 0;
+    std::uint16_t firstGeneration_;
 
 public:
+    /// - Parameter firstGeneration: The one that each new slot begins with.
+    explicit NodeTable(std::uint16_t firstGeneration = 1) : firstGeneration_(firstGeneration) {}
     /// Total number of slots allocated (live or freed).
     std::size_t size() const { return generations_.size(); }
 
@@ -63,7 +66,7 @@ public:
             if ((idx & kChunkMask) == 0) {
                 chunks_.push_back(std::make_unique<std::array<Node, kChunkSize>>());
             }
-            generations_.push_back(1);
+            generations_.push_back(firstGeneration_);
             live_.push_back(1);
             timesInStack_.push_back(0);
             visitEpoch_.push_back(0);
@@ -91,6 +94,11 @@ public:
         } else {
             generations_[idx] = 0;
         }
+    }
+
+    /// The last generation that slot `idx` has used. A free one is already in the next, or in zero if it has none left.
+    std::uint16_t lastGeneration(std::uint32_t idx) const {
+        return live_[idx] ? generations_[idx] : static_cast<std::uint16_t>(generations_[idx] - 1);
     }
 
     /// Returns how many times slot `idx` is on the stacks of the updates under way: more than once only in a cycle.
