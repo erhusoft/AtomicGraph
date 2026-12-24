@@ -98,4 +98,26 @@ int main(int count, char** arguments) {
     CHECK(g.value(stopped) == 5);
     cancels = false;
     CHECK(g.value(stopped) == 2);
+
+    // A rule that no longer reads something out of date stays so if anything was invalidated meanwhile, but changing the
+    // body of a rule that was already out of date tells nothing new.
+    for (bool already : {false, true}) {
+        auto doomed = g.makeSubgraph(root);
+        auto on = g.input<bool>(root, true);
+        auto behind = g.rule<int>(doomed, [&](Context& c) -> RuleTask { co_return co_await c.read(a); });
+        auto other = g.rule<int>(root, [&](Context& c) -> RuleTask { co_return co_await c.read(b); });
+        auto leaves = g.rule<int>(root, [&, on](Context& c) -> RuleTask {
+            if (co_await c.read(on)) co_return co_await c.read(behind);
+            g.withoutUpdate([&] { g.mutateBody(other.id, [](std::any&) {}); });
+            co_return 5;
+        });
+        g.value(leaves); g.value(other);
+        const bool outer = g.beginDeferringInvalidation();
+        g.invalidate(doomed); // So `behind` is not brought up to date before `leaves` runs.
+        g.set(on, false); g.set(a, already ? 20 : 10);
+        if (already) g.set(b, 3);
+        CHECK(g.value(leaves) == 5 && g.isDirty(leaves.id) == !already);
+        g.endDeferringInvalidation(outer);
+    }
+    g.verify();
 }

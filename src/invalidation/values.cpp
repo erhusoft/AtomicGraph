@@ -5,7 +5,7 @@
 
 #include "subgraphs/graph.h"
 namespace atg {
-void Graph::invalidateValue(Id id) {
+void Graph::invalidateValue(Id id, bool again) {
     auto& n = node(id);
     ++invalidationCount_;
     bool wasDirty = n.dirty;
@@ -25,7 +25,8 @@ void Graph::invalidateValue(Id id) {
             if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(id, true);
         }
     }
-    markDirtyFlags(n.owner, n.flags); propagate(id);
+    markDirtyFlags(n.owner, n.flags);
+    if (again || !wasDirty) propagate(id);
 }
 void Graph::invalidateAllValues() {
     for (std::uint32_t i = 0; i < nodes_.size(); ++i) {

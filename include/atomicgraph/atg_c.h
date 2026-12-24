@@ -863,6 +863,12 @@ atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t at
 /// - Parameter attr: The attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
+/// Makes a rule run again because what it keeps of its own has changed. Unlike `atg_attr_invalidate_value`, it tells
+/// nothing to the updates under way if the rule was already out of date.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter attr: The attribute identifier.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_invalidate_body(atg_graph_t* graph, atg_attr_id_t attr);
 /// Explicitly registers a dependency edge from `source` to `consumer`.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter consumer: The direct attribute that depends on `source`.

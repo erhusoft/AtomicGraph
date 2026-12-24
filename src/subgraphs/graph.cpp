@@ -319,7 +319,8 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
         n.bodyModified = true;
         if (!wasDirty && n.evaluate && !traces_.empty()) emitTrace(TraceEventKind::markDirty, id, {}, true);
         markDirtyFlags(n.owner, n.flags);
-        propagate(id);
+        // Its readers already know if it was out of date, and the updates under way have nothing new to look at.
+        if (!wasDirty) propagate(id);
     }
 }
 

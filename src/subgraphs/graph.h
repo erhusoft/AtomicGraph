@@ -302,7 +302,8 @@ public:
     /// Updates all dirty attributes matching `flags` reachable from `subgraph`.
     void updateSubgraph(Id subgraph, std::uint8_t flags = 255);
     /// Marks attribute `id` dirty and forced, propagating dirtiness to its outputs.
-    void invalidateValue(Id id);
+    // With `again` false, an attribute that was already out of date is not announced a second time.
+    void invalidateValue(Id id, bool again = true);
     /// Marks all rule attributes dirty and forced while preserving their cached values.
     void invalidateAllValues();
     /// Invalidates `subgraph` and all same-context descendants, notifying observers before freeing nodes.
