@@ -14,6 +14,8 @@ void Graph::invalidateValue(Id id, bool again) {
     if (n.kind == NodeKind::direct && !n.evaluate) {
         ++n.version;
         ++changeCount_;
+        // With no value before, all that is seen of it is another one.
+        recordViewChanges(id, {});
         if (traceTable_ && traceTable_->nodeMarkValue) traceTable_->nodeMarkValue(id);
     } else {
         if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) {

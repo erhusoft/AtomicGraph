@@ -96,6 +96,37 @@ void whatCounts() {
     CHECK(g.value(reader) == 1 && runs == 3);
 }
 
+/// An input that is invalidated by hand counts as changed for all that is seen of it, also when it is the same.
+void invalidatedByHand() {
+    Graph g;
+    const auto source = g.input<Three>(g.root(), {1, 2, 3});
+    const auto view = g.indirect(g.root(), source);
+    const auto y = g.offset<Three, int>(g.root(), source, offsetof(Three, y));
+    const auto yOfView = g.offset<Three, int>(g.root(), view, offsetof(Three, y));
+    int runs = 0;
+    const auto count = [&](auto seen) {
+        return g.rule<int>(g.root(), [&runs, seen](Context& c) -> RuleTask {
+            ++runs;
+            (void)co_await c.read(seen);
+            co_return 0;
+        });
+    };
+    const auto readers = {count(view), count(y), count(yOfView)};
+    const auto readAll = [&] { for (const auto reader : readers) CHECK(g.value(reader) == 0); };
+    readAll();
+    CHECK(runs == 3);
+    g.invalidateValue(source.id);
+    readAll();
+    CHECK(runs == 6);
+    // Reading it from outside in between is not seeing it for the rules.
+    g.invalidateValue(source.id);
+    CHECK(g.value(y) == 2 && g.value(yOfView) == 2 && g.value(view).x == 1);
+    readAll();
+    CHECK(runs == 9);
+    readAll();
+    CHECK(runs == 9);
+}
+
 // MARK: The C ABI, whose values may hold references
 
 /// A value that counts how many there are of each of the things it holds.
@@ -284,6 +315,7 @@ int main() {
     theNewValueIsThereWhenTheOldOneGoes();
     longChains();
     whatCounts();
+    invalidatedByHand();
     partsWithReferences();
     partsAreComparedAsTheWhole();
 }
