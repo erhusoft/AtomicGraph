@@ -92,8 +92,14 @@ class Graph {
     std::size_t maxDepth_ = 0;
     std::uint64_t flagCounter_ = 0;
     bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false, inUpdateCallback_ = false;
-    std::function<void()> cancelActive_;
-    std::function<bool()> currentCancelled_;
+    /// An update under way and the one that was left aside for it to run, if any.
+    struct ActiveUpdate {
+        void* frames;
+        void (*cancel)(void* frames);
+        bool (*wasCancelled)(const void* frames);
+        ActiveUpdate* outer;
+    };
+    ActiveUpdate* activeUpdate_ = nullptr;
     unsigned deferring_ = 0;
     /// The readers of the updates under way that ``clearUpdate`` or ``withoutUpdate`` left aside, from the outermost.
     /// Nothing is read on their behalf meanwhile, but what waits for the end of an update still waits for theirs.
@@ -228,15 +234,15 @@ class Graph {
     /// Commits a value and reports whether it changed.
     bool commitValue(Id id, std::any value, bool selfCommit = false);
 public:
-    /// Marks all frames on the active update stack as cancelled.
+    /// Marks all frames on the active update stack as cancelled, and those of the updates it was started from.
     void cancelUpdate() {
-        if (!updating_) throw std::logic_error("No active update");
-        cancelActive_();
+        if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
+        for (auto* update = activeUpdate_; update; update = update->outer) update->cancel(update->frames);
     }
     /// Returns `true` if the currently executing update frame has been cancelled.
     bool updateWasCancelled() const {
-        if (!updating_) throw std::logic_error("No active update");
-        return currentCancelled_();
+        if (!updating_ || !activeUpdate_) throw std::logic_error("No active update");
+        return activeUpdate_->wasCancelled(activeUpdate_->frames);
     }
     /// Creates a mutable indirect attribute forwarding reads to `source`.
     template<class T> Attribute<T> indirect(Id owner, Attribute<T> source);
@@ -575,7 +581,14 @@ public:
     void prepareExternalRead(Id id);
     /// Counts the read of a rule from outside of any update, and runs the update callbacks that waited for it.
     /// - Returns: Whether they ran.
-    bool beginTransaction();
+    bool beginTransaction() {
+        // What is read while an update is left aside belongs to it.
+        if (insideUpdate()) return false;
+        ++transactionCount_;
+        return needsUpdate_ && runWaitingCallbacks();
+    }
+    /// The part of ``beginTransaction`` that is seldom needed.
+    bool runWaitingCallbacks();
     /// Advances the invalidation-notification epoch on an external read (`AGGraphGetValue`).
     void noteExternalRead() { ++invalidationNotifyEpoch_; }
     /// Registers a callback invoked whenever attribute `id` commits a new value; returns a removable ``ObserverId``.

@@ -175,18 +175,16 @@ void Graph::update(Id target) {
         bool& graphUpdateTraced;
         // Those of the update left aside while this one runs, if any.
         std::size_t suspended;
-        std::function<void()> cancel;
-        std::function<bool()> query;
+        ActiveUpdate* outer;
         ~Reset() {
             graph.updating_ = false;
             graph.suspended_.resize(suspended);
-            graph.cancelActive_ = std::move(cancel);
-            graph.currentCancelled_ = std::move(query);
+            graph.activeUpdate_ = outer;
             if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
             if (graphUpdateTraced && graph.traceTable_ && graph.traceTable_->endGraphUpdate)
                 graph.traceTable_->endGraphUpdate();
         }
-    } reset{*this, target, graphUpdateTraced, suspended_.size(), std::move(cancelActive_), std::move(currentCancelled_)};
+    } reset{*this, target, graphUpdateTraced, suspended_.size(), activeUpdate_};
     struct Frame {
         Id id;
         std::size_t next = 0;
@@ -233,11 +231,12 @@ void Graph::update(Id target) {
         nodes_.setInStack(id.index(), false);
         stack.pop_back();
     };
-    cancelActive_ = [&] {
-        for (auto& f : stack) f.cancelled = true;
-        if (reset.cancel) reset.cancel();
-    };
-    currentCancelled_ = [&] { return stack.back().cancelled; };
+    ActiveUpdate active{
+        &stack,
+        [](void* frames) { for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled = true; },
+        [](const void* frames) { return static_cast<const std::vector<Frame>*>(frames)->back().cancelled; },
+        activeUpdate_};
+    activeUpdate_ = &active;
     push(target);
     while (!stack.empty()) {
         auto& f = stack.back(); auto& n = node(f.id);

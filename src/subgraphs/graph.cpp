@@ -42,11 +42,7 @@ std::shared_ptr<GraphContext> Graph::makeSharedContext() {
     return ctx;
 }
 
-bool Graph::beginTransaction() {
-    // What is read while an update is left aside belongs to it.
-    if (insideUpdate()) return false;
-    ++transactionCount_;
-    if (!needsUpdate_) return false;
+bool Graph::runWaitingCallbacks() {
     needsUpdate_ = false;
     clearContextNeedsUpdate();
     drainUpdateCallbacks();
