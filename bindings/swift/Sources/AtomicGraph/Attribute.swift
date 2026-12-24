@@ -129,7 +129,7 @@ public struct Attribute<Value>: Hashable {
         }
     }
 
-    /// Invalidates the cached value of this attribute.
+    /// Invalidates the cached value of this attribute, so that its rule runs again. Of an input, those that read it do.
     public func invalidateValue() {
         atgCheck(atg_attr_invalidate_value(graph.handle, id))
     }

@@ -569,7 +569,7 @@ typedef enum atg_counter_query_t {
     ATG_COUNTER_CONTEXT_NEEDS_UPDATE = 8,
     ATG_COUNTER_SUBGRAPHS = 9,
     ATG_COUNTER_CREATED_SUBGRAPHS = 10,
-    ATG_COUNTER_MAIN_THREAD_UPDATES = 11,
+    ATG_COUNTER_MAIN_THREAD_UPDATES = 11, /* Reads that needed the main thread, and requests to its handler. */
     ATG_COUNTER_CREATED_NODES = 12,
     ATG_COUNTER_NEEDS_UPDATE = 13,
     ATG_COUNTER_EDGES = 14,
@@ -883,10 +883,11 @@ atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_
 /// Runs a callback with the active update temporarily suspended, as `atg_graph_clear_update` does.
 atg_status_t atg_graph_without_update(atg_graph_t* graph, atg_callback_fn cb, void* user_ctx);
 
-/// Intercepts a dirty update. Call `run(run_ctx)` once before returning.
+/// Asked when a rule that needs the main thread is about to run. Call `run(run_ctx)` once before returning, in that thread.
 /// The continuation and its context are valid only during the handler invocation.
 typedef void (*atg_main_thread_handler_fn)(atg_callback_fn run, void* run_ctx, void* user_ctx);
-/// Runs `body` with a handler intercepting top-level dirty updates.
+/// Runs `body` with a handler for the rules that need the main thread, as `atg_rule_threads_t` says of each.
+/// It is asked once for each read that has to run one of them, and the rest of what that read needs goes on in `run`.
 /// Both callbacks receive `user_ctx` and are scoped to this call.
 atg_status_t atg_graph_with_main_thread_handler(
     atg_graph_t* graph, atg_main_thread_handler_fn handler, atg_callback_fn body, void* user_ctx);
@@ -952,7 +953,7 @@ atg_status_t atg_attr_get_rule_ctx(const atg_graph_t* graph, atg_attr_id_t attr,
 /// - Parameter out_state: Receives bits of `atg_value_state_t`.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state);
-/// Invalidates an attribute's cached value so it can be recomputed.
+/// Invalidates an attribute's cached value so it can be recomputed. An input stays up to date: only its readers do not.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter attr: The attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.

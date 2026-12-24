@@ -337,7 +337,7 @@ public:
     void forEach(Id subgraph, std::uint8_t flags, const std::function<void(Id)>& body);
     /// Updates all dirty attributes matching `flags` reachable from `subgraph`.
     void updateSubgraph(Id subgraph, std::uint8_t flags = 255);
-    /// Marks attribute `id` dirty and forced, propagating dirtiness to its outputs.
+    /// Marks rule `id` dirty and forced, propagating dirtiness to its outputs. An input only gets another version.
     // With `again` false, an attribute that was already out of date is not announced a second time.
     void invalidateValue(Id id, bool again = true);
     /// Marks all rule attributes dirty and forced while preserving their cached values, and every input as changed for
@@ -612,8 +612,9 @@ public:
     void cancelUpdateIfNeeded();
     /// Runs `body` with `handler` in charge of the rules that need the main thread (`Graph.withMainThreadHandler`).
     ///
-    /// An update asks it once, when the first of them is about to run, and goes on inside of what it gives to the handler
-    /// until its end. What the handler does by itself is as in ``withoutUpdate``.
+    /// Each read asks it at most once, when the first of them is about to run, and goes on inside of what it gives to the
+    /// handler until its end. What an indirect attribute depends on is a read of its own. What the handler does by itself
+    /// is as in ``withoutUpdate``.
     template<class Handler, class Body>
     void withMainThreadHandler(Handler&& handler, Body&& body) {
         if (invalidated_) throw std::logic_error("Graph invalidated");
