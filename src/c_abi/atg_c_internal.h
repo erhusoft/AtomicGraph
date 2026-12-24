@@ -433,8 +433,15 @@ struct RuleRecord : RuleCtxHolder {
 std::any initialValue(const atg::Graph& graph, atg::Id id);
 
 /// What an attribute runs to update itself. It is small enough for the attribute to have it inside.
+/// Whether the descriptor of a rule, of `size` bytes, is of this version or of one that has all that is needed.
+template<class Desc> bool isDescriptor(uint32_t size) {
+    return size >= offsetof(Desc, initial_in_cycle);
+}
+
 struct RuleFunction {
     std::shared_ptr<RuleRecord> record;
+    /// Bits of `atg_rule_threads_t`.
+    uint32_t threads = ATG_RULE_MAIN_THREAD;
 
     template<class Desc> RuleFunction(atg_graph_t* graph, const TypeRecord* type, const Desc& desc)
         : record(std::make_shared<RuleRecord>()) {
@@ -443,11 +450,18 @@ struct RuleFunction {
         record->graph = graph;
         record->type = type;
         record->mode = desc.compare_mode;
-        if (desc.struct_size >= sizeof(Desc)) record->initialValue = desc.initial_in_cycle;
+        if (desc.struct_size >= offsetof(Desc, threads)) record->initialValue = desc.initial_in_cycle;
+        if (desc.struct_size >= sizeof(Desc)) threads = desc.threads;
     }
 
     atg::RuleTask operator()(atg::Context& context) const;
 };
+
+/// Tells the graph in which threads a rule can run.
+inline void declareThreads(atg::Graph& graph, atg::Id rule, uint32_t threads) {
+    if (threads & ATG_RULE_ASYNC) graph.setAsync(rule);
+    if (!(threads & ATG_RULE_ANY_THREAD)) graph.requireMainThread(rule, true);
+}
 
 inline atg::Layout layout(const TypeRecord& type) noexcept {
     return {type.size, type.align, false, type.isPOD()};

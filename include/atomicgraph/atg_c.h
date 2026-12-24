@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 9u
+#define ATG_ABI_VERSION_MINOR 10u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -194,6 +194,37 @@ typedef void (*atg_rule_eval_fn)(atg_eval_ctx_t* ctx, void* rule_ctx);
 /// - Returns: Whether it gave a value.
 typedef bool (*atg_rule_initial_value_fn)(void* rule_ctx, void* out_value);
 
+/// In which threads a rule can run (ABI 1.10). It matters to `atg_graph_with_main_thread_handler`.
+typedef enum atg_rule_threads_t {
+    /// It needs the main thread, and its value may have references to what is only for it.
+    ATG_RULE_MAIN_THREAD = 0,
+    /// It can run in any thread.
+    ATG_RULE_ANY_THREAD = 1 << 0,
+    /// Its value is as good in any thread, whatever it is made of.
+    ATG_RULE_ASYNC = 1 << 1
+} atg_rule_threads_t;
+
+/// State bits of an attribute, as `atg_attr_get_value_state` gives them. An indirect attribute or an offset has those of
+/// what it shows.
+typedef enum atg_value_state_t {
+    /// A source changed, and the value may be out of date.
+    ATG_VALUE_STATE_DIRTY = 1 << 0,
+    /// The rule has to run, whether its inputs changed or not.
+    ATG_VALUE_STATE_PENDING = 1 << 1,
+    /// It is being brought up to date (ABI 1.10).
+    ATG_VALUE_STATE_UPDATING = 1 << 2,
+    /// There is a value.
+    ATG_VALUE_STATE_VALUE_EXISTS = 1 << 3,
+    /// The rule needs the main thread, or it is out of date because of one that does.
+    ATG_VALUE_STATE_MAIN_THREAD = 1 << 4,
+    /// The value may have references to what is only for the main thread.
+    ATG_VALUE_STATE_MAIN_REF = 1 << 5,
+    /// The rule needs the main thread.
+    ATG_VALUE_STATE_REQUIRES_MAIN_THREAD = 1 << 6,
+    /// The rule was invalidated by hand, or its body changed, and it has not run since.
+    ATG_VALUE_STATE_SELF_MODIFIED = 1 << 7
+} atg_value_state_t;
+
 /// Descriptor for a lazy rule; the graph owns `rule_ctx` after creation.
 typedef struct atg_rule_desc_t {
     uint32_t struct_size; /* Must be sizeof(atg_rule_desc_t). */
@@ -204,6 +235,7 @@ typedef struct atg_rule_desc_t {
     atg_destroy_ctx_fn destroy_ctx; /* Optional destructor for rule_ctx. */
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
     atg_rule_initial_value_fn initial_in_cycle; /* Optional (ABI 1.6). */
+    uint32_t threads;               /* Bits of atg_rule_threads_t (ABI 1.10). */
 } atg_rule_desc_t;
 
 /// Result kind returned by a resumable rule step.
@@ -234,6 +266,7 @@ typedef struct atg_resumable_rule_desc_t {
     atg_destroy_ctx_fn destroy_ctx; /* Optional destructor for rule_ctx. */
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
     atg_rule_initial_value_fn initial_in_cycle; /* Optional (ABI 1.6). */
+    uint32_t threads;               /* Bits of atg_rule_threads_t (ABI 1.10). */
 } atg_resumable_rule_desc_t;
 
 /* =========================================================================
@@ -916,7 +949,7 @@ atg_status_t atg_attr_get_rule_ctx(const atg_graph_t* graph, atg_attr_id_t attr,
 /// Gets the encoded value state of an attribute.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter attr: The attribute identifier.
-/// - Parameter out_state: Receives the encoded value state.
+/// - Parameter out_state: Receives bits of `atg_value_state_t`.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_get_value_state(const atg_graph_t* graph, atg_attr_id_t attr, uint8_t* out_state);
 /// Invalidates an attribute's cached value so it can be recomputed.

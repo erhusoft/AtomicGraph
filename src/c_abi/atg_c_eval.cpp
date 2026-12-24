@@ -42,18 +42,15 @@ std::any atg_c_abi::initialValue(const atg::Graph& graph, atg::Id id) {
 }
 
 namespace {
-/// Whether a descriptor of `size` bytes is of this version, or of the one before `initial_in_cycle`.
-template<class Desc> bool isDescriptor(uint32_t size) {
-    return size >= offsetof(Desc, initial_in_cycle);
-}
-
 atg_attr_id_t createRule(atg_graph_t* graph, atg_subgraph_id_t subgraph, RuleFunction rule, const void* initialValue) {
     const auto type = rule.record->type;
     const auto mode = rule.record->mode;
+    const auto threads = rule.threads;
     std::optional<CValue> initial;
     if (initialValue) initial.emplace(type, mode, initialValue);
     auto attribute = graph->graph.stateful<CValue>(
         toId(subgraph), std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
+    declareThreads(graph->graph, attribute.id, threads);
     graph->attributes.record(attribute.id.raw(), type->id, mode);
     return attribute.id.raw();
 }

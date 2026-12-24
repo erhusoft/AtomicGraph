@@ -405,7 +405,7 @@ atg_status_t atg_attr_read_cached(
     atg_attr_id_t* out_attr) {
     if (!graph || !desc || !out_attr) return setError(ATG_ERR_INVALID_ARG, "null argument");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
-    if (desc->struct_size < sizeof(atg_rule_desc_t))
+    if (!isDescriptor<atg_rule_desc_t>(desc->struct_size))
         return setError(ATG_ERR_INVALID_ARG, "invalid atg_rule_desc_t struct_size");
     if (!desc->eval) return setError(ATG_ERR_INVALID_ARG, "rule eval callback is null");
     auto type = graph->findType(desc->value_type);
@@ -426,6 +426,7 @@ atg_status_t atg_attr_read_cached(
         std::string compositeKey = std::to_string(desc->value_type) + ":" + std::to_string(key_hash);
         RuleFunction rule(graph, type, *desc);
         rule.record->eval = desc->eval;
+        const auto threads = rule.threads;
 
         auto attr = graph->graph.cached<CValue>(
             toId(subgraph),
@@ -433,8 +434,10 @@ atg_status_t atg_attr_read_cached(
             [&](atg::Id owner) -> atg::Attribute<CValue> {
                 std::optional<CValue> initial;
                 if (desc->initial_value) initial.emplace(type, desc->compare_mode, desc->initial_value);
-                return graph->graph.stateful<CValue>(
+                const auto made = graph->graph.stateful<CValue>(
                     owner, std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
+                declareThreads(graph->graph, made.id, threads);
+                return made;
             });
         graph->attributes.record(attr.id.raw(), desc->value_type, desc->compare_mode);
         *out_attr = attr.id.raw();
