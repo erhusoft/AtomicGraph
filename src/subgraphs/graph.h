@@ -360,6 +360,8 @@ public:
     void endDeferringInvalidation(bool wasDeferring);
     /// Registers an invalidation callback on `id` and returns a removable ``ObserverId``.
     ObserverId onInvalidate(Id id, std::function<void()> callback);
+    /// Whether `id` was of a subgraph of this graph that has already been torn down.
+    bool hasEnded(Id id) const { return id && id.graph() == tag_ && id.index() < subgraphs_.size() && !isLive(id); }
     /// Unregisters a previously added invalidation observer from subgraph `id`.
     void removeObserver(Id id, ObserverId observerId);
     /// Runs a cache aging and expiration pass across all subgraphs.
@@ -703,16 +705,19 @@ public:
     Id makeStandaloneSubgraph(std::optional<std::uint32_t> context = {}, Id treeOwner = {});
     /// Returns the tree-owning attribute ID associated with subgraph `id` (or empty ``Id`` if none).
     Id treeOwner(Id id) const { return subgraph(id).treeOwner; }
-    /// Adds a DAG edge from `parent` to `child` with a 2-bit `tag`.
+    /// Adds an edge from `parent` to `child` with a 2-bit `tag`.
+    ///
+    /// Subgraphs can have each other, or themselves. One that is ending can still have new ties, which go with it, and
+    /// nothing is done with a child that has ended. The root cannot be a child.
     void addChild(Id parent, Id child, std::uint8_t tag = 0);
-    /// Removes the DAG edge from `parent` to `child` (swap-remove).
+    /// Removes the edge from `parent` to `child` (swap-remove).
     void removeChild(Id parent, Id child);
     /// Returns the list of `(child, tag)` pairs of subgraph `id`.
     std::vector<std::pair<Id, std::uint8_t>> children(Id id) const;
-    /// Returns `true` if `ancestor` equals `descendant` or reaches it in the subgraph DAG (iterative).
+    /// Returns `true` if `ancestor` equals `descendant` or reaches it through its parents (iterative).
     bool isAncestor(Id ancestor, Id descendant) const;
-    /// Returns the number of parent subgraphs of `id`.
-    std::size_t parentCount(Id id) const { return subgraph(id).parents.size(); }
+    /// Returns the number of parent subgraphs of `id`, which is none if it has ended.
+    std::size_t parentCount(Id id) const { return hasEnded(id) ? 0 : subgraph(id).parents.size(); }
     /// Returns the `index`-th parent subgraph of `id` (throws `std::out_of_range` if out of bounds).
     Id parent(Id id, std::size_t index) const;
     /// Returns the number of child subgraphs of `id`.

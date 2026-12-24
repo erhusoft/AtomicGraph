@@ -86,16 +86,10 @@ Id Graph::makeStandaloneSubgraph(std::optional<std::uint32_t> context, Id treeOw
     return id;
 }
 void Graph::addChild(Id parent, Id child, std::uint8_t tag) {
-    auto& p = subgraph(parent); auto& c = subgraph(child);
-    if (p.falling || c.falling) throw std::logic_error("Falling subgraph");
-    if (parent == child) throw std::logic_error("Subgraph cycle");
-    std::vector<Id> stack = c.children.empty() ? std::vector<Id>{} : std::vector<Id>{parent}; std::unordered_set<std::uint64_t> seen;
-    while (!stack.empty()) {
-        auto id = stack.back(); stack.pop_back();
-        if (id == child) throw std::logic_error("Subgraph cycle");
-        if (!seen.insert(id.raw()).second) continue;
-        for (auto ancestor : subgraph(id).parents) stack.push_back(ancestor);
-    }
+    auto& p = subgraph(parent);
+    if (hasEnded(child)) return;
+    auto& c = subgraph(child);
+    if (child == root_) throw std::logic_error("The root subgraph cannot be a child");
     if (std::find(c.parents.begin(), c.parents.end(), parent) != c.parents.end())
         throw std::logic_error("Duplicate parent");
     p.children.emplace_back(child, static_cast<std::uint8_t>(tag & 3)); c.parents.push_back(parent);
