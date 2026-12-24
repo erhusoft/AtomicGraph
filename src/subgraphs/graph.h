@@ -365,6 +365,16 @@ public:
     }
     /// Returns `true` if `id` is a live subgraph that has not started invalidating.
     bool isValid(Id id) const { return isLive(id) && !subgraph(id).falling; }
+    /// Holds a subgraph, which ends as with `invalidate` when the last one of those who hold it lets it go. One that
+    /// nobody has ever held goes on until it is invalidated, and the root as long as the graph.
+    /// - Returns: What to give to `letGo` once, or `nullptr` if it is already ending because nobody held it.
+    SubgraphHold* hold(Id id);
+    /// Holds a subgraph no more. It may have ended already, and its graph too.
+    ///
+    /// The last one has to be let go where the graph is used; any other, from whatever thread.
+    static void letGo(SubgraphHold* hold);
+    /// Whether `id` is a subgraph that ends because nobody holds it any more.
+    bool isLetGo(Id id) const { return subgraph(id).letGo; }
     /// Whether `id` was of a subgraph of this graph that has already been torn down.
     bool hasEnded(Id id) const { return id && id.graph() == tag_ && id.index() < subgraphs_.size() && !isLive(id); }
     /// Flushes any queued subgraph invalidations when not inside an update or deferral scope.

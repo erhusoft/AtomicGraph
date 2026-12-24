@@ -300,7 +300,8 @@ atg_status_t atg_attr_get_owner_subgraph(
     try {
         const auto id = toId(attr);
         graph->graph.validate(id);
-        *out_subgraph = graph->graph.owner(id).raw();
+        const auto owner = graph->graph.owner(id);
+        *out_subgraph = graph->graph.isLetGo(owner) ? ATG_SUBGRAPH_NIL : owner.raw();
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

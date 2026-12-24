@@ -64,6 +64,13 @@ atg_status_t atg_graph_create(atg_graph_t** out_graph) {
 }
 
 void atg_graph_destroy(atg_graph_t* graph) {
+    if (!graph) return;
+    // Those who observe its subgraphs are told, as when it is invalidated.
+    try {
+        graph->graph.invalidate();
+    } catch (...) {
+        // It goes all the same.
+    }
     delete graph;
 }
 

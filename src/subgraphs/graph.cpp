@@ -24,6 +24,8 @@ Graph::Graph() {
 Graph::~Graph() {
     if (defaultContext_) defaultContext_->graph_ = nullptr;
     for (auto& w : sharedContexts_) if (auto ctx = w.lock()) ctx->graph_ = nullptr;
+    for (auto& each : subgraphs_)
+        if (each.object && each.object->hold) each.object->hold->graph_.store(nullptr, std::memory_order_release);
     auto& slot = threadCurrentSubgraph();
     if (slot.graph == this) slot = {};
 }

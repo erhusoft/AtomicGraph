@@ -31,21 +31,39 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
     } catch (...) { endDeferringInvalidation(defer); throw; }
     endDeferringInvalidation(defer);
 }
+namespace {
+/// A subgraph that waits for its turn in a pass. The pass is one more of those who hold it, if somebody does.
+class Waiting {
+public:
+    Waiting(Id id, SubgraphHold* hold) : id(id), hold_(hold) {}
+    Waiting(Waiting&& other) noexcept : id(other.id), hold_(std::exchange(other.hold_, nullptr)) {}
+    Waiting& operator=(Waiting&&) = delete;
+    ~Waiting() {
+        try { letGo(); } catch (...) { /* The pass is already failing. */ }
+    }
+    void letGo() { if (auto hold = std::exchange(hold_, nullptr)) Graph::letGo(hold); }
+    const Id id;
+private:
+    SubgraphHold* hold_;
+};
+}
 void Graph::updateSubgraph(Id root, std::uint8_t flags) {
     // What a pass brings up to date is not an input of the rule that asks for it.
     if (updating_) return withoutUpdate([&] { updateSubgraph(root, flags); });
     if (isValid(root)) drainUpdateCallbacks();
-    std::vector<Id> stack;
+    std::vector<Waiting> stack;
+    const auto wait = [&](Id id) { stack.emplace_back(id, subgraph(id).hold ? hold(id) : nullptr); };
     bool beganSubgraphUpdate = false;
     if (isDirtySubgraph(root, flags)) {
         if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateSubgraph, root, {}, false, std::to_string(flags));
         if (traceTable_ && traceTable_->beginSubgraphUpdate) traceTable_->beginSubgraphUpdate(root, flags);
         beganSubgraphUpdate = true;
-        stack.push_back(root);
+        wait(root);
     }
     std::unordered_set<std::uint64_t> scheduled;
     while (!stack.empty()) {
-        auto next = stack.back(); stack.pop_back();
+        auto turn = std::move(stack.back()); stack.pop_back();
+        const auto next = turn.id;
         if (!isValid(next) || !scheduled.insert(next.raw()).second) continue;
         auto& sg = subgraph(next);
         while (isValid(next) && (sg.dirtyOwn & flags)) {
@@ -59,11 +77,12 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
         if (isValid(next) && (sg.dirtyDescendant & flags)) {
             sg.dirtyDescendant &= ~flags;
             for (auto [child, tag] : sg.children) {
-                (void)tag; if (isDirtySubgraph(child, flags)) stack.push_back(child);
+                (void)tag; if (isDirtySubgraph(child, flags)) wait(child);
             }
         }
         // Native keeps invalidating attributes available until this subgraph's update ends.
         flushInvalidations();
+        turn.letGo();
     }
     flushInvalidations(); collectCache();
     if (beganSubgraphUpdate && traceTable_ && traceTable_->endSubgraphUpdate) traceTable_->endSubgraphUpdate(root);

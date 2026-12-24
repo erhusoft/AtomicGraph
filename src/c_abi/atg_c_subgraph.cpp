@@ -30,6 +30,31 @@ atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgr
     }
 }
 
+atg_status_t atg_subgraph_retain(atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_subgraph_ref_t** out_ref) {
+    if (!graph || !out_ref) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    *out_ref = nullptr;
+    if (subgraph == ATG_SUBGRAPH_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil subgraph");
+    try {
+        *out_ref = reinterpret_cast<atg_subgraph_ref_t*>(graph->graph.hold(toId(subgraph)));
+        if (!*out_ref) return setError(ATG_ERR_INVALID_HANDLE, "Nobody holds the subgraph any more");
+        return ATG_OK;
+    } catch (const std::invalid_argument& ex) {
+        return setError(ATG_ERR_INVALID_HANDLE, ex.what());
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_subgraph_release(atg_subgraph_ref_t* ref) {
+    if (!ref) return setError(ATG_ERR_INVALID_ARG, "ref is null");
+    try {
+        atg::Graph::letGo(reinterpret_cast<atg::SubgraphHold*>(ref));
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t subgraph, bool* out_valid) {
     if (!graph || !out_valid) return setError(ATG_ERR_INVALID_ARG, "null argument");
     *out_valid = (subgraph != ATG_SUBGRAPH_NIL) && graph->graph.isValid(toId(subgraph));

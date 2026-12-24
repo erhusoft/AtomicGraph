@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 12u
+#define ATG_ABI_VERSION_MINOR 13u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -36,6 +36,8 @@ typedef struct atg_graph atg_graph_t;
 typedef struct atg_context atg_context_t;
 /// Borrowed rule evaluation context valid only during its callback.
 typedef struct atg_eval_ctx atg_eval_ctx_t;
+/// Opaque part in holding a subgraph; give it up with `atg_subgraph_release`.
+typedef struct atg_subgraph_ref atg_subgraph_ref_t;
 
 /// Identifier of a subgraph within a graph.
 typedef uint64_t atg_subgraph_id_t;
@@ -278,7 +280,8 @@ typedef struct atg_resumable_rule_desc_t {
 /// - Parameter out_graph: Receives the caller-owned graph handle.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_create(atg_graph_t** out_graph);
-/// Destroys a graph and all of its owned nodes, subgraphs, and contexts.
+/// Destroys a graph and all of its owned nodes, subgraphs, and contexts, after calling those that observe its subgraphs
+/// if it has not been invalidated.
 /// The handle must not be used after this call.
 /// - Parameter graph: The graph used by this operation.
 void atg_graph_destroy(atg_graph_t* graph);
@@ -324,6 +327,18 @@ atg_status_t atg_subgraph_create(atg_graph_t* graph, atg_subgraph_id_t parent, a
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgraph);
+/// Holds a subgraph (ABI 1.13). When the last of those who hold it lets it go, it ends as with `atg_subgraph_invalidate`,
+/// whether it has parents or not. One that nobody has ever held goes on until it is invalidated.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation. The root goes on with its graph all the same.
+/// - Parameter out_ref: Receives what to give to `atg_subgraph_release`, once.
+/// - Returns: `ATG_OK` on success, or `ATG_ERR_INVALID_HANDLE` if the subgraph has ended or is ending because nobody held it.
+atg_status_t atg_subgraph_retain(atg_graph_t* graph, atg_subgraph_id_t subgraph, atg_subgraph_ref_t** out_ref);
+/// Holds a subgraph no more (ABI 1.13). It can be called after the subgraph has ended, and after its graph is destroyed.
+/// The last one has to be let go where the graph is used, and any other from whatever thread.
+/// - Parameter ref: What `atg_subgraph_retain` gave.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_subgraph_release(atg_subgraph_ref_t* ref);
 /// Checks whether a subgraph is still valid. It stops being so as soon as its invalidation is requested, even when an
 /// update or a deferral makes the teardown wait; its descendants remain valid until then.
 /// - Parameter graph: The graph used by this operation.
@@ -943,7 +958,8 @@ atg_status_t atg_graph_breadth_first_search(
 /* Attribute flags, state, invalidation & validation. */
 /// Gets the owning graph's stable identifier (the same as `ATG_COUNTER_GRAPH_ID`).
 atg_status_t atg_attr_get_owner_graph(const atg_graph_t* graph, atg_attr_id_t attr, uint64_t* out_graph_id);
-/// Gets the identifier of the subgraph that owns the attribute.
+/// Gets the identifier of the subgraph that owns the attribute, or `ATG_SUBGRAPH_NIL` while that one ends because nobody
+/// holds it any more.
 atg_status_t atg_attr_get_owner_subgraph(
     const atg_graph_t* graph, atg_attr_id_t attr, atg_subgraph_id_t* out_subgraph);
 

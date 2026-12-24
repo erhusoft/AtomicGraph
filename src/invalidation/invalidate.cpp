@@ -93,11 +93,32 @@ void Graph::unlinkSubgraph(Id id) {
 }
 void Graph::freeSubgraph(Id id) {
     auto& slot = subgraphs_[id.index()];
+    if (auto hold = slot.object->hold) hold->graph_.store(nullptr, std::memory_order_release);
     slot.object.reset();
     if (id != root_ && liveSubgraphs_) --liveSubgraphs_;
     if (slot.generation == UINT16_MAX) { slot.generation = 0; return; }
     ++slot.generation;
     if (id != root_) freeSubgraphs_.push_back(id.index());
+}
+SubgraphHold* Graph::hold(Id id) {
+    auto& sg = subgraph(id);
+    if (sg.letGo) return nullptr;
+    if (!sg.hold) return sg.hold = new SubgraphHold(*this, id);
+    // The last one that had it may be letting it go in another thread.
+    auto holders = sg.hold->holders_.load(std::memory_order_relaxed);
+    while (holders && !sg.hold->holders_.compare_exchange_weak(holders, holders + 1, std::memory_order_relaxed)) {}
+    return holders ? sg.hold : nullptr;
+}
+void Graph::letGo(SubgraphHold* hold) {
+    if (hold->holders_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+    std::unique_ptr<SubgraphHold> last(hold);
+    auto graph = last->graph_.load(std::memory_order_acquire);
+    if (!graph) return;
+    auto& sg = graph->subgraph(last->id_);
+    sg.hold = nullptr;
+    if (last->id_ == graph->root_) return;
+    sg.letGo = true;
+    graph->invalidate(last->id_);
 }
 void Graph::invalidate(Id id) {
     if (id == root_) throw std::logic_error("Cannot invalidate root subgraph");
