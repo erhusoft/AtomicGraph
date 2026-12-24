@@ -104,6 +104,19 @@ atg_status_t atg_attr_with_update(atg_graph_t* graph, atg_attr_id_t attr, atg_ca
         return translateException(ex);
     }
 }
+atg_status_t atg_attr_with_evaluation(atg_graph_t* graph, atg_attr_id_t attr, atg_rule_eval_fn cb, void* user_ctx) {
+    if (!graph || !cb) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (!graph->graph.contains(toId(attr))) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
+    try {
+        atg_eval_ctx evaluation;
+        evaluation.owner = graph;
+        evaluation.selfId = toId(attr);
+        graph->graph.withUpdate(evaluation.selfId, [&] { cb(&evaluation, user_ctx); });
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
 
 atg_status_t atg_attr_create_indirect(
     atg_graph_t* graph,

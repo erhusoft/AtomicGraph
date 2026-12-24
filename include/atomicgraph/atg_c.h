@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 10u
+#define ATG_ABI_VERSION_MINOR 11u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -328,6 +328,10 @@ atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgr
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t subgraph, bool* out_valid);
 /// Adds a tagged child edge between subgraphs.
+///
+/// Subgraphs can have each other, or themselves (since ABI 1.11). One that is ending can still have new ties, which go
+/// with it. Nothing is done with a child that has ended. It is an error for the child to be the root, or to be already a
+/// child of that parent.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter parent: The parent subgraph identifier.
 /// - Parameter child: The child subgraph identifier.
@@ -786,7 +790,7 @@ atg_status_t atg_graph_end_deferring_invalidation(atg_graph_t* graph, bool was_d
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_ancestor(
     const atg_graph_t* graph, atg_subgraph_id_t ancestor, atg_subgraph_id_t descendant, bool* out_result);
-/// Counts the parents of a subgraph.
+/// Counts the parents of a subgraph. One that has ended has none.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter out_count: Receives the number of matching elements.
@@ -876,8 +880,20 @@ atg_status_t atg_graph_set_deadline(atg_graph_t* graph, int64_t deadline_ns);
 atg_status_t atg_graph_get_deadline(const atg_graph_t* graph, int64_t* out_ns);
 /// Checks whether an active cooperative deadline has passed.
 atg_status_t atg_graph_has_deadline_passed(atg_graph_t* graph, bool* out_passed);
-/// Cancels the current update if its deadline has passed. Requires an active update.
+/// Cancels the current update if its deadline has passed. Requires an active update, as `atg_graph_cancel_update` does.
 atg_status_t atg_graph_cancel_update_if_needed(atg_graph_t* graph);
+/// Requests cooperative cancellation of the update under way in the graph, and of those it was started from (ABI 1.11).
+///
+/// Unlike `atg_eval_cancel_update`, it does not need the context of a rule: it is also for when the update was left aside
+/// by `atg_graph_clear_update`, or waits for the handler of the main thread. In an update callback it does nothing.
+/// - Parameter graph: The graph used by this operation.
+/// - Returns: `ATG_OK` on success, or an error status, as when there is no update.
+atg_status_t atg_graph_cancel_update(atg_graph_t* graph);
+/// Checks whether the update under way in the graph was cancelled, be it left aside or not (ABI 1.11).
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_cancelled: Receives whether it was cancelled.
+/// - Returns: `ATG_OK` on success, or an error status, as when there is no update.
+atg_status_t atg_graph_update_was_cancelled(const atg_graph_t* graph, bool* out_cancelled);
 /// Checks whether the current attribute's rule body was modified.
 atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_modified);
 /// Runs a callback with the active update temporarily suspended, as `atg_graph_clear_update` does.
@@ -979,6 +995,15 @@ atg_status_t atg_attr_add_input(
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_with_update(
     atg_graph_t* graph, atg_attr_id_t attr, atg_callback_fn cb, void* user_ctx);
+/// Executes a callback in the place of the rule of `attr`, as `atg_attr_with_update` does, with a context to read
+/// (ABI 1.11).
+///
+/// What is read with the context is an input of `attr`, at least until its rule has run once more. There is no output to
+/// give there: `atg_eval_set_output` fails.
+/// - Parameter cb: Called once with a context that is valid only for this callback, and `user_ctx`.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_attr_with_evaluation(
+    atg_graph_t* graph, atg_attr_id_t attr, atg_rule_eval_fn cb, void* user_ctx);
 /// Makes every rule of the graph run again when it is needed, with all its inputs changed for it.
 ///
 /// Values are kept until then, those of the inputs are not touched, and no callback is called. Native stops the program

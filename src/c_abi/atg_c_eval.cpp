@@ -257,7 +257,8 @@ atg_status_t atg_eval_poll(
 }
 
 atg_status_t atg_eval_set_output(atg_eval_ctx_t* ctx, const void* value) {
-    if (!ctx || !ctx->outputType) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    if (!ctx) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    if (!ctx->outputType) return setError(ATG_ERR_INVALID_ARG, "the rule of the attribute is not running");
     if (ctx->outputType->size > 0 && !value)
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {
@@ -269,7 +270,8 @@ atg_status_t atg_eval_set_output(atg_eval_ctx_t* ctx, const void* value) {
 }
 
 atg_status_t atg_eval_move_output(atg_eval_ctx_t* ctx, void* value) {
-    if (!ctx || !ctx->outputType) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    if (!ctx) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
+    if (!ctx->outputType) return setError(ATG_ERR_INVALID_ARG, "the rule of the attribute is not running");
     if (ctx->outputType->size > 0 && !value)
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {

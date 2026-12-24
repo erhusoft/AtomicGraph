@@ -341,6 +341,26 @@ atg_status_t atg_graph_cancel_update_if_needed(atg_graph_t* graph) {
     }
 }
 
+atg_status_t atg_graph_cancel_update(atg_graph_t* graph) {
+    if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
+    try {
+        graph->graph.cancelUpdate();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_graph_update_was_cancelled(const atg_graph_t* graph, bool* out_cancelled) {
+    if (!graph || !out_cancelled) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_cancelled = graph->graph.updateWasCancelled();
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_modified) {
     if (!graph || !out_modified) return setError(ATG_ERR_INVALID_ARG, "null argument");
     try {
