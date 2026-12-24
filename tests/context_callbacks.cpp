@@ -283,7 +283,19 @@ void aWriteThatEndsWhatIsWritten() {
 }
 }
 
+void theContextOfASubgraph() {
+    Graph g;
+    auto second = g.makeSharedContext(), third = g.makeSharedContext();
+    const auto mine = g.makeSubgraph(g.root()), hers = second->makeSubgraph(), his = third->makeSubgraph(hers);
+    CHECK(g.contextID(g.root()) == g.defaultContext().contextID() && g.contextID(mine) == g.contextID(g.root()));
+    CHECK(g.contextID(hers) == second->contextID() && g.contextID(his) == third->contextID());
+    third.reset();
+    CHECK(g.contextID(hers) == second->contextID());
+    rejects([&] { g.contextID(his); });
+}
+
 int main() {
+    theContextOfASubgraph();
     toldOncePerRead();
     eachOneIsTold();
     aPartIsNoReader();

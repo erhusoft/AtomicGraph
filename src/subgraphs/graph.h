@@ -377,6 +377,9 @@ public:
     GraphContext& defaultContext();
     /// Creates a new shared ``GraphContext`` backed by this graph.
     std::shared_ptr<GraphContext> makeSharedContext();
+    /// Returns the ``GraphContext/contextID()`` of the context through which `subgraph` was made. The root is of the one
+    /// that the graph has from the start.
+    std::uint64_t contextID(Id subgraph) const;
     /// Runs the update callbacks of the contexts that asked for one, unless an update has not ended yet.
     ///
     /// They run as if in an update with nothing to read for: the subgraphs that they invalidate go later. One that asks

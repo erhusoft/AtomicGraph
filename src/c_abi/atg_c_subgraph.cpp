@@ -36,6 +36,19 @@ atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t s
     return ATG_OK;
 }
 
+atg_status_t atg_subgraph_get_context_id(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint64_t* out_context_id) {
+    if (!graph || !out_context_id) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    try {
+        *out_context_id = graph->graph.contextID(toId(subgraph));
+        return ATG_OK;
+    } catch (const std::invalid_argument& ex) {
+        return setError(ATG_ERR_INVALID_HANDLE, ex.what());
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 atg_status_t atg_subgraph_add_child(atg_graph_t* graph, atg_subgraph_id_t parent, atg_subgraph_id_t child, uint8_t tag) {
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     try {

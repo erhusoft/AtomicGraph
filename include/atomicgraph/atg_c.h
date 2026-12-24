@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 11u
+#define ATG_ABI_VERSION_MINOR 12u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -327,6 +327,14 @@ atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgr
 /// - Parameter out_valid: Receives whether the handle is valid.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t subgraph, bool* out_valid);
+/// Gives the identifier of the context through which a subgraph was made, which is `ATG_COUNTER_CONTEXT_ID` of that context.
+/// With it and `atg_attr_get_owner_subgraph`, an attribute tells of which of the graphs that share their storage it is.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter subgraph: The subgraph identifier used by this operation.
+/// - Parameter out_context_id: Receives the identifier of the context.
+/// - Returns: `ATG_OK` on success, or an error status, also if the subgraph has ended.
+atg_status_t atg_subgraph_get_context_id(
+    const atg_graph_t* graph, atg_subgraph_id_t subgraph, uint64_t* out_context_id);
 /// Adds a tagged child edge between subgraphs.
 ///
 /// Subgraphs can have each other, or themselves (since ABI 1.11). One that is ending can still have new ties, which go

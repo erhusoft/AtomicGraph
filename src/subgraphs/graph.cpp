@@ -42,6 +42,14 @@ std::shared_ptr<GraphContext> Graph::makeSharedContext() {
     return ctx;
 }
 
+std::uint64_t Graph::contextID(Id id) const {
+    const auto context = subgraph(id).context;
+    if (context == defaultContext_->subgraphContext_) return defaultContext_->contextID_;
+    for (const auto& each : sharedContexts_)
+        if (const auto shared = each.lock(); shared && shared->subgraphContext_ == context) return shared->contextID_;
+    throw std::logic_error("The context of the subgraph has ended");
+}
+
 void Graph::drainUpdateCallbacks() {
     if (!needsUpdate_ || insideUpdate()) return;
     suspended_.push_back({});

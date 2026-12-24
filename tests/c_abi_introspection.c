@@ -175,6 +175,16 @@ static void test_attribute_queries(fixture* f, atg_subgraph_id_t root) {
     CHECK(atg_attr_get_owner_subgraph(f->graph, remote, &owner_subgraph) == ATG_OK && owner_subgraph == subgraph);
     CHECK(atg_attr_get_owner_subgraph(f->graph, leaf, &owner_subgraph) == ATG_OK && owner_subgraph == root);
 
+    // Through its subgraph an attribute tells of which context it is.
+    uint64_t own = 0, of_shared = 0, context = 0;
+    CHECK(atg_graph_get_counter(f->graph, ATG_COUNTER_CONTEXT_ID, &own) == ATG_OK);
+    CHECK(atg_context_get_counter(shared, ATG_COUNTER_CONTEXT_ID, &of_shared) == ATG_OK && of_shared != own);
+    CHECK(atg_subgraph_get_context_id(f->graph, root, &context) == ATG_OK && context == own);
+    CHECK(atg_subgraph_get_context_id(f->graph, subgraph, &context) == ATG_OK && context == of_shared);
+    CHECK(atg_subgraph_get_context_id(f->graph, ATG_SUBGRAPH_NIL, &context) == ATG_ERR_INVALID_HANDLE);
+    CHECK(atg_subgraph_get_context_id(NULL, root, &context) == ATG_ERR_INVALID_ARG);
+    CHECK(atg_subgraph_get_context_id(f->graph, root, NULL) == ATG_ERR_INVALID_ARG);
+
     atg_attr_info_t before = {0}, after = {0}, other = {0};
     CHECK(atg_attr_get_info(f->graph, leaf, &before) == ATG_OK);
     CHECK(atg_attr_get_info(f->graph, right, &other) == ATG_OK);
@@ -210,6 +220,7 @@ static void test_attribute_queries(fixture* f, atg_subgraph_id_t root) {
     CHECK(atg_context_invalidate(shared) == ATG_OK);
     CHECK(atg_attr_get_owner_graph(f->graph, remote, &owner_graph) == ATG_ERR_INVALID_HANDLE);
     CHECK(atg_attr_get_owner_subgraph(f->graph, remote, &owner_subgraph) == ATG_ERR_INVALID_HANDLE);
+    CHECK(atg_subgraph_get_context_id(f->graph, subgraph, &context) == ATG_ERR_INVALID_HANDLE);
     CHECK(atg_attr_get_info(f->graph, remote, &after) == ATG_ERR_INVALID_HANDLE);
     atg_context_destroy(shared);
 }
