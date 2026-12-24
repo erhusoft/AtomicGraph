@@ -200,12 +200,13 @@ void Graph::update(Id target) {
             if (!graph.traces_.empty()) graph.emitTrace(TraceEventKind::endUpdate, target);
         }
     } reset{*this, target, suspended_.size(), activeUpdate_};
+    // The handler of the main thread is asked for each read of a rule, and for what a view that is read depends on.
+    enum class Push : std::uint8_t { input, viewSource, read };
     struct Frame {
         Id id;
         std::size_t next = 0;
         bool changed = false, started = false, cancelled = false;
-        // The handler of the main thread is asked for each read of a rule, and for what a view that is read depends on.
-        bool beginsRead = false, isRead = false;
+        Push as = Push::input;
         // Of a view, or of a rule that is already running and needs itself.
         bool view = false, again = false;
         // An indirect frame brings its dependency and its source up to date once each.
@@ -228,11 +229,12 @@ void Graph::update(Id target) {
             for (auto& f : frames) if (graph.contains(f.id)) graph.nodes_.leaveStack(f.id.index());
         }
     } clearActive{*this, stack};
-    enum class Push { input, viewSource, read };
     // Puts an attribute on the stack, unless it needs itself and there is a value to go on with.
     auto push = [&](Id id, Push as = Push::input) {
         const auto times = nodes_.timesInStack(id.index());
-        if (as != Push::input && node(id).kind == NodeKind::direct && node(id).mainThreadDirty) ++mainThreadUpdateCount_;
+        const auto countRead = [&](const Node& read) {
+            if (as != Push::input && read.mainThreadDirty && read.kind == NodeKind::direct) ++mainThreadUpdateCount_;
+        };
         if (stack.empty()) {
             ++updateCount_;
         } else {
@@ -243,17 +245,20 @@ void Graph::update(Id target) {
         bool again = false;
         if (times) {
             again = node(id).kind == NodeKind::direct;
-            if (again && hasValueInCycle(id)) return false;
+            if (again && hasValueInCycle(id)) {
+                countRead(node(id));
+                return false;
+            }
             // A view can be needed again each time that one of the two it follows runs.
             if (times >= (again ? maxRuns : 2 * maxRuns + 1)) throw std::logic_error("Evaluation cycle");
         }
         nodes_.enterStack(id.index());
         stack.emplace_back(id);
         stack.back().again = again;
-        stack.back().beginsRead = as == Push::read;
-        stack.back().isRead = as != Push::input;
+        stack.back().as = as;
         // It has to run even if in the meantime, in a cycle, its rule runs and gives a value.
         const auto& pushed = node(id);
+        countRead(pushed);
         stack.back().changed = pushed.force || !pushed.value.has_value();
         stack.back().view = pushed.kind != NodeKind::direct;
         stack.back().cyclesBefore = cycleCount_;
@@ -290,8 +295,13 @@ void Graph::update(Id target) {
     activeUpdate_ = &active;
     push(target, Push::read);
     // Goes on until only `base` frames are left, or until a rule that needs the main thread has to run and there is a
-    // handler to ask for it.
+    // handler to ask for it. Kept inline: updates without a handler, nearly all, should not pay for the second place that
+    // calls it.
+#if defined(__GNUC__)
+    const auto run = [&](std::size_t base) __attribute__((always_inline)) {
+#else
     const auto run = [&](std::size_t base) {
+#endif
         while (stack.size() > base) {
             auto& f = stack.back(); auto& n = node(f.id);
             if (!f.started) {
@@ -299,12 +309,12 @@ void Graph::update(Id target) {
                     if (!f.cancelled && !f.dependencyUpdated && contains(n.dependency())
                         && (node(n.dependency()).dirty || node(n.dependency()).pendingView)) {
                         f.dependencyUpdated = true;
-                        if (push(n.dependency(), f.isRead ? Push::read : Push::input)) continue;
+                        if (push(n.dependency(), f.as == Push::input ? Push::input : Push::read)) continue;
                     }
                     if (!f.cancelled && !f.sourceUpdated && contains(n.source)
                         && (node(n.source).dirty || node(n.source).pendingView)) {
                         f.sourceUpdated = true;
-                        if (push(n.source, f.isRead ? Push::viewSource : Push::input)) continue;
+                        if (push(n.source, f.as == Push::input ? Push::input : Push::viewSource)) continue;
                     }
                     // A source left dirty by its own update is not pushed again: the view is as out of date as what it
                     // projects, and its readers see it dirty.
@@ -486,7 +496,7 @@ void Graph::update(Id target) {
     while (!run(0)) {
         // The rest of what this read needs goes with it.
         auto base = stack.size() - 1;
-        while (!stack[base].beginsRead) --base;
+        while (stack[base].as != Push::read) --base;
         runInMainThread([&] { run(base); });
     }
 }
