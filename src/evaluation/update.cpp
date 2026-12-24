@@ -156,7 +156,7 @@ bool Graph::hasValueInCycle(Id id) {
     // A rule that runs again needs itself again: it is the same cycle.
     std::optional<bool> told;
     for (auto* update = activeUpdate_; update && !told; update = update->outer)
-        told = update->functions->runsAgain(*this, update->frames);
+        told = update->functions->runsAgain(update->frames);
     if (!told.value_or(false)) {
         static const bool prints = isSet("ATG_PRINT_CYCLES", true), stops = isSet("ATG_TRAP_CYCLES", false);
         if (prints) std::fprintf(stderr, "=== AtomicGraph: cycle detected through attribute %llu ===\n",
@@ -218,8 +218,8 @@ void Graph::update(Id target) {
         Id id;
         std::size_t next = 0;
         bool changed = false, started = false, cancelled = false;
-        // Its rule is already running, and needs itself.
-        bool again = false;
+        // Of a view, or of a rule that is already running and needs itself.
+        bool view = false, again = false;
         // An indirect frame brings its dependency and its source up to date once each.
         bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
@@ -263,6 +263,7 @@ void Graph::update(Id target) {
         // It has to run even if in the meantime, in a cycle, its rule runs and gives a value.
         const auto& pushed = node(id);
         stack.back().changed = pushed.force || !pushed.value.has_value();
+        stack.back().view = pushed.kind != NodeKind::direct;
         stack.back().cyclesBefore = cycleCount_;
         stack.back().propagationEpoch = propagationEpoch_;
         maxDepth_ = std::max(maxDepth_, stack.size());
@@ -280,10 +281,10 @@ void Graph::update(Id target) {
     static constexpr ActiveUpdate::Frames functions{
         [](void* frames) { for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled = true; },
         [](const void* frames) { return static_cast<const std::vector<Frame>*>(frames)->back().cancelled; },
-        [](const Graph& graph, const void* frames) -> std::optional<bool> {
+        [](const void* frames) -> std::optional<bool> {
             const auto& all = *static_cast<const std::vector<Frame>*>(frames);
             for (auto f = all.rbegin(); f != all.rend(); ++f)
-                if (graph.node(f->id).kind == NodeKind::direct) return f->again;
+                if (!f->view) return f->again;
             return {};
         },
         [](void* frames, Id id) {

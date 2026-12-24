@@ -61,7 +61,7 @@ typedef uint64_t atg_unique_id_t;
  *  - ATG_ERR_INVALID_HANDLE:      Handle is nil, stale, or belongs to another graph.
  *  - ATG_ERR_GRAPH_INVALIDATED:   Operation attempted on an invalidated graph.
  *  - ATG_ERR_TYPE_MISMATCH:       Value does not match the registered type.
- *  - ATG_ERR_CYCLE:               Attribute or indirect dependency cycle.
+ *  - ATG_ERR_CYCLE:               Attribute that reads itself, or a cycle without any value to go on with.
  *  - ATG_ERR_NO_VALUE:            Read attempted before a value was initialized.
  *  - ATG_ERR_WRITE_DURING_UPDATE: Input with active readers was written during update.
  *  - ATG_ERR_OUT_OF_RANGE:        Index is outside the valid range.

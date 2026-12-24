@@ -99,7 +99,7 @@ class Graph {
             void (*cancel)(void* frames);
             bool (*wasCancelled)(const void* frames);
             /// Whether the last rule runs again because of a cycle, if there is any rule.
-            std::optional<bool> (*runsAgain)(const Graph& graph, const void* frames);
+            std::optional<bool> (*runsAgain)(const void* frames);
             /// Takes the output that a rule has given before its end, if it is one of theirs.
             std::any (*takeOutput)(void* frames, Id id);
         };
