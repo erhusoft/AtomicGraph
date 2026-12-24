@@ -133,6 +133,24 @@ void readInItsPlace() {
     CHECK(!f.dependsOn(r, x));
 }
 
+void searchedInOrder() {
+    Fixture f;
+    const auto r = f.rule("r", f.a);
+    std::vector<Id> found;
+    const auto search = [&] {
+        found.clear();
+        f.g.breadthFirstSearch(r.id, searchInputs, [&](Id id) { found.push_back(id); return false; });
+        return found;
+    };
+    // The last one is read first.
+    f.g.withUpdate(r.id, [&] {
+        f.g.readInput(r.id, f.b.id);
+        f.g.readInput(r.id, f.a.id);
+        CHECK((search() == std::vector<Id>{r.id, f.a.id, f.b.id}));
+    });
+    CHECK((search() == std::vector<Id>{r.id, f.a.id, f.b.id}));
+}
+
 void itsRuleRunsMeanwhile() {
     Fixture f;
     const auto r = f.rule("r", f.a), q = f.rule("q", r);
@@ -219,6 +237,7 @@ int main() {
     cancelledWhereThereIsNothing();
     cancelledByTheHandler();
     readInItsPlace();
+    searchedInOrder();
     itsRuleRunsMeanwhile();
     cancelsWhatItIsPartOf();
     cancelledByWhatAViewDependsOn();

@@ -366,7 +366,8 @@ bool Graph::breadthFirstSearch(Id start, std::uint32_t options, const std::funct
             if (node.kind == NodeKind::indirect) {
                 enqueue(resolveForSearch(node.source));
             } else {
-                for (const auto& edge : node.inputs) enqueue(resolveForSearch(edge.source));
+                // In their order, though the last ones may still be apart from the rest.
+                for (const auto source : inputs(candidate)) enqueue(resolveForSearch(source));
             }
         }
         if (options & searchOutputs) {
