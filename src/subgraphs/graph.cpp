@@ -219,11 +219,12 @@ ValueState Graph::valueState(Id id) const {
     ValueState s = ValueState::none;
     if (n.dirty) s = s | ValueState::dirty;
     if (n.force) s = s | ValueState::pending;
+    if (nodes_.timesInStack(n.id.index())) s = s | ValueState::updating;
     if (n.hasValue()) s = s | ValueState::valueExists;
     if (n.mainThreadDirty) s = s | ValueState::mainThread;
     if (n.mainRef) s = s | ValueState::mainRef;
     if (n.requiresMainThread) s = s | ValueState::requiresMainThread;
-    if (n.selfModified) s = s | ValueState::selfModified;
+    if (n.bodyModified) s = s | ValueState::selfModified;
     return s;
 }
 
@@ -244,7 +245,7 @@ std::uint64_t Graph::counter(CounterQueryType query) const {
     case CounterQueryType::threadUpdating: return insideUpdate() ? 1 : 0;
     case CounterQueryType::contextNeedsUpdate: return defaultContext_->needsUpdate_ ? 1 : 0;
     case CounterQueryType::needsUpdate: return needsUpdate_ ? 1 : 0;
-    case CounterQueryType::mainThreadUpdates: return updateCount_ + mainHandlerPasses_;
+    case CounterQueryType::mainThreadUpdates: return mainThreadUpdateCount_;
     case CounterQueryType::edges: {
         std::uint64_t count = 0;
         for (std::uint32_t i = 0; i < nodes_.size(); ++i)

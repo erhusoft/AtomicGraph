@@ -67,6 +67,7 @@ int main() {
             co_return (co_await c.read(a)) + 1;
         });
 
+        g.requireMainThread(b.id, true);
         int handlerCalls = 0;
         g.withMainThreadHandler([&](const std::function<void()>& run) {
             ++handlerCalls;
@@ -85,13 +86,14 @@ int main() {
         CHECK(g.isLive(sg));
         g.flushInvalidations();
         CHECK(!g.isLive(sg));
-        CHECK(g.mainUpdates() == g.counter(CounterQueryType::updates) + 1);
+        CHECK(g.mainUpdates() == 2); // the update, and the handler that was asked
 
         // Handler that fails to execute closure throws
         auto c = g.input<int>(g.root(), 1);
         auto d = g.rule<int>(g.root(), [c](Context& ctx) -> RuleTask {
             co_return (co_await ctx.read(c)) + 1;
         });
+        g.requireMainThread(d.id, true);
         rejects([&] {
             g.withMainThreadHandler([](const std::function<void()>&) {}, [&] {
                 (void)g.value(d);

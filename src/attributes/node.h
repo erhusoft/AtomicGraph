@@ -148,8 +148,10 @@ struct Node {
     NodeKind kind = NodeKind::direct;
     std::uint8_t flags = 0;
     bool needsInitialUpdate = false;
-    bool dirty = false, force = false, pendingView = false, reused = false, selfModified = false, bodyModified = false;
+    bool dirty = false, force = false, pendingView = false, reused = false, bodyModified = false;
     bool requiresMainThread = false, mainThreadDirty = false, mainRef = false;
+    /// Whether its value is as good in any thread, so that it never carries a main-thread reference.
+    bool isAsync = false;
     /// Set once a projection reads this node, so propagation can skip the projection scan otherwise.
     bool hasOffsetReaders = false;
     /// Set once a reader records this node without prefetching it, so propagation can skip those edges otherwise.

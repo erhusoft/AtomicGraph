@@ -35,7 +35,7 @@ void Graph::propagateMainRef(Id consumer, Id source, bool syncMainRef) {
     auto& n = node(consumer);
     if (n.kind != NodeKind::direct) return;
     if (!hasMainRef(source)) return;
-    if (!n.valueLayout.isPOD) n.mainRef = true;
+    if (!n.valueLayout.isPOD && !n.isAsync) n.mainRef = true;
     if (syncMainRef) n.requiresMainThread = true;
 }
 std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bool reserveOutput, bool prefetches, bool syncMainRef) {
@@ -57,7 +57,7 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
             if (subgraph(termNode.owner).context != consumerContext)
                 n.hasCrossContextInput = true;
             if (termNode.mainRef) {
-                if (!n.valueLayout.isPOD) n.mainRef = true;
+                if (!n.valueLayout.isPOD && !n.isAsync) n.mainRef = true;
                 if (syncMainRef) n.requiresMainThread = true;
             }
         }

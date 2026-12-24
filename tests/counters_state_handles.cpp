@@ -60,7 +60,7 @@ int main() {
         CHECK(g.counter(CounterQueryType::needsUpdate) == 0);
         CHECK(g.counter(CounterQueryType::transactions) == 1);
         CHECK(g.counter(CounterQueryType::updates) == 2); // top-level indirect + cold doubled
-        CHECK(g.counter(CounterQueryType::mainThreadUpdates) == g.counter(CounterQueryType::updates));
+        CHECK(g.counter(CounterQueryType::mainThreadUpdates) == 0); // no rule needs the main thread
         CHECK(g.counter(CounterQueryType::changes) == 2); // input init + doubled first value
         CHECK(g.counter(CounterQueryType::edges) >= 1);
 
@@ -109,13 +109,13 @@ int main() {
         CHECK(!hasFlag(sAfter, ValueState::dirty));
         CHECK(!hasFlag(sAfter, ValueState::pending));
         CHECK(hasFlag(sAfter, ValueState::valueExists));
-        CHECK(hasFlag(sAfter, ValueState::selfModified));
+        CHECK(!hasFlag(sAfter, ValueState::selfModified));
 
         g.invalidateValue(r.id);
         auto sInv = g.valueState(r.id);
         CHECK(hasFlag(sInv, ValueState::dirty));
         CHECK(hasFlag(sInv, ValueState::pending));
-        CHECK(!hasFlag(sInv, ValueState::selfModified));
+        CHECK(hasFlag(sInv, ValueState::selfModified));
     }
 
     // 4. ValueOptions, readChanged, WeakAttribute, OptionalAttribute

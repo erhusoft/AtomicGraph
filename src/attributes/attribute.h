@@ -61,6 +61,8 @@ enum class ValueState : std::uint8_t {
     dirty = 1 << 0,
     /// The rule is forced to run on its next update.
     pending = 1 << 1,
+    /// The attribute is being brought up to date, or its rule waits for what it reads.
+    updating = 1 << 2,
     /// The attribute currently holds a materialized value.
     valueExists = 1 << 3,
     /// The attribute is currently dirty on the main thread (or declared main-thread).
@@ -69,7 +71,7 @@ enum class ValueState : std::uint8_t {
     mainRef = 1 << 5,
     /// The attribute requires main-thread execution (declared or discovered via `syncMainRef`).
     requiresMainThread = 1 << 6,
-    /// The value was last committed by the attribute's own rule.
+    /// The rule has been invalidated by hand, or its body changed, and it has not run since.
     selfModified = 1 << 7,
 };
 constexpr ValueState operator|(ValueState a, ValueState b) {

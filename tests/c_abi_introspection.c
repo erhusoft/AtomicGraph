@@ -36,7 +36,8 @@ static void evaluate(atg_eval_ctx_t* eval, void* raw) {
     fixture* f = raw;
     ++f->evaluations;
 
-    const bool expect_modified = f->evaluations == 2; /* Explicit invalidation below. */
+    /* Invalidated by hand before the second run, which is cancelled and leaves it to the third. */
+    const bool expect_modified = f->evaluations >= 2;
     bool modified = !expect_modified;
     CHECK(atg_graph_current_was_modified(f->graph, &modified) == ATG_OK && modified == expect_modified);
     CHECK(atg_graph_without_update(f->graph, without_update, f) == ATG_OK);

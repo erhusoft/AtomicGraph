@@ -8,24 +8,23 @@ namespace atg {
 void Graph::invalidateValue(Id id, bool again) {
     auto& n = node(id);
     ++invalidationCount_;
-    bool wasDirty = n.dirty;
-    if (n.evaluate) n.bodyModified = true;
-    n.dirty = true; n.force = true; n.selfModified = false;
-    if (n.kind == NodeKind::direct && !n.evaluate) {
+    if (n.kind == NodeKind::direct && !n.evaluate && n.hasValue()) {
+        // There is nothing to bring up to date in an input: it has another version, and those who read it are out of date.
         ++n.version;
         ++changeCount_;
         // With no value before, all that is seen of it is another one.
         recordViewChanges(id, {});
         if (traceTable_ && traceTable_->nodeMarkValue) traceTable_->nodeMarkValue(id);
-    } else {
-        if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) {
-            emitTrace(TraceEventKind::markDirty, id, {}, true);
-        }
-        // Native only reports setDirty/setPending for rule attributes holding a value.
-        if (traceTable_ && n.evaluate && n.value.has_value()) {
-            if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(id, true);
-            if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(id, true);
-        }
+        return propagate(id);
+    }
+    const bool wasDirty = n.dirty;
+    if (n.evaluate) n.bodyModified = true;
+    n.dirty = true; n.force = true;
+    if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, id, {}, true);
+    // Native only reports setDirty/setPending for rule attributes holding a value.
+    if (traceTable_ && n.evaluate && n.value.has_value()) {
+        if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(id, true);
+        if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(id, true);
     }
     markDirtyFlags(n.owner, n.flags);
     if (again || !wasDirty) propagate(id);
@@ -39,7 +38,7 @@ void Graph::invalidateAllValues() {
         for (auto& e : n.inputs) e.changed = true;
         if (!n.evaluate) continue;
         ++invalidationCount_;
-        n.dirty = true; n.force = true; n.selfModified = false;
+        n.dirty = true; n.force = true;
         markDirtyFlags(n.owner, n.flags);
     }
 }

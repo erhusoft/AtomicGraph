@@ -125,7 +125,7 @@ class Graph {
     std::size_t createdSubgraphs_ = 0;
     std::uint64_t transactionCount_ = 0;
     std::uint64_t updateCount_ = 0;
-    std::uint64_t mainHandlerPasses_ = 0;
+    std::uint64_t mainThreadUpdateCount_ = 0;
     std::uint64_t changeCount_ = 0;
     std::uint64_t invalidationCount_ = 0;
     std::uint64_t propagationEpoch_ = 0;
@@ -260,8 +260,10 @@ class Graph {
     void update(Id id);
     /// Propagates dirtiness from a changed attribute.
     void propagate(Id id);
+    /// Asks the handler of the main thread to run the rest of an update.
+    void runInMainThread(const std::function<void()>& rest);
     /// Commits a value and reports whether it changed.
-    bool commitValue(Id id, std::any value, bool selfCommit = false);
+    bool commitValue(Id id, std::any value);
     /// Tells of a cycle, and gives an attribute that needs itself the value to go on with if it has none.
     /// - Returns: Whether it has a value.
     bool hasValueInCycle(Id id);
@@ -608,7 +610,10 @@ public:
     bool hasDeadlinePassed();
     /// Cancels the active update if the current deadline has passed.
     void cancelUpdateIfNeeded();
-    /// Runs `body` with `handler` intercepting top-level dirty rule updates (`Graph.withMainThreadHandler`).
+    /// Runs `body` with `handler` in charge of the rules that need the main thread (`Graph.withMainThreadHandler`).
+    ///
+    /// An update asks it once, when the first of them is about to run, and goes on inside of what it gives to the handler
+    /// until its end. What the handler does by itself is as in ``withoutUpdate``.
     template<class Handler, class Body>
     void withMainThreadHandler(Handler&& handler, Body&& body) {
         if (invalidated_) throw std::logic_error("Graph invalidated");
@@ -804,8 +809,10 @@ public:
         auto& attribute = node(reader);
         attribute.requiresMainThread = true;
         attribute.mainThreadDirty |= declared;
-        if (declared && !attribute.valueLayout.isPOD) attribute.mainRef = true;
+        if (declared && !attribute.valueLayout.isPOD && !attribute.isAsync) attribute.mainRef = true;
     }
+    /// Records that the value of a rule is as good in any thread, and does not carry main-thread references.
+    void setAsync(Id rule) { node(rule).isAsync = true; node(rule).mainRef = false; }
     /// Stores an opaque body object on attribute `id`.
     void setBody(Id id, std::any body) { node(id).more().body = std::move(body); }
     /// Returns the opaque body object stored on attribute `id`.
