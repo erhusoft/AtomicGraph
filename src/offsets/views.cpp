@@ -83,7 +83,7 @@ void Graph::refreshView(Id id) {
     if (!contains(n.source)) throw std::logic_error("Attribute follows nothing: its source is gone");
     if (!node(n.source).hasValue()) throw std::logic_error("Indirect source has no value");
     auto& projection = *n.projection;
-    if (!projection.isKnown || projection.hasChanged || n.force) ++n.version;
+    if (n.force) ++n.version;
     projection.isKnown = true; projection.hasChanged = false;
     for (auto& e : n.inputs) { e.seen = node(e.source).version; e.changed = false; }
 }
@@ -143,7 +143,7 @@ void Graph::moveView(Id id, Id source, std::shared_ptr<const Part> part) {
 void Graph::redirect(Id id, Id source, std::shared_ptr<const Part> part) {
     moveView(id, source, std::move(part));
     auto& n = node(id);
-    n.force = true;
+    ++n.version;
     // Native redirects mark downstream range edges without comparing projected values.
     std::vector<Id> views{n.outputs.begin(), n.outputs.end()};
     std::unordered_set<std::uint64_t> visited;
@@ -152,7 +152,7 @@ void Graph::redirect(Id id, Id source, std::shared_ptr<const Part> part) {
         if (!contains(view) || !visited.insert(view.raw()).second) continue;
         auto& dependent = node(view);
         if (dependent.kind == NodeKind::direct) continue;
-        dependent.projection->hasChanged = true;
+        ++dependent.version;
         views.insert(views.end(), dependent.outputs.begin(), dependent.outputs.end());
     }
     propagate(id);

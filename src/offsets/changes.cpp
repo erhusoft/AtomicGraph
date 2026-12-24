@@ -39,7 +39,7 @@ void Graph::recordViewChanges(Id id, const std::any& before) {
             if (whole->has_value()) part = &projection.of(*whole, places.emplace_back());
             partNow = &projection.of(*wholeNow, places.emplace_back());
         }
-        projection.hasChanged = !isCompared || !n.equal(*part, *partNow);
+        if (!isCompared || !n.equal(*part, *partNow)) { ++n.version; projection.hasChanged = true; }
         if (hasViews) add(view, part, partNow, isWhole);
     }
 }

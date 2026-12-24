@@ -114,7 +114,7 @@ struct Projection {
     std::shared_ptr<const Part> part, initialPart;
     /// Where an offset begins in its source.
     std::size_t start = unknownStart;
-    /// Whether what is seen changed since it was last read.
+    /// Whether what is seen already has another version than the last time it was read, so that it need not be compared.
     bool hasChanged = false;
     /// Whether any change of the source counts, and not only one in the part that is seen.
     bool fullRange = false;

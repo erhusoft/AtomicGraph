@@ -88,6 +88,8 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     const auto target = reserveOutput ? outputTarget(source) : Id{};
     if (target) registerOutput(target, consumer, source);
     InputEdge edge{source, s.version, read, externalAdd ? n.dirty : true, always, prefetches, target};
+    // What changed before is no news for the new reader, so the next change is to be compared again.
+    if (s.projection) s.projection->hasChanged = false;
     auto index = n.inputs.size();
     n.inputs.push_back(edge); s.outputs.push_back(consumer);
     if (!extends) {
