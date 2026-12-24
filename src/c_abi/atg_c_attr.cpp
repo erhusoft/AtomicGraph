@@ -83,7 +83,9 @@ atg_status_t atg_attr_set_value(
         auto beforeVersion = graph->graph.version(toId(attr));
         CValue val(type, mode, new_value);
         graph->graph.set(atg::Attribute<CValue>{toId(attr)}, std::move(val));
-        if (out_changed) *out_changed = (graph->graph.version(toId(attr)) != beforeVersion);
+        // Those told of the change may have ended it.
+        if (out_changed)
+            *out_changed = !graph->graph.contains(toId(attr)) || graph->graph.version(toId(attr)) != beforeVersion;
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
