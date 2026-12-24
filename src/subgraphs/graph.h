@@ -311,11 +311,8 @@ public:
     template<class T> Attribute<T> slice(Id owner, Attribute<T> source, std::size_t offset, std::size_t size);
     /// Returns the source attribute ID of an indirect or offset attribute, or none if it follows nothing.
     ///
-    /// For an indirect that was given an offset it is the offset, and once that is gone what it was a part of.
-    Id source(Id id) const {
-        const auto& n = node(id);
-        return n.projection && n.projection->part && contains(n.projection->part->given) ? n.projection->part->given : n.source;
-    }
+    /// For an indirect that was given an offset it is what the offset is a part of, however many there are in between.
+    Id source(Id id) const { return node(id).source; }
     /// Returns the auxiliary producer dependency ID of a mutable indirect attribute.
     Id dependency(Id id) const { return node(id).dependency(); }
     /// Redirects a mutable indirect attribute to a new `source` attribute, or back to its first one if it is none.

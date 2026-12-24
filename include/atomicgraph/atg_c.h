@@ -603,7 +603,8 @@ atg_status_t atg_attr_create_indirect(
     size_t logical_size,
     atg_attr_id_t* out_attr);
 
-/// Gets the current source of an indirect attribute.
+/// Gets the current source of an indirect attribute. If it was given an offset, that is the attribute with the whole value,
+/// which may be of another type.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter indirect: The indirect attribute identifier.
 /// - Parameter out_source: Receives the current source identifier, or zero if it follows nothing.

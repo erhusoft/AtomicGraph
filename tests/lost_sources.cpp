@@ -34,7 +34,7 @@ void aPartGoes() {
     int runs = 0;
     auto r = g.rule<int>(root, [&](Context& c) -> RuleTask { ++runs; co_return co_await c.read(i); });
     g.setSource(i.id, y.id);
-    CHECK(g.value(r) == 6 && g.source(i.id) == y.id && g.value(first) == 6);
+    CHECK(g.value(r) == 6 && g.source(i.id) == p.id && g.value(first) == 6);
     g.invalidate(s);
     CHECK(!g.isDirty(r.id) && g.source(i.id) == p.id && g.value(i) == 6);
     g.verify();
@@ -122,7 +122,7 @@ void resetAndSameSource() {
     g.setSource(i.id, y.id);
     CHECK(g.value(r) == 6 && runs == 3);
     g.setSource(i.id, same.id); // Another attribute for the same part.
-    CHECK(!g.isDirty(r.id) && g.source(i.id) == same.id);
+    CHECK(!g.isDirty(r.id) && g.source(i.id) == p.id);
     g.setSource(i.id, x.id);
     CHECK(g.isDirty(r.id) && g.value(r) == 5 && runs == 4);
 }
