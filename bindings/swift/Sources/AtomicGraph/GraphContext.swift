@@ -18,19 +18,15 @@ public final class GraphContext {
     /// Creates and owns a shared context for a graph.
     /// - Parameter graph: The graph to observe. The C context is released when this object is deinitialized.
     public convenience init(graph: Graph) {
-        self.init(graph, atg_context_create_shared)
+        self.init(GraphLink(graph), graph.store, shared: true)
     }
 
-    /// Gives the context that the storage of `graph` has from the start.
-    convenience init(ownOf graph: Graph) {
-        self.init(graph, atg_graph_get_context)
-    }
-
-    private init(_ graph: Graph, _ make: (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> atg_status_t) {
+    /// Makes a context for a graph that shares `store`, or gives the one that the storage has from the start.
+    init(_ link: GraphLink, _ store: GraphStore, shared: Bool) {
         var out: OpaquePointer?
-        atgCheck(make(graph.handle, &out))
-        self.link = GraphLink(graph)
-        self.store = graph.store
+        atgCheck(shared ? atg_context_create_shared(store.handle, &out) : atg_graph_get_context(store.handle, &out))
+        self.link = link
+        self.store = store
         self.cCtx = out!
     }
 
@@ -38,6 +34,7 @@ public final class GraphContext {
         atg_context_destroy(cCtx)
     }
 
+    /// Its number, which only one that has not ended has.
     var id: UInt64 {
         var id: UInt64 = 0
         atgCheck(atg_context_get_counter(cCtx, ATG_COUNTER_CONTEXT_ID, &id))

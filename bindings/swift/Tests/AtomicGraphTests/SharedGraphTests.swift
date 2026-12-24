@@ -164,4 +164,32 @@ struct SharedGraphTests {
         }
         withExtendedLifetime(second) {}
     }
+
+    @Test func oneThatNobodyHasUsedStaysWhenTheFirstOneEnds() {
+        let first = Graph(), second = Graph(shared: first), third = Graph(shared: second)
+        let mine = Subgraph(graph: first)
+        var gone = 0
+        _ = mine.addObserver { gone += 1 }
+        first.invalidate()
+        #expect(gone == 1 && !mine.isValid)
+        second.invalidate()
+        let theirs = Subgraph(graph: third)
+        let input = theirs.apply { Attribute(value: 1) }
+        let rule = theirs.apply { Attribute(Copy(source: input)) }
+        #expect(theirs.isValid && rule.value == 1)
+        input.value = 2
+        #expect(rule.value == 2)
+        withExtendedLifetime((first, second, third)) {}
+    }
+
+    @Test func eachOneHasItsNumberFromTheStart() {
+        let first = Graph(), second = Graph(shared: first), third = Graph(shared: first)
+        // The last one is used before the other one.
+        let theirs = Subgraph(graph: third), mine = Subgraph(graph: second)
+        #expect(first.contextID < second.contextID && second.contextID < third.contextID)
+        #expect(second.currentContext.id == second.contextID && second.currentContext.graph === second)
+        #expect(theirs.apply { Attribute(value: 1) }.subgraph.apply { Attribute(value: 2) }.graph === third)
+        #expect(mine.apply { Attribute(value: 1) }.graph === second)
+        withExtendedLifetime(first) {}
+    }
 }

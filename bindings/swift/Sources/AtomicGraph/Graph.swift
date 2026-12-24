@@ -129,6 +129,10 @@ struct GraphLink {
         target = graph.linkTarget
     }
 
+    fileprivate init(_ target: Target) {
+        self.target = target
+    }
+
     func sharesStorage(with other: GraphLink) -> Bool {
         target === other.target || target.storage === other.target.storage
     }
@@ -154,31 +158,36 @@ public final class Graph {
     private let sharedParent: Graph?
     /// What the handles to this graph point at.
     let linkTarget: GraphLink.Target
-    /// The context of what is made through this graph, once there is one.
-    private(set) var contextID: UInt64?
+    /// The `GraphContext` of what is made through this graph, which it has from the start.
+    public let currentContext: GraphContext
+    let contextID: UInt64
     /// Contexts of rules that ended, for the next ones.
     var spareContexts: [ActiveEvalContext] = []
 
     var handle: OpaquePointer { store.handle }
     var types: TypeRegistry { store.types }
-    var isSharedView: Bool { sharedParent != nil }
 
     /// Creates an empty graph and takes ownership of its C ABI handle.
     public init() {
         self.store = GraphStore()
         self.sharedParent = nil
         linkTarget = GraphLink.Target(store)
+        currentContext = GraphContext(GraphLink(linkTarget), store, shared: false)
         contextID = store.contextID
         linkTarget.object = self
         store.register(self)
     }
 
-    /// Creates a graph sharing storage with `shared`.
-    /// - Parameter shared: The existing graph to share with.
+    /// Creates a graph sharing storage with `shared`, which goes on when `shared` is invalidated.
+    /// - Parameter shared: The existing graph to share with. The program stops if it has been invalidated.
     public init(shared: Graph) {
+        // Only one that has not ended has a number.
+        _ = shared.currentContext.id
         self.sharedParent = shared
         self.store = shared.store
         linkTarget = GraphLink.Target(store)
+        currentContext = GraphContext(GraphLink(linkTarget), store, shared: true)
+        contextID = currentContext.id
         linkTarget.object = self
         store.register(self)
     }
@@ -193,14 +202,6 @@ public final class Graph {
         atgCheck(atg_graph_root_subgraph(handle, &id))
         return Subgraph(graph: self, id: id)
     }
-
-    /// Returns the `GraphContext` associated with this graph.
-    public private(set) lazy var currentContext: GraphContext = {
-        guard isSharedView else { return GraphContext(ownOf: self) }
-        let context = GraphContext(graph: self)
-        contextID = context.id
-        return context
-    }()
 
     /// Invalidates the graph and all of its attributes and subgraphs. Those of the graphs that share its storage stay.
     public func invalidate() {
