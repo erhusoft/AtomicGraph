@@ -144,10 +144,15 @@ bool Graph::isAncestor(Id ancestor, Id descendant) const {
     }
     return false;
 }
-Id Graph::parent(Id id, std::size_t index) const {
+std::size_t Graph::parentCount(Id id) const {
+    if (hasEnded(id)) return 0;
     const auto& parents = subgraph(id).parents;
-    if (index >= parents.size()) throw std::out_of_range("Subgraph parent index out of range");
-    return parents[index];
+    return parents.size() - static_cast<std::size_t>(std::count(parents.begin(), parents.end(), root_));
+}
+Id Graph::parent(Id id, std::size_t index) const {
+    for (const auto parent : subgraph(id).parents)
+        if (parent != root_ && !index--) return parent;
+    throw std::out_of_range("Subgraph parent index out of range");
 }
 Id Graph::child(Id id, std::size_t index, std::uint8_t* tagOut) const {
     const auto& kids = subgraph(id).children;

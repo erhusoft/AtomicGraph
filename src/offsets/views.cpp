@@ -193,6 +193,7 @@ void Graph::setSource(Id id, Id source) {
         current = std::move(part);
         return;
     }
+    ++changeCount_;
     redirect(id, attribute, std::move(part));
 }
 void Graph::resetSource(Id id) {
@@ -202,6 +203,7 @@ void Graph::resetSource(Id id) {
     if (first && follows(first, id)) throw std::logic_error("Indirect cycle");
     if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, first);
     if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(id, first);
+    ++changeCount_;
     redirect(id, first, first ? n.projection->initialPart : nullptr);
 }
 void Graph::setDependency(Id id, Id dependency) {

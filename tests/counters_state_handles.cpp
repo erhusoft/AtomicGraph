@@ -59,7 +59,7 @@ int main() {
         CHECK(!g.needsUpdate());
         CHECK(g.counter(CounterQueryType::needsUpdate) == 0);
         CHECK(g.counter(CounterQueryType::transactions) == 1);
-        CHECK(g.counter(CounterQueryType::updates) == 2); // top-level indirect + cold doubled
+        CHECK(g.counter(CounterQueryType::updates) == 1); // doubled; the indirect has nothing to run
         CHECK(g.counter(CounterQueryType::mainThreadUpdates) == 0); // no rule needs the main thread
         CHECK(g.counter(CounterQueryType::changes) == 2); // input init + doubled first value
         CHECK(g.counter(CounterQueryType::edges) >= 1);
@@ -74,6 +74,43 @@ int main() {
         CHECK(g.value(doubled) == 30);
         CHECK(g.counter(CounterQueryType::transactions) == 2);
         CHECK(g.counter(CounterQueryType::changes) == 4);
+        CHECK(g.counter(CounterQueryType::updates) == 2);
+
+        // What is brought up to date before a rule runs is part of its update, also for the first time.
+        auto added = g.rule<int>(sg, [input](Context& c) -> RuleTask { co_return co_await c.read(input); });
+        auto reader = g.rule<int>(sg, [input](Context& c) -> RuleTask { co_return co_await c.read(input); });
+        g.addInput(reader.id, added.id);
+        CHECK(g.value(reader) == 15);
+        CHECK(g.counter(CounterQueryType::updates) == 3 && g.counter(CounterQueryType::changes) == 6);
+        CHECK(!g.isDirty(added.id));
+
+        // A pass is one transaction, if there is something out of date, and an update for each rule.
+        g.setFlags(doubled.id, 1);
+        g.setFlags(reader.id, 1);
+        const auto transactions = g.counter(CounterQueryType::transactions);
+        g.updateSubgraph(sg, 1);
+        CHECK(g.counter(CounterQueryType::transactions) == transactions);
+        g.set(input, 20);
+        g.updateSubgraph(sg, 1);
+        CHECK(g.counter(CounterQueryType::transactions) == transactions + 1);
+        CHECK(g.counter(CounterQueryType::updates) == 5);
+
+        // To move an indirect is a change, and so is to put its first source back, but not to set the one it has.
+        const auto changes = g.counter(CounterQueryType::changes);
+        g.setSource(indirect.id, input.id);
+        CHECK(g.counter(CounterQueryType::changes) == changes + 1);
+        g.setSource(indirect.id, input.id);
+        CHECK(g.counter(CounterQueryType::changes) == changes + 1);
+        g.resetSource(indirect.id);
+        CHECK(g.counter(CounterQueryType::changes) == changes + 2);
+
+        // The root has every subgraph, and does not count as a parent.
+        const auto below = g.makeSubgraph(sg);
+        CHECK(g.parentCount(sg) == 0 && g.parentCount(below) == 1 && g.parent(below, 0) == sg);
+        g.addChild(g.root(), below);
+        CHECK(g.parentCount(below) == 1 && g.isAncestor(g.root(), below));
+        rejects([&] { (void)g.parent(sg, 0); });
+        rejects([&] { (void)g.parent(below, 1); });
 
         auto invalidations = g.counter(CounterQueryType::invalidations);
         CHECK(invalidations > 0); // changing the input dirtied its dependents
@@ -81,9 +118,9 @@ int main() {
         CHECK(g.counter(CounterQueryType::invalidations) == invalidations + 1);
         CHECK(g.counter(CounterQueryType::edges) == 0);
         CHECK(g.counter(CounterQueryType::nodes) == 0);
-        CHECK(g.counter(CounterQueryType::createdNodes) == 2);
+        CHECK(g.counter(CounterQueryType::createdNodes) == 4);
         CHECK(g.counter(CounterQueryType::subgraphs) == 0);
-        CHECK(g.counter(CounterQueryType::createdSubgraphs) == 1);
+        CHECK(g.counter(CounterQueryType::createdSubgraphs) == 2);
     }
 
     // 3. ValueState bits (dirty, pending, valueExists, selfModified)

@@ -25,11 +25,11 @@ namespace atg {
 enum class CounterQueryType {
     /// Live non-indirect attributes.
     nodes,
-    /// Top-level reads of rule-backed attributes outside any update.
+    /// Reads of rules outside of any update, also through a view, and passes that bring something up to date.
     transactions,
-    /// Updates started (top-level dirty reads plus nested cold rule evaluations).
+    /// Updates started: one for each rule that is read and is out of date. Its inputs are brought up to date as part of it.
     updates,
-    /// Value changes committed (initial inputs, differing writes, and differing rule results).
+    /// Changes: first values of inputs, writes and results that differ, and sources of indirects that are replaced.
     changes,
     /// Total non-indirect attributes ever created.
     createdNodes,
@@ -788,9 +788,10 @@ public:
     std::vector<std::pair<Id, std::uint8_t>> children(Id id) const;
     /// Returns `true` if `ancestor` equals `descendant` or reaches it through its parents (iterative).
     bool isAncestor(Id ancestor, Id descendant) const;
-    /// Returns the number of parent subgraphs of `id`, which is none if it has ended.
-    std::size_t parentCount(Id id) const { return hasEnded(id) ? 0 : subgraph(id).parents.size(); }
-    /// Returns the `index`-th parent subgraph of `id` (throws `std::out_of_range` if out of bounds).
+    /// Returns the number of parent subgraphs of `id`, which is none if it has ended. The root does not count: it has every
+    /// subgraph that is made without a parent.
+    std::size_t parentCount(Id id) const;
+    /// Returns the `index`-th of the parents that ``parentCount(_:)`` counts (throws `std::out_of_range` if out of bounds).
     Id parent(Id id, std::size_t index) const;
     /// Returns the number of child subgraphs of `id`.
     std::size_t childCount(Id id) const { return subgraph(id).children.size(); }

@@ -63,7 +63,7 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
     if (isValid(root)) drainUpdateCallbacks();
     std::vector<Waiting> stack;
     const auto wait = [&](Id id) { stack.emplace_back(id, subgraph(id).hold ? hold(id) : nullptr); };
-    bool beganSubgraphUpdate = false;
+    bool beganSubgraphUpdate = false, beganTransaction = insideUpdate();
     if (isDirtySubgraph(root, flags)) {
         if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateSubgraph, root, {}, false, std::to_string(flags));
         if (traceTable_ && traceTable_->beginSubgraphUpdate) traceTable_->beginSubgraphUpdate(root, flags);
@@ -82,7 +82,9 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
             // for the next round.
             for (auto id : flaggedMembers(next, flags, true)) {
                 if (!isValid(next)) break;
-                if (contains(id) && node(id).dirty) update(id);
+                if (!contains(id) || !node(id).dirty) continue;
+                if (!std::exchange(beganTransaction, true)) ++transactionCount_;
+                update(id);
             }
         }
         if (isValid(next) && (sg.dirtyDescendant & flags)) {

@@ -825,13 +825,13 @@ atg_status_t atg_graph_end_deferring_invalidation(atg_graph_t* graph, bool was_d
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_is_ancestor(
     const atg_graph_t* graph, atg_subgraph_id_t ancestor, atg_subgraph_id_t descendant, bool* out_result);
-/// Counts the parents of a subgraph. One that has ended has none.
+/// Counts the parents of a subgraph. One that has ended has none, and the root of the graph does not count.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter out_count: Receives the number of matching elements.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_parent_count(const atg_graph_t* graph, atg_subgraph_id_t subgraph, size_t* out_count);
-/// Gets a parent subgraph by index.
+/// Gets a parent subgraph by index, out of those that `atg_subgraph_parent_count` counts.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter index: The zero-based element index.

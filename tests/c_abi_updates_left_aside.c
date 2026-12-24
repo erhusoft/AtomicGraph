@@ -111,7 +111,7 @@ int main(void) {
     C_CHECK(atg_subgraph_add_child(f.graph, child, child, 0) == ATG_OK);
     C_CHECK(atg_subgraph_add_child(f.graph, child, child, 0) != ATG_OK);
     C_CHECK(atg_subgraph_add_child(f.graph, child, root, 0) != ATG_OK);
-    C_CHECK(atg_subgraph_parent_count(f.graph, child, &count) == ATG_OK && count == 2);
+    C_CHECK(atg_subgraph_parent_count(f.graph, child, &count) == ATG_OK && count == 1);
     C_CHECK(atg_subgraph_invalidate(f.graph, child) == ATG_OK);
     C_CHECK(atg_subgraph_parent_count(f.graph, child, &count) == ATG_OK && count == 0);
     C_CHECK(atg_subgraph_add_child(f.graph, root, child, 0) == ATG_OK);
