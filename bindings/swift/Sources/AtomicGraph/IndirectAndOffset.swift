@@ -60,6 +60,9 @@ public struct IndirectAttribute<Value>: Hashable {
     }
 
     /// Gets or redirects the source attribute; a new source changes future reads and dependencies.
+    ///
+    /// If the source goes, the attribute follows its first one again, or nothing if that one is gone too. Given a part of a
+    /// value, it follows that part also once the attribute of the part is gone.
     public var source: Attribute<Value> {
         get {
             var src: atg_attr_id_t = 0
@@ -71,7 +74,7 @@ public struct IndirectAttribute<Value>: Hashable {
         }
     }
 
-    /// Clears the current source of the indirect attribute.
+    /// Follows the first source again, or nothing if it is gone. Who reads the attribute runs again.
     public func resetSource() {
         atgCheck(atg_indirect_reset_source(graph.handle, id))
     }
@@ -123,14 +126,14 @@ public struct WeakAttribute<Value>: Hashable {
 
     /// Returns a copied value, or `nil` after the target or terminal source is invalidated or its graph is released.
     public var wrappedValue: Value? {
-        if let ctx = ActiveEvalContext.current {
-            guard let attr = attribute else { return nil }
-            return ctx.read(attr)
-        }
         guard let graph = link.graphIfAlive else { return nil }
         let tid = graph.typeID(for: Value.self)
-        let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
         var hasVal = false
+        if let ctx = ActiveEvalContext.current {
+            atgCheck(atg_weak_get_value(graph.handle, weakId, tid, nil, &hasVal))
+            return hasVal ? ctx.read(Attribute<Value>(graph: graph, id: weakId)) : nil
+        }
+        let buf = UnsafeMutablePointer<Value>.allocate(capacity: 1)
         atgCheck(atg_weak_get_value(graph.handle, weakId, tid, buf, &hasVal))
         if hasVal {
             let val = buf.move()

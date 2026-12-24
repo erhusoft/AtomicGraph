@@ -42,6 +42,29 @@ struct Block2AdapterTests {
 
         sg.invalidate()
         #expect(weak.wrappedValue == nil)
+        // A rule reads the same, and does not depend on it.
+        let (other, reader) = graph.rootSubgraph.apply { (Attribute(value: 5), graph.makeRule { weak.wrappedValue ?? -1 }) }
+        #expect(reader.value == -1)
+        ind.source = other
+        #expect(reader.value == -1)
+        #expect(weak.wrappedValue == 5)
+    }
+
+    @Test func indirectOutlivesThePartThatItWasGiven() {
+        let graph = Graph()
+        let sg = Subgraph(graph: graph)
+        let (first, pair, consumer, ind) = graph.rootSubgraph.apply {
+            let first = Attribute(value: 1), pair = Attribute(value: Pair(x: 1, y: 2)), ind = IndirectAttribute(source: first)
+            return (first, pair, graph.makeRule { ind.projectedValue.value * 10 }, ind)
+        }
+        ind.source = sg.apply { pair.unsafeOffset(at: MemoryLayout<Pair>.offset(of: \.y)!, as: Int.self) }
+        #expect(consumer.value == 20)
+        sg.invalidate()
+        pair.value.y = 3
+        #expect(consumer.value == 30)
+        ind.resetSource()
+        #expect(consumer.value == 10)
+        _ = first
     }
 
     @Test func offsetFieldProjectionAndPartialCut() {

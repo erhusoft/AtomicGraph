@@ -184,8 +184,26 @@ static void test_weak_contexts_observers_and_dag(void) {
     int32_t got = 0;
     bool has_val = false;
     C_CHECK(atg_weak_get_value(g, w, i32_type, &got, &has_val) == ATG_OK && has_val && got == 77);
+    has_val = false;
+    C_CHECK(atg_weak_get_value(g, w, i32_type, NULL, &has_val) == ATG_OK && has_val);
+
+    /* An indirect attribute that is given no source goes back to its first one, or to nothing if it is gone. */
+    atg_attr_id_t ind = ATG_ATTR_NIL, other = ATG_ATTR_NIL, source = ATG_ATTR_NIL;
+    atg_weak_attr_id_t w_ind = ATG_WEAK_ATTR_NIL;
+    C_CHECK(atg_attr_create_input(g, root, i32_type, ATG_COMPARE_BITWISE, &init, &other) == ATG_OK);
+    C_CHECK(atg_attr_create_indirect(g, root, a, sizeof(int32_t), &ind) == ATG_OK);
+    C_CHECK(atg_weak_create(g, ind, &w_ind) == ATG_OK);
+    C_CHECK(atg_indirect_set_source(g, ind, other) == ATG_OK);
+    C_CHECK(atg_indirect_get_source(g, ind, &source) == ATG_OK && source == other);
+    C_CHECK(atg_indirect_set_source(g, ind, ATG_ATTR_NIL) == ATG_OK);
+    C_CHECK(atg_indirect_get_source(g, ind, &source) == ATG_OK && source == a);
 
     C_CHECK(atg_subgraph_invalidate(g, sg) == ATG_OK);
+    C_CHECK(atg_indirect_get_source(g, ind, &source) == ATG_OK && source == ATG_ATTR_NIL);
+    C_CHECK(atg_attr_validate(g, ind) == ATG_OK);
+    C_CHECK(atg_attr_get_value(g, ind, i32_type, &got) != ATG_OK);
+    C_CHECK(atg_weak_resolve(g, w_ind, &resolved) == ATG_OK && resolved == ind);
+    C_CHECK(atg_weak_get_value(g, w_ind, i32_type, NULL, &has_val) == ATG_OK && !has_val);
     C_CHECK(atg_weak_resolve(g, w, &resolved) == ATG_OK && resolved == ATG_ATTR_NIL);
     C_CHECK(atg_weak_get_value(g, w, i32_type, &got, &has_val) == ATG_OK && !has_val);
     C_CHECK(atg_attr_validate(g, a) == ATG_ERR_INVALID_HANDLE);

@@ -140,6 +140,7 @@ atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t ind
 atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source) {
     if (!graph) return setError(ATG_ERR_INVALID_ARG, "graph is null");
     if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    if (new_source == ATG_ATTR_NIL) return atg_indirect_reset_source(graph, indirect);
     const auto* itInd = graph->attributes.find(indirect);
     const auto* itSrc = graph->attributes.find(new_source);
     if (!itInd || !itSrc)
@@ -220,7 +221,8 @@ atg_status_t atg_attr_create_offset(
             },
             [](const std::any& a, const std::any& b) {
                 return std::any_cast<const CValue&>(a) == std::any_cast<const CValue&>(b);
-            });
+            },
+            byte_offset);
         graph->attributes.record(id.raw(), field_type, compare_mode, true);
         *out_attr = id.raw();
         return ATG_OK;
@@ -250,6 +252,10 @@ atg_status_t atg_weak_get_value(
     if (!graph || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
     if (weak == ATG_WEAK_ATTR_NIL || !graph->graph.contains(toId(weak)) || !graph->graph.hasLiveTerminal(toId(weak))) {
         *out_has_value = false;
+        return ATG_OK;
+    }
+    if (!out_value) {
+        *out_has_value = true;
         return ATG_OK;
     }
     auto status = atg_attr_get_value(graph, weak, expected_type, out_value);

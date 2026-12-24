@@ -538,16 +538,20 @@ atg_status_t atg_attr_create_indirect(
 /// Gets the current source of an indirect attribute.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter indirect: The indirect attribute identifier.
-/// - Parameter out_source: Receives the current source identifier.
+/// - Parameter out_source: Receives the current source identifier, or zero if it follows nothing.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_get_source(const atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t* out_source);
 /// Redirects an indirect attribute to a new source.
+///
+/// Given an offset, it follows that part of the value also once the offset is gone. If what it follows goes, it goes back to
+/// its first source, and to nothing if that one is gone too: reading it is an error then, and rules that had read it keep
+/// their value.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter indirect: The indirect attribute identifier.
-/// - Parameter new_source: The new source attribute identifier.
+/// - Parameter new_source: The new source attribute identifier, or zero to go back to the first one.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_indirect_set_source(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t new_source);
-/// Clears the source of an indirect attribute.
+/// Makes an indirect attribute follow its first source again, or nothing if it is gone. Who reads it runs again.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter indirect: The indirect attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -602,6 +606,7 @@ atg_status_t atg_weak_resolve(const atg_graph_t* graph, atg_weak_attr_id_t weak,
 /// - Parameter weak: The weak handle identifier.
 /// - Parameter expected_type: The expected registered value type.
 /// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+///   Null only asks whether there is something to read, which runs no rule.
 /// - Parameter out_has_value: Receives whether a live value was copied.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_weak_get_value(
