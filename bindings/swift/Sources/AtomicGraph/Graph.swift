@@ -412,57 +412,23 @@ public struct ComparisonOptions: OptionSet, Sendable {
     public static let fetchLayoutsSynchronously = ComparisonOptions(rawValue: 1 << 9)
 }
 
-/// Process-wide record of the type and mode pairs that already made their first `compareValues` request.
-private enum ComparisonCache {
-    private struct Key: Hashable {
-        let type: ObjectIdentifier
-        let mode: UInt32
-    }
-
-    private static let lock = NSLock()
-    private nonisolated(unsafe) static var requested: Set<Key> = []
-
-    /// Records a request and returns whether it was the first one for this type and mode.
-    static func isFirstRequest(_ type: Any.Type, mode: UInt32) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return requested.insert(Key(type: ObjectIdentifier(type), mode: mode)).inserted
-    }
-}
-
 /// Compares two values using the mode in the low byte of `options`.
 ///
-/// The first request for a type and mode compares bytes unless `options` contains `.fetchLayoutsSynchronously`.
-/// Later requests use `==` for an `Equatable` type, except for POD types below `.equatableAlways`, which keep
-/// comparing bytes, as do types that are not `Equatable`. A bitwise or unknown mode always compares bytes.
-public func compareValues<Value>(_ lhs: Value, _ rhs: Value, options: ComparisonOptions = .equatableAlways) -> Bool {
-    let mode = options.rawValue & 0xFF
-    guard mode != ComparisonMode.bitwise.rawValue, mode <= ComparisonMode.equatableAlways.rawValue else {
-        return bytesEqual(lhs, rhs)
-    }
-    let first = ComparisonCache.isFirstRequest(Value.self, mode: mode)
-    if first && !options.contains(.fetchLayoutsSynchronously) {
-        return bytesEqual(lhs, rhs)
-    }
-    if _isPOD(Value.self) && mode < ComparisonMode.equatableAlways.rawValue {
-        return bytesEqual(lhs, rhs)
-    }
-    guard let type = Value.self as? any Equatable.Type else {
-        return bytesEqual(lhs, rhs)
-    }
-    func equal<E: Equatable>(_: E.Type) -> Bool {
-        withUnsafePointer(to: lhs) { l in
-            withUnsafePointer(to: rhs) { r in
-                UnsafeRawPointer(l).assumingMemoryBound(to: E.self).pointee
-                    == UnsafeRawPointer(r).assumingMemoryBound(to: E.self).pointee
+/// Structures, tuples, enums and what existentials hold are compared by their parts: each with its `==` when the mode
+/// says so, objects by identity, and closures by what they captured. An array without an `==` is only as good as itself.
+///
+/// The first request for a type and mode in a program compares bytes unless `options` contains
+/// `.fetchLayoutsSynchronously`. An unknown mode always does.
+public func compareValues<Value>(_ lhs: Value, _ rhs: Value,
+                                 options: ComparisonOptions = .equatableAlways) -> Bool {
+    withUnsafePointer(to: lhs) { lhs in
+        withUnsafePointer(to: rhs) { rhs in
+            guard let mode = ComparisonMode(rawValue: options.rawValue & 0xFF) else {
+                return memcmp(lhs, rhs, MemoryLayout<Value>.size) == 0
             }
+            let isAtOnce = options.contains(.fetchLayoutsSynchronously) || ContentShape.areDescribedAtOnce
+            return ContentEquality.areEqual(Value.self, lhs, rhs, mode: mode,
+                                            reach: .init(isWide: false, isAtOnce: isAtOnce))
         }
-    }
-    return _openExistential(type, do: equal)
-}
-
-private func bytesEqual<Value>(_ lhs: Value, _ rhs: Value) -> Bool {
-    withUnsafeBytes(of: lhs) { l in
-        withUnsafeBytes(of: rhs) { r in l.elementsEqual(r) }
     }
 }

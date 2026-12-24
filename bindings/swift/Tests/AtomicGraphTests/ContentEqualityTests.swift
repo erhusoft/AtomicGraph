@@ -1,4 +1,5 @@
 @testable import AtomicGraph
+import Foundation
 import Testing
 
 /// Values without an `==` of their own are compared by what they hold, so that a rule that gives the same again does not
@@ -166,6 +167,27 @@ struct ContentEqualityTests {
         #expect(!isRepeatable { action(Model(), label(1)) })
     }
 
+    @Test func valuesThatHaveOthersOfTheirTypeAreComparedWhole() {
+        struct Tree { var title: String; var children: [Tree] }
+        struct Bush { var children: [Bush]; var title: String }
+        struct Reference { var model: Model }
+        func tree(_ last: Int) -> Tree {
+            Tree(title: text(1), children: [Tree(title: text(2), children: []), Tree(title: text(last), children: [])])
+        }
+        func bush(_ last: Int) -> Bush {
+            Bush(children: [Bush(children: [], title: text(2)), Bush(children: [], title: text(last))], title: text(1))
+        }
+        // Whichever of the type and its array is seen first.
+        #expect(areEqual(tree(3), tree(3)))
+        #expect(!areEqual(tree(3), tree(4)))
+        #expect(areEqual([bush(3)], [bush(3)]))
+        #expect(!areEqual([bush(3)], [bush(4)]))
+        #expect(areEqual(bush(3), bush(3)))
+        let model = Model()
+        #expect(areEqual([Reference(model: model)], [Reference(model: model)]))
+        #expect(!areEqual([Reference(model: model)], [Reference(model: Model())]))
+    }
+
     @Test func aLongChainOfValuesDoesNotUseUpTheStack() {
         func chain(_ last: Int) -> Any {
             var value: Any = label(last)
@@ -188,11 +210,174 @@ struct ContentEqualityTests {
         }
     }
 
+    // MARK: - Comparison modes
+
+    /// Equal by the number only.
+    private struct Tagged: Equatable {
+        var number: Int
+        var tag: String
+        static func == (lhs: Tagged, rhs: Tagged) -> Bool { lhs.number == rhs.number }
+    }
+
+    /// The same, and plain.
+    private struct Plain: Equatable {
+        var number: Int
+        var tag: Int
+        static func == (lhs: Plain, rhs: Plain) -> Bool { lhs.number == rhs.number }
+    }
+
+    private struct Holding<Content> { var content: Content; var number = 1 }
+
+    private protocol First: AnyObject {}
+    private protocol Second {}
+    private protocol Third {}
+    private final class All: First, Second, Third, Equatable {
+        static func == (lhs: All, rhs: All) -> Bool { true }
+    }
+
+    private final class Named: NSObject {
+        let name: String
+        init(_ name: String) { self.name = name }
+        override func isEqual(_ object: Any?) -> Bool { (object as? Named)?.name == name }
+    }
+
+    /// Whether they are the same in each of the four modes, from the one that goes by bytes to the one that always uses `==`.
+    private func modes<T>(_ lhs: T, _ rhs: T) -> [Bool] {
+        (0...3).map { compareValues(lhs, rhs, options: [.init(rawValue: $0), .fetchLayoutsSynchronously]) }
+    }
+
+    @Test func theModeSaysWhichEqualityCounts() {
+        #expect(modes(Holding(content: text(1)), Holding(content: text(1))) == [false, false, true, true])
+        #expect(modes(Holding(content: text(1)), Holding(content: text(2))) == [false, false, false, false])
+        #expect(modes(Holding(content: Tagged(number: 1, tag: "a")), Holding(content: Tagged(number: 1, tag: "b")))
+            == [false, false, true, true])
+        // The `==` of plain values only counts in the last mode, also inside of others.
+        #expect(modes(Plain(number: 1, tag: 1), Plain(number: 1, tag: 2)) == [false, false, false, true])
+        #expect(modes(Holding(content: Plain(number: 1, tag: 1)), Holding(content: Plain(number: 1, tag: 2)))
+            == [false, false, false, true])
+        #expect(modes((text(1), Plain(number: 1, tag: 1)), (text(1), Plain(number: 1, tag: 2)))
+            == [false, false, false, true])
+        #expect(modes(Holding(content: 0.0), Holding(content: -0.0)) == [false, false, false, true])
+        // One that is not equal to itself.
+        #expect(modes(Holding(content: Double.nan), Holding(content: Double.nan)) == [true, true, true, false])
+        #expect(modes(Holding(content: Double.nan as Any), Holding(content: Double.nan)) == [true, true, true, false])
+        // What an existential has is only looked for from the second mode on.
+        #expect(modes(Holding(content: (1, 2, 3, 4) as Any), Holding(content: (1, 2, 3, 4) as Any))
+            == [false, true, true, true])
+    }
+
+    @Test func theBytesBetweenPropertiesDoNotCount() {
+        struct Gap { var small: UInt8; var number: Int }
+        struct TextGap { var small: UInt8; var title: String }
+        func areSame<T>(_ value: T) -> [Bool] {
+            let values = UnsafeMutablePointer<T>.allocate(capacity: 2)
+            defer { values.deinitialize(count: 2); values.deallocate() }
+            for (index, byte) in [UInt8(0x11), 0xFF].enumerated() {
+                (values + index).initialize(to: value)
+                for offset in 1..<8 {
+                    (UnsafeMutableRawPointer(values + index) + offset).storeBytes(of: byte, as: UInt8.self)
+                }
+            }
+            return [.bitwise, .indirect, .equatableUnlessPOD, .equatableAlways].map {
+                ContentEquality.areEqual(T.self, values, values + 1, mode: $0)
+            }
+        }
+        #expect(areSame(Gap(small: 1, number: 2)) == [true, true, true, true])
+        #expect(areSame(TextGap(small: 1, title: text(1))) == [true, true, true, true])
+        #expect(!areEqual(Gap(small: 1, number: 2), Gap(small: 1, number: 3)))
+        #expect(!areEqual(Gap(small: 1, number: 2), Gap(small: 2, number: 2)))
+    }
+
+    @Test func anExistentialOfAClassHasAnObjectAndNoType() {
+        // As big as one with a place for a value and its type.
+        typealias Every = any First & Second & Third
+        #expect(MemoryLayout<Every>.size == MemoryLayout<Any>.size)
+        let all: Every = All()
+        #expect(modes(all, all) == [true, true, true, true])
+        #expect(modes(all, All()) == [false, false, true, true])
+        #expect(modes(Holding(content: all), Holding(content: all)) == [true, true, true, true])
+        struct Failure: Error { var title: String }
+        let error: any Error = Failure(title: text(1))
+        #expect(modes(error, error) == [true, true, true, true])
+        #expect(haveSameContent(error, Failure(title: text(1))))
+        #expect(!haveSameContent(error, Failure(title: text(2))))
+    }
+
+    @Test func objectsOfObjectiveCAreThemselves() {
+        let named = Named("a")
+        #expect(modes(named, named) == [true, true, true, true])
+        #expect(modes(named, Named("a")) == [false, false, false, false])
+        #expect(modes(Holding(content: named), Holding(content: Named("a"))) == [false, false, false, false])
+    }
+
+    /// Its storage is an object that takes any other for equal.
+    @Test func aContiguousArrayOfValuesWithoutEqualityIsOnlyItself() {
+        let labels = ContiguousArray([label(1)])
+        #expect(modes(labels, labels) == [true, true, true, true])
+        #expect(modes(labels, ContiguousArray([label(2)])) == [false, false, false, false])
+        #expect(!haveSameContent(Holding(content: labels), Holding(content: ContiguousArray([label(2)]))))
+        let graph = Graph()
+        let input = Subgraph(graph: graph).apply { Attribute(value: labels) }
+        #expect(!input.setValue(labels))
+        #expect(input.setValue(ContiguousArray([label(2)])))
+        #expect(input.value[0].title == text(2))
+    }
+
+    /// As the native `AGCompareValues`; a graph also finds the content of an array.
+    @Test func anArrayWithoutEqualityIsOnlyItselfForCompareValues() {
+        let labels = [label(1)]
+        #expect(modes(labels, labels) == [true, true, true, true])
+        #expect(modes(labels, [label(1)]) == [false, false, false, false])
+        #expect(haveSameContent(labels, [label(1)]))
+        #expect(modes([text(1)], [text(1)]) == [false, false, true, true])
+    }
+
+    @Test func onlyTheFirstValuesOfATypeInAProgramGoByTheirBytes() {
+        struct New { var title: String }
+        struct Other { var title: Any }
+        func changes<T>(_ make: () -> T) -> [Bool] {
+            let graph = Graph()
+            defer { withExtendedLifetime(graph) {} }
+            let input = Subgraph(graph: graph).apply { Attribute(value: make()) }
+            return (0..<3).map { _ in input.setValue(make()) }
+        }
+        #expect(changes { New(title: text(1)) } == [true, false, false])
+        #expect(changes { New(title: text(1)) } == [false, false, false])
+        // Each mode has its own, and what an existential has is another type.
+        #expect(!compareValues(New(title: text(1)), New(title: text(1)), options: .init(mode: .equatableUnlessPOD)))
+        #expect(compareValues(New(title: text(1)), New(title: text(1)), options: .init(mode: .equatableUnlessPOD)))
+        struct Inner { var title: String }
+        #expect(changes { Other(title: Inner(title: text(1))) } == [true, true, false])
+        #expect(changes { Other(title: Inner(title: text(1))) } == [false, false, false])
+    }
+
+    @Test func anInputUsesThePlainEqualityAndARuleDoesNot() {
+        final class Runs { var count = 0 }
+        let runs = Runs()
+        let graph = Graph()
+        let (input, reader) = Subgraph(graph: graph).apply {
+            let input = Attribute(value: 1)
+            let plain = graph.makeRule { Holding(content: Plain(number: 1, tag: input.value)) }
+            return (input, graph.makeRule { () -> Int in runs.count += 1; return plain.value.content.tag })
+        }
+        #expect(reader.value == 1)
+        input.value = 2
+        #expect(reader.value == 2 && runs.count == 2)
+
+        let held = Subgraph(graph: graph).apply { Attribute(value: Holding(content: Plain(number: 1, tag: 1))) }
+        _ = held.setValue(Holding(content: Plain(number: 2, tag: 1)))
+        #expect(!held.setValue(Holding(content: Plain(number: 2, tag: 2))))
+        #expect(held.value.content.tag == 1)
+    }
+
     @Test func aRuleThatGivesTheSameDoesNotMakeItsReadersRun() {
         final class Runs { var count = 0 }
         let graph = Graph()
         let runs = Runs()
         let model = Model()
+        // The first ones of a type that a graph compares go by their bytes.
+        func row() -> Row<Label> { Row(label: label(0), content: label(0), action: action(model, label(0))) }
+        #expect(haveSameContent(row(), row()))
         let (number, reader) = Subgraph(graph: graph).apply {
             let number = Attribute(value: 1)
             let row = graph.makeRule { () -> Row<Label> in

@@ -213,6 +213,7 @@ changed when the files were split.
 | `RuleContext.swift` | `RuleContext`, `AnyRuleContext`, change state of inputs |
 | `IndirectAndOffset.swift` | `IndirectAttribute`, `WeakAttribute`, `PointerOffset` |
 | `TypeBridge.swift` | Type registry and value policies |
+| `ContentEquality.swift` | Whether two values are as good as each other, by what their type is made of and the comparison mode. The first values of a type in a program go by their bytes, as in native while it describes the type; `ATG_ASYNC_LAYOUTS=0` in the environment avoids it, as `AG_ASYNC_LAYOUTS=0` does there |
 
 Attribute, weak attribute, indirect and subgraph handles do not keep their `Graph` alive: keep a strong reference to the `Graph` (or to a `Graph(shared:)` view) for as long as its handles are used. A handle created in a released `Graph(shared:)` view resolves to another live graph that shares its storage; releasing a view also invalidates the subgraphs created in its context. Once every graph sharing the storage is released, a `WeakAttribute` returns `nil` and any other handle stops the program if used. A `GraphContext` keeps the underlying C graph alive, not the `Graph` object.
 
