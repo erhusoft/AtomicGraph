@@ -46,7 +46,8 @@ public struct Subgraph: Hashable {
         self.id = out
     }
 
-    /// Whether this subgraph has not been invalidated.
+    /// Whether nobody has asked to invalidate this subgraph. The teardown may come later, when the update or the deferral
+    /// under way ends.
     public var isValid: Bool {
         var valid = false
         if atg_subgraph_is_valid(graph.handle, id, &valid) != ATG_OK { return false }

@@ -32,7 +32,7 @@ atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgr
 
 atg_status_t atg_subgraph_is_valid(const atg_graph_t* graph, atg_subgraph_id_t subgraph, bool* out_valid) {
     if (!graph || !out_valid) return setError(ATG_ERR_INVALID_ARG, "null argument");
-    *out_valid = (subgraph != ATG_SUBGRAPH_NIL) && graph->graph.isLive(toId(subgraph));
+    *out_valid = (subgraph != ATG_SUBGRAPH_NIL) && graph->graph.isValid(toId(subgraph));
     return ATG_OK;
 }
 

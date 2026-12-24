@@ -253,7 +253,8 @@ atg_status_t atg_subgraph_create(atg_graph_t* graph, atg_subgraph_id_t parent, a
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_invalidate(atg_graph_t* graph, atg_subgraph_id_t subgraph);
-/// Checks whether a subgraph is still valid.
+/// Checks whether a subgraph is still valid. It stops being so as soon as its invalidation is requested, even when an
+/// update or a deferral makes the teardown wait; its descendants remain valid until then.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter out_valid: Receives whether the handle is valid.
