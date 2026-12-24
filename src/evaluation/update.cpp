@@ -234,8 +234,9 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         const auto countRead = [&](const Node& read) {
             if (as != Push::input && read.mainThreadDirty && read.kind == NodeKind::direct) ++mainThreadUpdateCount_;
         };
-        // To read a rule is an update, and the inputs that it brings up to date before it runs are part of it.
-        if (const auto& pushed = node(id); as != Push::input && pushed.kind == NodeKind::direct && pushed.evaluate)
+        // To read a rule is an update, and the inputs that it brings up to date before it runs are part of it. Its function
+        // is looked at first, also for an input: it is needed soon, and in a long chain it is not in the cache.
+        if (const auto& pushed = node(id); pushed.evaluate && pushed.kind == NodeKind::direct && as != Push::input)
             ++updateCount_;
         bool again = false;
         if (times) {
