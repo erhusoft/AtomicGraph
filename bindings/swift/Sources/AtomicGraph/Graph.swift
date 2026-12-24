@@ -198,8 +198,7 @@ extension Graph {
     /// is.
     public static func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool)? {
         ActiveEvalContext.current.map { active in
-            active.reads &+= 1
-            return readChanged(dep, in: active.graph, context: active.cCtx)
+            active.graph.changedInputValue(of: dep, for: AnyAttribute(rawValue: active.selfId))
         }
     }
 
@@ -239,14 +238,29 @@ extension Graph {
         }
     }
 
-    /// Reads the current value of `attribute` on behalf of `reader`.
+    /// Reads the current value of `attribute` on behalf of `reader`, which depends on it from then on.
+    ///
+    /// It is for what `reader` hands out to be used later, when it is not its rule that runs: if `attribute` changes,
+    /// `reader` gets out of date. The rule that is running, if any, does not depend on `attribute`. If the rule of `reader`
+    /// does not read `attribute` itself, it depends on it until it has run once more.
     /// - Parameters:
     ///   - attribute: The attribute to read.
-    ///   - reader: The requesting attribute.
+    ///   - reader: The attribute that depends on it, which cannot be an indirect nor an offset.
     /// - Returns: The current value of `attribute`.
     public func inputValue<Value>(of attribute: Attribute<Value>, for reader: AnyAttribute) -> Value {
-        _ = reader
-        return attribute.value
+        changedInputValue(of: attribute, for: reader).value
+    }
+
+    /// Reads `attribute` on behalf of `reader`, and says whether it has changed since the rule of `reader` last ran.
+    func changedInputValue<Value>(of attribute: Attribute<Value>, for reader: AnyAttribute) -> (value: Value, changed: Bool) {
+        Self.noteRead()
+        let type = typeID(for: Value.self)
+        var changed = false
+        return withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
+            let value = buffer.baseAddress!
+            atgCheck(atg_attr_get_input_value(handle, reader.rawValue, attribute.id, type, value, &changed))
+            return (value.move(), changed)
+        }
     }
 
     /// Creates a derived map attribute transforming `source` with `transform`.

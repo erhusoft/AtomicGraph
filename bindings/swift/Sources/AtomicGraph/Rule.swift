@@ -121,7 +121,8 @@ final class ActiveEvalContext {
 public protocol Rule {
     /// The value type produced by this rule.
     associatedtype Value
-    /// What to go on with if the rule needs itself before it has a value. By default there is nothing, and it runs again.
+    /// What to go on with if the rule needs itself before it has a value, or if the update is cancelled before its first
+    /// run. By default there is nothing, and the rule runs.
     static var initialValue: Value? { get }
     /// Computes the rule output; attribute reads inside it register dependencies.
     var value: Value { get }
@@ -135,7 +136,8 @@ extension Rule {
 public protocol StatefulRule {
     /// The value type produced by this rule.
     associatedtype Value
-    /// What to go on with if the rule needs itself before it has a value. By default there is nothing, and it runs again.
+    /// What to go on with if the rule needs itself before it has a value, or if the update is cancelled before its first
+    /// run. By default there is nothing, and the rule runs.
     static var initialValue: Value? { get }
     /// Updates the stateful rule output during graph evaluation.
     mutating func updateValue()

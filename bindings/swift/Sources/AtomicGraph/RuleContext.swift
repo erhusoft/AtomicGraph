@@ -20,14 +20,12 @@ public struct RuleContext<Value> {
         self.cCtx = cCtx
     }
 
-    /// Reads a dependency and reports whether it changed since this rule last ran.
+    /// Reads a dependency and reports whether it changed since this rule last ran. The attribute depends on it even if
+    /// its rule has ended, as in ``Graph/inputValue(of:for:)``.
     /// - Parameter dep: The dependency attribute to read.
-    /// - Returns: The dependency value and the change indicator, which is `true` outside evaluation.
+    /// - Returns: The dependency value and the change indicator.
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
-        if let cCtx {
-            return readChanged(dep, in: graph, context: cCtx)
-        }
-        return (dep.value, true)
+        graph.changedInputValue(of: dep, for: attribute.identifier)
     }
 
     /// Reads a dependency through the rule context.
@@ -86,16 +84,12 @@ public struct AnyRuleContext {
         self.attribute = attribute.identifier
     }
 
-    /// Reads a dependency and reports whether it changed since this attribute last ran.
+    /// Reads a dependency and reports whether it changed since this attribute last ran. The attribute depends on it even
+    /// if it is not the one being evaluated, as in ``Graph/inputValue(of:for:)``.
     /// - Parameter dep: The dependency attribute to read.
-    /// - Returns: The dependency value and the change indicator, which is `true` when this attribute is not the one
-    ///   being evaluated.
+    /// - Returns: The dependency value and the change indicator.
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
-        if let active = ActiveEvalContext.current, active.selfId == attribute.rawValue {
-            active.reads &+= 1
-            return readChanged(dep, in: active.graph, context: active.cCtx)
-        }
-        return (dep.value, true)
+        graph.changedInputValue(of: dep, for: attribute)
     }
 }
 
@@ -114,13 +108,4 @@ extension RuleContext {
         }
         return changed
     }
-}
-
-func readChanged<T>(_ dep: Attribute<T>, in graph: Graph, context: OpaquePointer) -> (value: T, changed: Bool) {
-    let tid = graph.typeID(for: T.self)
-    let buf = UnsafeMutablePointer<T>.allocate(capacity: 1)
-    defer { buf.deallocate() }
-    var changed = false
-    atgCheck(atg_eval_read_changed(context, dep.id, tid, buf, &changed))
-    return (buf.move(), changed)
 }
