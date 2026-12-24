@@ -10,7 +10,7 @@ import Foundation
 public struct Subgraph: Hashable {
     /// The graph that owns this subgraph. The handle does not keep it alive.
     public var graph: Graph { link.graph }
-    private let link: GraphLink
+    let link: GraphLink
     /// The subgraph identifier within `graph`.
     public let id: atg_subgraph_id_t
 
@@ -89,18 +89,17 @@ public struct Subgraph: Hashable {
         return try body()
     }
 
-    /// Compares subgraphs by graph identity and subgraph identifier.
+    /// Compares subgraphs, which are the same through any of the graphs that share their storage.
     /// - Parameter lhs: The first subgraph.
     /// - Parameter rhs: The second subgraph.
     /// - Returns: Whether both handles identify the same subgraph.
     public static func == (lhs: Subgraph, rhs: Subgraph) -> Bool {
-        lhs.link.identity == rhs.link.identity && lhs.id == rhs.id
+        lhs.id == rhs.id && lhs.link.sharesStorage(with: rhs.link)
     }
 
-    /// Hashes the graph identity and subgraph identifier.
+    /// Hashes the subgraph identifier, which has that of the storage.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(link.identity)
         hasher.combine(id)
     }
 }

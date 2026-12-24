@@ -21,9 +21,9 @@ public struct AnyAttribute: Hashable, Sendable {
 
 /// Typed handle to a reactive attribute in a `Graph`.
 public struct Attribute<Value>: Hashable {
-    /// The graph that owns this attribute. The handle does not keep it alive.
+    /// The graph that owns this attribute, which is that of its subgraph. The handle does not keep it alive.
     public var graph: Graph { link.graph }
-    private let link: GraphLink
+    let link: GraphLink
     /// The attribute identifier within `graph`.
     public let id: atg_attr_id_t
 
@@ -33,7 +33,11 @@ public struct Attribute<Value>: Hashable {
     public var erased: AnyAttribute { identifier }
 
     init(graph: Graph, id: atg_attr_id_t) {
-        self.link = GraphLink(graph)
+        self.init(link: GraphLink(graph), id: id)
+    }
+
+    init(link: GraphLink, id: atg_attr_id_t) {
+        self.link = link
         self.id = id
     }
 
@@ -49,7 +53,7 @@ public struct Attribute<Value>: Hashable {
         withUnsafePointer(to: value) { ptr in
             atgCheck(atg_attr_create_input(sg.graph.handle, sg.id, tid, policy.cMode, ptr, &out))
         }
-        self.link = GraphLink(sg.graph)
+        self.link = sg.link
         self.id = out
     }
 
@@ -79,23 +83,25 @@ public struct Attribute<Value>: Hashable {
         nonmutating set { value = newValue }
     }
 
-    /// Returns the current subgraph, or the graph root when no subgraph is current.
+    /// The subgraph that the attribute was made in, whatever the current one is. If it is gone the program stops.
     public var subgraph: Subgraph {
-        Subgraph.current ?? graph.rootSubgraph
+        guard let owner = graph.ownerSubgraph(of: id) else {
+            preconditionFailure("AtomicGraph: the subgraph of the attribute is gone")
+        }
+        return owner
     }
 
-    /// Compares two handles by graph identity and attribute identifier.
+    /// Compares two handles, which are the same through any of the graphs that share their storage.
     /// - Parameter lhs: The first attribute handle.
     /// - Parameter rhs: The second attribute handle.
-    /// - Returns: Whether both handles identify the same attribute in the same graph.
+    /// - Returns: Whether both handles identify the same attribute.
     public static func == (lhs: Attribute<Value>, rhs: Attribute<Value>) -> Bool {
-        lhs.link.identity == rhs.link.identity && lhs.id == rhs.id
+        lhs.id == rhs.id && lhs.link.sharesStorage(with: rhs.link)
     }
 
-    /// Hashes the graph identity and attribute identifier.
+    /// Hashes the attribute identifier, which has that of the storage.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(link.identity)
         hasher.combine(id)
     }
 

@@ -42,6 +42,10 @@ final class GraphStore {
     let types = TypeRegistry()
     private let tag: UInt16
     private let lock = NSLock()
+    /// What tells this storage from any other, also once it is gone.
+    let identity = Identity()
+    /// The context that the storage has from the start, which is that of the first graph.
+    let contextID: UInt64
     /// Live `Graph` objects backed by this store, primary first; never retained.
     private var graphs: [WeakGraph] = []
 
@@ -51,7 +55,10 @@ final class GraphStore {
         let h = ptr!
         var rootId: atg_subgraph_id_t = 0
         atgCheck(atg_graph_root_subgraph(h, &rootId))
+        var context: UInt64 = 0
+        atgCheck(atg_graph_get_counter(h, ATG_COUNTER_CONTEXT_ID, &context))
         handle = h
+        contextID = context
         tag = UInt16(truncatingIfNeeded: rootId >> 32)
         GraphRegistry.register(tag: tag, handle: h)
     }
@@ -66,6 +73,18 @@ final class GraphStore {
         graphs.removeAll { $0.object == nil }
         graphs.append(WeakGraph(graph))
         lock.unlock()
+    }
+
+    final class Identity {}
+
+    /// The live `Graph` that has a context, if any.
+    func graph(ofContext id: UInt64) -> Graph? {
+        lock.lock()
+        defer { lock.unlock() }
+        for entry in graphs {
+            if let graph = entry.object, graph.contextID == id { return graph }
+        }
+        return nil
     }
 
     /// Any live `Graph` backed by this store, preferring the earliest registered one.
@@ -84,10 +103,10 @@ private struct WeakGraph {
     init(_ graph: Graph) { object = graph }
 }
 
-/// Non-owning link from a handle to the graph it was created in.
+/// Non-owning link from a handle to the graph of its subgraph.
 ///
 /// When that graph is a released `Graph(shared:)` view, the link resolves to another live graph that shares its
-/// storage. Handles compare and hash by the original graph's identity, which stays valid after it is released.
+/// storage. Two handles are the same if they have the same identifier in the same storage, however they were come by.
 ///
 /// Handles are copied all the time, and copying a weak reference is slow: all those of a graph share an object that
 /// has them.
@@ -95,6 +114,13 @@ struct GraphLink {
     final class Target {
         fileprivate(set) weak var object: Graph?
         fileprivate weak var store: GraphStore?
+        /// It is kept, so that no other storage takes its place.
+        fileprivate let storage: GraphStore.Identity
+
+        init(_ store: GraphStore) {
+            self.store = store
+            storage = store.identity
+        }
     }
 
     private let target: Target
@@ -103,7 +129,9 @@ struct GraphLink {
         target = graph.linkTarget
     }
 
-    var identity: ObjectIdentifier { ObjectIdentifier(target) }
+    func sharesStorage(with other: GraphLink) -> Bool {
+        target === other.target || target.storage === other.target.storage
+    }
 
     /// The linked graph or another live graph sharing its storage, or `nil` once all of them were released.
     var graphIfAlive: Graph? { target.object ?? target.store?.anyLiveGraph }
@@ -125,7 +153,9 @@ public final class Graph {
     let store: GraphStore
     private let sharedParent: Graph?
     /// What the handles to this graph point at.
-    let linkTarget = GraphLink.Target()
+    let linkTarget: GraphLink.Target
+    /// The context of what is made through this graph, once there is one.
+    private(set) var contextID: UInt64?
     /// Contexts of rules that ended, for the next ones.
     var spareContexts: [ActiveEvalContext] = []
 
@@ -137,8 +167,9 @@ public final class Graph {
     public init() {
         self.store = GraphStore()
         self.sharedParent = nil
+        linkTarget = GraphLink.Target(store)
+        contextID = store.contextID
         linkTarget.object = self
-        linkTarget.store = store
         store.register(self)
     }
 
@@ -147,8 +178,8 @@ public final class Graph {
     public init(shared: Graph) {
         self.sharedParent = shared
         self.store = shared.store
+        linkTarget = GraphLink.Target(store)
         linkTarget.object = self
-        linkTarget.store = store
         store.register(self)
     }
 
@@ -164,7 +195,12 @@ public final class Graph {
     }
 
     /// Returns the `GraphContext` associated with this graph.
-    public private(set) lazy var currentContext = isSharedView ? GraphContext(graph: self) : GraphContext(ownOf: self)
+    public private(set) lazy var currentContext: GraphContext = {
+        guard isSharedView else { return GraphContext(ownOf: self) }
+        let context = GraphContext(graph: self)
+        contextID = context.id
+        return context
+    }()
 
     /// Invalidates the graph and all of its attributes and subgraphs. Those of the graphs that share its storage stay.
     public func invalidate() {
@@ -173,6 +209,15 @@ public final class Graph {
 
     func typeID<T>(for type: T.Type) -> atg_type_id_t {
         types.typeID(for: type, in: handle)
+    }
+
+    /// The subgraph of an attribute of this storage, through the graph that it was made in, or `nil` if it is gone.
+    func ownerSubgraph(of attribute: atg_attr_id_t) -> Subgraph? {
+        var id: atg_subgraph_id_t = 0
+        var context: UInt64 = 0
+        guard attribute != 0, atg_attr_get_owner_subgraph(handle, attribute, &id) == ATG_OK,
+              atg_subgraph_get_context_id(handle, id, &context) == ATG_OK else { return nil }
+        return Subgraph(graph: context == contextID ? self : store.graph(ofContext: context) ?? self, id: id)
     }
 }
 

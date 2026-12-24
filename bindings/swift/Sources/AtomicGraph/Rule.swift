@@ -473,7 +473,8 @@ extension Graph {
     /// - Returns: An attribute representing the rule output.
     public func makeRule<R: Rule>(_ rule: R,
                                   policy: ValuePolicy = .viewValue) -> Attribute<R.Value> {
-        makeAttribute(PlainRuleRecord(rule, in: self), in: Subgraph.current ?? rootSubgraph, policy: policy)
+        let subgraph = Subgraph.current ?? rootSubgraph
+        return makeAttribute(PlainRuleRecord(rule, in: subgraph.graph), in: subgraph, policy: policy)
     }
 
     fileprivate func makeAttribute<Value>(_ record: RuleRecord, in subgraph: Subgraph,
@@ -499,7 +500,7 @@ extension Graph {
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, subgraph.id, &desc, &id))
-        return Attribute(graph: self, id: id)
+        return Attribute(link: subgraph.link, id: id)
     }
 
     /// Creates a rule that can yield while waiting for dependencies.
@@ -519,7 +520,7 @@ extension Graph {
                     ActiveEvalContext.with(graph: graph, cCtx: cCtx) { record.resume(cCtx, in: graph) }
                 } ?? .finished
             },
-            rule_ctx: Unmanaged.passRetained(ResumableRuleRecord(rule, in: self) as RuleRecord).toOpaque(),
+            rule_ctx: Unmanaged.passRetained(ResumableRuleRecord(rule, in: sg.graph) as RuleRecord).toOpaque(),
             destroy_ctx: { RuleRecord.release($0) },
             initial_value: nil,
             initial_in_cycle: nil,
@@ -527,7 +528,7 @@ extension Graph {
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &id))
-        return Attribute(graph: self, id: id)
+        return Attribute(link: sg.link, id: id)
     }
 }
 

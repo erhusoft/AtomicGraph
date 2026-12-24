@@ -47,7 +47,7 @@ public struct IndirectAttribute<Value>: Hashable {
     /// Returns this indirect attribute as a type-erased handle.
     public var identifier: AnyAttribute { AnyAttribute(rawValue: id) }
     /// Returns a typed handle that reads through the current indirect source.
-    public var projectedValue: Attribute<Value> { Attribute(graph: graph, id: id) }
+    public var projectedValue: Attribute<Value> { Attribute(link: link, id: id) }
 
     /// Creates an indirect attribute that initially forwards to a source.
     /// - Parameter source: The initial source attribute. The new node belongs to the current subgraph or graph root.
@@ -55,19 +55,20 @@ public struct IndirectAttribute<Value>: Hashable {
         let sg = Subgraph.current ?? source.graph.rootSubgraph
         var out: atg_attr_id_t = 0
         atgCheck(atg_attr_create_indirect(sg.graph.handle, sg.id, source.id, MemoryLayout<Value>.size, &out))
-        self.link = GraphLink(sg.graph)
+        self.link = sg.link
         self.id = out
     }
 
     /// Gets or redirects the source attribute; a new source changes future reads and dependencies.
     ///
     /// If the source goes, the attribute follows its first one again, or nothing if that one is gone too. Given a part of a
-    /// value, it follows that part also once the attribute of the part is gone.
+    /// value, it follows that part also once the attribute of the part is gone, and its source is the attribute with the
+    /// whole value: of the type of the part it has only the name, and to read it stops the program.
     public var source: Attribute<Value> {
         get {
             var src: atg_attr_id_t = 0
             atgCheck(atg_indirect_get_source(graph.handle, id, &src))
-            return Attribute(graph: graph, id: src)
+            return Attribute(link: graph.ownerSubgraph(of: src)?.link ?? link, id: src)
         }
         nonmutating set {
             atgCheck(atg_indirect_set_source(graph.handle, id, newValue.id))
@@ -91,18 +92,17 @@ public struct IndirectAttribute<Value>: Hashable {
         }
     }
 
-    /// Compares indirect handles by graph identity and identifier.
+    /// Compares indirect handles, which are the same through any of the graphs that share their storage.
     /// - Parameter lhs: The first indirect handle.
     /// - Parameter rhs: The second indirect handle.
     /// - Returns: Whether both handles identify the same indirect attribute.
     public static func == (lhs: IndirectAttribute<Value>, rhs: IndirectAttribute<Value>) -> Bool {
-        lhs.link.identity == rhs.link.identity && lhs.id == rhs.id
+        lhs.id == rhs.id && lhs.link.sharesStorage(with: rhs.link)
     }
 
-    /// Hashes the graph identity and handle identifier.
+    /// Hashes the handle identifier, which has that of the storage.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(link.identity)
         hasher.combine(id)
     }
 }
@@ -120,7 +120,7 @@ public struct WeakAttribute<Value>: Hashable {
     public init(_ attribute: Attribute<Value>) {
         var out: atg_weak_attr_id_t = 0
         atgCheck(atg_weak_create(attribute.graph.handle, attribute.id, &out))
-        self.link = GraphLink(attribute.graph)
+        self.link = attribute.link
         self.weakId = out
     }
 
@@ -155,18 +155,17 @@ public struct WeakAttribute<Value>: Hashable {
         return resolved != 0 ? Attribute(graph: graph, id: resolved) : nil
     }
 
-    /// Compares weak handles by graph identity and weak identifier.
+    /// Compares weak handles, which are the same through any of the graphs that share their storage.
     /// - Parameter lhs: The first weak handle.
     /// - Parameter rhs: The second weak handle.
     /// - Returns: Whether both handles identify the same weak reference.
     public static func == (lhs: WeakAttribute<Value>, rhs: WeakAttribute<Value>) -> Bool {
-        lhs.link.identity == rhs.link.identity && lhs.weakId == rhs.weakId
+        lhs.weakId == rhs.weakId && lhs.link.sharesStorage(with: rhs.link)
     }
 
-    /// Hashes the graph identity and handle identifier.
+    /// Hashes the handle identifier, which has that of the storage.
     /// - Parameter hasher: The hasher to update.
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(link.identity)
         hasher.combine(weakId)
     }
 }
@@ -179,7 +178,7 @@ extension Attribute {
         let sg = Subgraph.current ?? graph.rootSubgraph
         var out: atg_attr_id_t = 0
         atgCheck(atg_attr_create_indirect(graph.handle, sg.id, id, size, &out))
-        return Attribute(graph: graph, id: out)
+        return Attribute(link: sg.link, id: out)
     }
 
     /// Creates a field projection at a raw byte offset without checking the source layout.
@@ -199,13 +198,14 @@ extension Attribute {
         var out: atg_attr_id_t = 0
         let mode = policy?.cMode ?? ATG_COMPARE_AS_WHOLE
         atgCheck(atg_attr_create_offset(graph.handle, sg.id, id, memberTid, byteOffset, mode, &out))
-        return Attribute<Member>(graph: graph, id: out)
+        // All of an offset or of an indirect attribute is that attribute, which has its own subgraph.
+        return Attribute<Member>(link: out == id ? link : sg.link, id: out)
     }
 
     /// Reinterprets this handle with another static value type without runtime validation.
     /// - Parameter to: The requested value type.
     /// - Returns: The same graph node as a differently typed handle.
     public func unsafeCast<T>(to _: T.Type) -> Attribute<T> {
-        Attribute<T>(graph: graph, id: id)
+        Attribute<T>(link: link, id: id)
     }
 }

@@ -38,6 +38,12 @@ public final class GraphContext {
         atg_context_destroy(cCtx)
     }
 
+    var id: UInt64 {
+        var id: UInt64 = 0
+        atgCheck(atg_context_get_counter(cCtx, ATG_COUNTER_CONTEXT_ID, &id))
+        return id
+    }
+
     /// Marks this context as needing a graph update.
     public func setNeedsUpdate() {
         atgCheck(atg_context_set_needs_update(cCtx))
