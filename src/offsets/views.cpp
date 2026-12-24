@@ -157,15 +157,15 @@ void Graph::redirect(Id id, Id source, std::shared_ptr<const Part> part) {
     }
     propagate(id);
 }
-void Graph::fallBack(Id id) {
+void Graph::fallBack(Id id, bool quiet) {
     auto& n = node(id);
     const auto& projection = *n.projection;
     const auto first = projection.initialSource;
     // With no one to tell of a loop, it is left without a source.
     const bool remains = first != n.source && contains(first) && isValid(node(first).owner) && !follows(first, id);
     const auto source = remains ? first : Id{};
-    if (!traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
-    if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(id, source);
+    if (!quiet && !traces_.empty()) emitTrace(TraceEventKind::setSource, id, source);
+    if (!quiet && traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(id, source);
     moveView(id, source, remains ? projection.initialPart : nullptr);
     // What is seen through it is read again too, and is no news either.
     std::vector<Id> views{id};

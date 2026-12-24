@@ -23,7 +23,7 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
                 auto& first = node(a); auto& second = node(b);
                 if (first.reservation.local != second.reservation.local)
                     return first.reservation.local > second.reservation.local;
-                return first.flagSequence > second.flagSequence;
+                return first.listSequence > second.listSequence;
             });
             for (auto id : matching) if (contains(id) && (node(id).flags & flags)) body(id);
             for (auto [child, tag] : sg.children) { (void)tag; stack.push_back(child); }

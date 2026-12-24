@@ -143,7 +143,8 @@ struct NodeExtras {
 struct Node {
     Id id, owner, source;
     std::uint64_t version = 0;
-    std::uint64_t flagSequence = 0;
+    /// When it was made, or last got or lost all its flags, which is what the others of its page go by.
+    std::uint64_t listSequence = 0;
     std::type_index type{typeid(void)};
     NodeKind kind = NodeKind::direct;
     std::uint8_t flags = 0;

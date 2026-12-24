@@ -5,22 +5,16 @@
 
 #include "subgraphs/graph.h"
 #include <algorithm>
-#include <unordered_map>
 #include <unordered_set>
 namespace atg {
-std::vector<Id> Graph::membersInDisconnectOrder(Id owner) const {
+std::vector<Id> Graph::membersInRemovalOrder(Id owner) const {
     const auto& members = subgraph(owner).members;
     if (members.size() < 2) return members;
     struct Member {
         Id id;
         Id base;
-        std::size_t baseIndex;
         bool sourceInAnotherFallingSubgraph;
     };
-    std::unordered_map<std::uint64_t, std::size_t> memberIndices;
-    memberIndices.reserve(members.size());
-    for (std::size_t i = 0; i < members.size(); ++i) memberIndices.emplace(members[i].raw(), i);
-
     std::vector<Member> ordered;
     ordered.reserve(members.size());
     for (auto member : members) {
@@ -34,7 +28,7 @@ std::vector<Id> Graph::membersInDisconnectOrder(Id owner) const {
         const auto& attribute = node(base);
         const bool sourceInAnotherFallingSubgraph = attribute.kind == NodeKind::offset
             && contains(attribute.source) && subgraph(node(attribute.source).owner).falling;
-        ordered.push_back({member, base, memberIndices.at(base.raw()), sourceInAnotherFallingSubgraph});
+        ordered.push_back({member, base, sourceInAnotherFallingSubgraph});
     }
 
     // Visit newer pages first and flagged attributes before the other members of that page.
@@ -49,8 +43,7 @@ std::vector<Id> Graph::membersInDisconnectOrder(Id owner) const {
             return left.reservation.local > right.reservation.local;
         if ((left.flags != 0) != (right.flags != 0)) return left.flags != 0;
         if (a.base == b.base) return a.id == a.base && b.id != b.base;
-        if (left.flags && left.flagSequence != right.flagSequence) return left.flagSequence > right.flagSequence;
-        return a.baseIndex > b.baseIndex;
+        return left.listSequence > right.listSequence;
     });
     std::vector<Id> result;
     result.reserve(ordered.size());
@@ -72,8 +65,39 @@ ObserverId Graph::onInvalidate(Id id, std::function<void()> callback) {
 }
 void Graph::removeObserver(Id id, ObserverId observerId) {
     if (!isLive(id)) return;
-    auto& obs = subgraph(id).observers;
-    std::erase_if(obs, [&](const auto& entry) { return entry.first == observerId; });
+    auto& observers = subgraph(id).observers;
+    auto found = std::find_if(observers.begin(), observers.end(), [&](const auto& entry) { return entry.first == observerId; });
+    if (found == observers.end()) return;
+    // The last one takes its place. What goes may come back here, so it goes last.
+    auto gone = std::exchange(*found, std::move(observers.back()));
+    observers.pop_back();
+}
+void Graph::tellObservers(Id id) {
+    auto observers = std::move(subgraph(id).observers);
+    for (auto& entry : observers) std::exchange(entry.second, {})();
+}
+void Graph::traceEnd(Id id) {
+    if (std::exchange(subgraph(id).invalidationTraced, true)) return;
+    if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
+    if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
+}
+void Graph::unlinkSubgraph(Id id) {
+    auto& sg = subgraph(id);
+    for (auto parent : std::exchange(sg.parents, {})) {
+        if (isLive(parent)) std::erase_if(subgraph(parent).children, [&](const auto& c) { return c.first == id; });
+    }
+    for (auto [child, tag] : std::exchange(sg.children, {})) {
+        (void)tag;
+        if (isLive(child)) std::erase(subgraph(child).parents, id);
+    }
+}
+void Graph::freeSubgraph(Id id) {
+    auto& slot = subgraphs_[id.index()];
+    slot.object.reset();
+    if (id != root_ && liveSubgraphs_) --liveSubgraphs_;
+    if (slot.generation == UINT16_MAX) { slot.generation = 0; return; }
+    ++slot.generation;
+    if (id != root_) freeSubgraphs_.push_back(id.index());
 }
 void Graph::invalidate(Id id) {
     if (id == root_) throw std::logic_error("Cannot invalidate root subgraph");
@@ -90,10 +114,8 @@ void Graph::invalidate(Id id) {
         std::erase(subgraph(id).parents, parent);
     }
     subgraph(id).falling = true;
-    subgraph(id).invalidationTraced = true;
     pendingInvalidations_.push_back(id);
-    if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
-    if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
+    traceEnd(id);
     if (!insideUpdate() && !deferring_ && !invalidating_) { flushInvalidations(); collectCache(); }
 }
 void Graph::flushInvalidations() {
@@ -111,11 +133,7 @@ void Graph::flushInvalidations() {
         auto schedule = [&](Id id) {
             if (!seen.insert(id.raw()).second) return;
             auto& sg = subgraph(id); sg.falling = true; sg.removing = true;
-            if (!sg.invalidationTraced) {
-                sg.invalidationTraced = true;
-                if (!traces_.empty()) emitTrace(TraceEventKind::invalidateSubgraph, id);
-                if (traceTable_ && traceTable_->subgraphDestroy) traceTable_->subgraphDestroy(id);
-            }
+            traceEnd(id);
             stack.push_back(id);
         };
         schedule(root);
@@ -132,39 +150,19 @@ void Graph::flushInvalidations() {
             }
         }
         // Every notice sees every value in this invalidation closure still alive.
-        for (auto id : plan) {
-            auto observers = std::move(subgraph(id).observers);
-            for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
-        }
+        for (auto id : plan) tellObservers(id);
         // Keep every node alive while disconnecting the removal closure.
         // Offset and indirect paths may still be traversed by later removals.
+        std::vector<Id> gone;
         for (auto id : plan) {
-            for (auto member : membersInDisconnectOrder(id)) disconnectNode(member);
+            auto members = membersInRemovalOrder(id);
+            for (auto member : members) disconnectNode(member);
+            if (gone.empty()) gone = std::move(members);
+            else gone.insert(gone.end(), members.begin(), members.end());
         }
-        for (auto id : plan) {
-            auto members = std::exchange(subgraph(id).members, {});
-            for (auto member : members) destroyNode(member);
-        }
-        for (auto i = plan.begin(); i != plan.end(); ++i) {
-            clearSubgraphTree(*i);
-            auto& sg = subgraph(*i);
-            for (auto parent : sg.parents) {
-                if (isLive(parent)) {
-                    std::erase_if(subgraph(parent).children, [&](const auto& c) { return c.first == *i; });
-                }
-            }
-            sg.parents.clear();
-            for (auto [child, tag] : sg.children) {
-                (void)tag;
-                if (isLive(child)) std::erase(subgraph(child).parents, *i);
-            }
-            sg.children.clear();
-            auto& slot = subgraphs_[i->index()]; slot.object.reset();
-            if (*i != root_ && liveSubgraphs_) --liveSubgraphs_;
-            if (slot.generation != UINT16_MAX) {
-                ++slot.generation; freeSubgraphs_.push_back(i->index());
-            } else slot.generation = 0;
-        }
+        for (auto id : plan) subgraph(id).members.clear();
+        for (auto member : gone) destroyNode(member);
+        for (auto id : plan) { clearSubgraphTree(id); unlinkSubgraph(id); freeSubgraph(id); }
     }
 }
 void Graph::endDeferringInvalidation(bool wasDeferring) {
@@ -172,40 +170,47 @@ void Graph::endDeferringInvalidation(bool wasDeferring) {
         throw std::logic_error("Unbalanced invalidation deferral");
     if (!--deferring_) { flushInvalidations(); collectCache(); }
 }
+void Graph::endAlone(Id id) {
+    subgraph(id).falling = true;
+    // The root is not one that somebody made.
+    if (id != root_) traceEnd(id);
+    tellObservers(id);
+    // One of them may have ended what it is in.
+    if (!isLive(id)) return;
+    subgraph(id).removing = true;
+    clearSubgraphTree(id);
+    // Another one that ends because of what is let go here has nothing to do with this one any more.
+    unlinkSubgraph(id);
+    const auto members = membersInRemovalOrder(id);
+    for (auto member : members) disconnectNode(member, true);
+    subgraph(id).members.clear();
+    for (auto member : members) destroyNode(member);
+    freeSubgraph(id);
+}
 void Graph::invalidate() {
-    if (invalidated_) return;
+    if (invalidated_ || ending_) return;
     if (updating_) throw std::logic_error("Cannot invalidate graph during update");
     // Nothing makes the end of the whole graph wait.
     deferring_ = 0;
     suspended_.clear();
-    flushInvalidations();
-    std::vector<Id> live;
-    for (auto& slot : subgraphs_) {
-        if (slot.object && slot.object->id != root_) live.push_back(slot.object->id);
+    auto rest = [&] {
+        std::vector<Id> live;
+        for (auto& slot : subgraphs_) if (slot.object && slot.object->id != root_) live.push_back(slot.object->id);
+        sortSubgraphsForInvalidation(live);
+        return live;
+    };
+    if (invalidating_) {
+        // Who is told of the end of a subgraph asks for it, and the others go right after that one.
+        for (auto id : rest()) if (isLive(id)) invalidate(id);
+    } else {
+        ending_ = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{ending_};
+        // Those that wait go in their turn. Each one goes with who observes it and with what is in it before the next one, so
+        // the others are still there for them.
+        pendingInvalidations_.clear();
+        for (auto live = rest(); !live.empty(); live = rest()) for (auto id : live) if (isLive(id)) endAlone(id);
     }
-    sortSubgraphsForInvalidation(live);
-    {
-        bool wasDeferring = beginDeferringInvalidation();
-        struct DeferGuard {
-            Graph* g;
-            bool was;
-            ~DeferGuard() { g->endDeferringInvalidation(was); }
-        } guard{this, wasDeferring};
-        for (auto id : live) {
-            if (isLive(id) && !subgraph(id).falling) invalidate(id);
-        }
-    }
-    if (isLive(root_)) {
-        clearSubgraphTree(root_);
-        auto observers = std::move(subgraph(root_).observers);
-        for (auto& [obsId, callback] : observers) { (void)obsId; callback(); }
-        auto members = std::exchange(subgraph(root_).members, {});
-        for (auto member : members) freeNode(member);
-        auto& slot = subgraphs_[root_.index()];
-        slot.object.reset();
-        if (slot.generation != UINT16_MAX) ++slot.generation;
-        else slot.generation = 0;
-    }
+    if (isLive(root_)) endAlone(root_);
     invalidated_ = true;
 }
 }

@@ -193,7 +193,7 @@ Id Graph::createNode(Id owner, Layout body, Layout value, bool allocateValue, st
                                      std::max<std::size_t>(body.alignment, 4));
     auto valueBlock = allocateValue ? sg.zone.allocate(value.size, value.alignment) : Block{};
     auto [id, n] = nodes_.allocate(tag_);
-    n.owner = owner; n.reservation = reserved; n.valueReservation = valueBlock;
+    n.owner = owner; n.reservation = reserved; n.valueReservation = valueBlock; n.listSequence = ++listCounter_;
     sg.members.push_back(id); ++nodeCount_; ++createdNodeCount_;
     if (shouldRecordTree_ && !sg.treeStack.empty()) {
         treeElements_.at(sg.treeStack.back()).nodes.push_back(id);

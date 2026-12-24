@@ -34,7 +34,7 @@ void Graph::freeNode(Id id) {
     disconnectNode(id);
     destroyNode(id);
 }
-void Graph::disconnectNode(Id id) {
+void Graph::disconnectNode(Id id, bool quiet) {
     if (!contains(id)) return;
     auto& n = node(id);
     const bool removing = subgraph(n.owner).removing;
@@ -64,7 +64,7 @@ void Graph::disconnectNode(Id id) {
             hadInput = true;
         }
         std::erase_if(other.inputs, [&](const auto& edge) { return edge.source == input; });
-        const bool reportsRemoval = removesSurvivingProjection || other.owner != attribute.owner;
+        const bool reportsRemoval = !quiet && (removesSurvivingProjection || other.owner != attribute.owner);
         if (hadInput && !traces_.empty() && other.kind == NodeKind::direct && reportsRemoval) {
             emitTrace(TraceEventKind::removeEdge, reader, input);
         }
@@ -78,10 +78,10 @@ void Graph::disconnectNode(Id id) {
             } else {
                 if (other.projection->dependency == input) {
                     other.projection->dependency = {};
-                    if (!traces_.empty()) emitTrace(TraceEventKind::setDependency, reader, Id{});
-                    if (traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(reader, Id{});
+                    if (!quiet && !traces_.empty()) emitTrace(TraceEventKind::setDependency, reader, Id{});
+                    if (!quiet && traceTable_ && traceTable_->indirectNodeSetDependency) traceTable_->indirectNodeSetDependency(reader, Id{});
                 }
-                if (other.source == input) fallBack(reader);
+                if (other.source == input) fallBack(reader, quiet);
             }
         }
         if (hadInput && input != id) std::erase(attribute.outputs, reader);

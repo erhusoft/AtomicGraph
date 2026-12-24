@@ -90,8 +90,8 @@ class Graph {
     std::vector<std::uint32_t> freeSubgraphs_;
     Id root_;
     std::size_t maxDepth_ = 0;
-    std::uint64_t flagCounter_ = 0;
-    bool updating_ = false, invalidating_ = false, invalidated_ = false, needsUpdate_ = false;
+    std::uint64_t listCounter_ = 0;
+    bool updating_ = false, invalidating_ = false, ending_ = false, invalidated_ = false, needsUpdate_ = false;
     /// An update under way and the one that was left aside for it to run, if any.
     struct ActiveUpdate {
         /// What is asked of its frames, whose type only the evaluation knows.
@@ -217,8 +217,18 @@ class Graph {
     void registerOutput(Id target, Id reader, Id input);
     /// Releases the output reference held by an input edge.
     void releaseOutput(const InputEdge& edge, Id reader);
-    /// Orders members of a removal batch before disconnecting their edges.
-    std::vector<Id> membersInDisconnectOrder(Id owner) const;
+    /// The attributes of a subgraph in the order in which they are disconnected, and then let go.
+    std::vector<Id> membersInRemovalOrder(Id owner) const;
+    /// Calls who observes a subgraph that ends, and lets go of each one after it.
+    void tellObservers(Id subgraph);
+    /// Says that a subgraph ends, once.
+    void traceEnd(Id subgraph);
+    /// Takes a subgraph away from its parents and its children.
+    void unlinkSubgraph(Id subgraph);
+    /// Frees the place of a subgraph.
+    void freeSubgraph(Id subgraph);
+    /// Ends a subgraph, but none of its children, as a part of the end of the whole graph.
+    void endAlone(Id subgraph);
     /// Rebuilds the source view of an indirect or offset attribute.
     void rebuildView(Id id);
     /// What following `given` comes to: the attribute behind it that is not an offset, and the part of it, or null if it
@@ -230,8 +240,9 @@ class Graph {
     void redirect(Id id, Id source, std::shared_ptr<const Part> part);
     /// Makes an indirect attribute whose source goes follow its first one, or nothing if that one is gone too.
     ///
-    /// This is no change for who read it: what it has is out of date only once what is followed now changes.
-    void fallBack(Id id);
+    /// This is no change for who read it: what it has is out of date only once what is followed now changes. The trace says
+    /// nothing of it if it is `quiet`.
+    void fallBack(Id id, bool quiet = false);
     /// Whether `id` is `other`, or follows it through views only.
     bool follows(Id id, Id other) const;
     /// Refreshes a view after its source or dependency changes.
@@ -246,8 +257,8 @@ class Graph {
     void addSummary(Id subgraph, std::uint8_t flags);
     /// Destroys an attribute node and releases its storage.
     void freeNode(Id id);
-    /// Removes connections to surviving nodes while retaining node storage.
-    void disconnectNode(Id id);
+    /// Removes connections to surviving nodes while retaining node storage. The trace says nothing of it if it is `quiet`.
+    void disconnectNode(Id id, bool quiet = false);
     /// Releases a node after its connections have been removed.
     void destroyNode(Id id);
     /// Removes all dependency inputs of an attribute.
@@ -537,6 +548,8 @@ public:
     /// Returns `true` if the entire graph has been invalidated.
     bool isInvalidated() const { return invalidated_; }
     /// Invalidates all subgraphs and nodes of the graph and marks the graph invalidated.
+    ///
+    /// Each subgraph ends with who observes it and what is in it before the next one, without its children.
     void invalidate();
     /// Saved active update state returned by ``clearUpdate`` and restored by ``setUpdate``.
     struct UpdateToken {

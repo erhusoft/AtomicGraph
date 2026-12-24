@@ -92,7 +92,7 @@ void underTheRoot() {
     CHECK(!g.isAncestor(y, x) && g.isAncestor(x, z));
     g.addChild(z, x);
     g.invalidate();
-    CHECK((f.log == std::vector<std::string>{"z gone", "y gone", "x gone"}));
+    CHECK((f.log == std::vector<std::string>{"x gone", "y gone", "z gone"}));
 }
 
 void ended() {

@@ -32,7 +32,7 @@ void Graph::setFlags(Id id, std::uint8_t flags) {
 void Graph::setFlags(Id id, std::uint8_t flags, std::uint8_t mask) {
     auto& n = node(id);
     std::uint8_t next = static_cast<std::uint8_t>((n.flags & ~mask) | (flags & mask));
-    if (!n.flags && next) n.flagSequence = ++flagCounter_;
+    if (!n.flags != !next) n.listSequence = ++listCounter_;
     n.flags = next; addSummary(n.owner, next);
     if (n.dirty) markDirtyFlags(n.owner, next);
 }

@@ -283,6 +283,8 @@ atg_status_t atg_graph_create(atg_graph_t** out_graph);
 /// - Parameter graph: The graph used by this operation.
 void atg_graph_destroy(atg_graph_t* graph);
 /// Invalidates a graph so its existing handles can no longer be used.
+/// Its subgraphs end one after another: those that observe one are called and its values are released before the next one
+/// ends, so the others are still valid for them.
 /// - Parameter graph: The graph used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_invalidate(atg_graph_t* graph);
@@ -316,6 +318,8 @@ atg_status_t atg_type_set_ready(atg_graph_t* graph, atg_type_id_t type);
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_subgraph_create(atg_graph_t* graph, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph);
 /// Invalidates a subgraph and the attributes it owns.
+/// All those that observe it, or a subgraph under it, are called before any value is released, and the values go from the
+/// last one that was made to the first one, those with flags of each page before the others.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -778,7 +782,7 @@ atg_status_t atg_subgraph_add_observer(
     void* user_ctx,
     atg_destroy_ctx_fn destroy_ctx,
     atg_unique_id_t* out_token);
-/// Removes a registered subgraph observer.
+/// Removes a registered subgraph observer. The last one that was added is called in its place from then on.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter token: The registration token.
