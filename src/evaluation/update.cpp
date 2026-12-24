@@ -33,14 +33,15 @@ bool Graph::commitValue(Id id, std::any value, bool selfCommit) {
     if (!n.valueReservation.size)
         n.valueReservation = subgraph(n.owner).zone.allocate(n.valueLayout.reservation().size, n.valueLayout.reservation().alignment);
     if (!n.value.has_value() && n.needsInitialUpdate) { n.dirty = true; n.force = true; }
-    auto before = std::exchange(n.value, std::move(value)); ++n.version; ++changeCount_;
+    // From here on `value` is the one before.
+    n.value.swap(value); ++n.version; ++changeCount_;
     n.selfModified = selfCommit;
     if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
     // The pointer addresses the stored std::any, which outlives the callback.
     if (traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
     // The views compare both values, and show the new one before anybody hears that the other one is gone.
-    recordViewChanges(id, before);
-    before.reset();
+    recordViewChanges(id, value);
+    value.reset();
     if (!contains(id)) return true;
     if (n.extras && !n.extras->observers.empty()) {
         auto observers = n.extras->observers;

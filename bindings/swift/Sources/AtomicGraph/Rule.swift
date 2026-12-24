@@ -96,15 +96,6 @@ final class ActiveEvalContext {
         return attr.value
     }
 
-    /// Reads a part of the value of an attribute without copying the rest of it.
-    func borrow<T, Part>(_ attr: Attribute<T>, _ body: (UnsafePointer<T>) -> Part) -> Part {
-        reads &+= 1
-        if isForeign(attr.id) { return withUnsafePointer(to: readForeign(attr), body) }
-        var value: UnsafeRawPointer?
-        atgCheck(atg_eval_borrow(cCtx, attr.id, graph.typeID(for: T.self), &value))
-        return body(value!.assumingMemoryBound(to: T.self))
-    }
-
     func read<T>(_ attr: Attribute<T>) -> T {
         reads &+= 1
         if isForeign(attr.id) { return readForeign(attr) }

@@ -4,9 +4,12 @@
 //  Created by erhusoft on 2026-12-13.
 
 #include "subgraphs/graph.h"
+#include <algorithm>
 #include <deque>
 namespace atg {
 void Graph::recordViewChanges(Id id, const std::any& before) {
+    const auto& outputs = node(id).outputs;
+    if (std::none_of(outputs.begin(), outputs.end(), [&](Id out) { return node(out).kind != NodeKind::direct; })) return;
     /// A view and the values of its source, before and now.
     struct Seen {
         Id view;
