@@ -37,11 +37,7 @@ public struct Subgraph: Hashable {
     /// - Parameter graph: The graph that will own the new subgraph.
     public init(graph: Graph) {
         var out: atg_subgraph_id_t = 0
-        if graph.isSharedView {
-            atgCheck(atg_context_create_subgraph(graph.currentContext.cCtx, graph.rootSubgraph.id, &out))
-        } else {
-            atgCheck(atg_subgraph_create(graph.handle, graph.rootSubgraph.id, &out))
-        }
+        atgCheck(atg_context_create_subgraph(graph.currentContext.cCtx, graph.rootSubgraph.id, &out))
         self.link = GraphLink(graph)
         self.id = out
     }

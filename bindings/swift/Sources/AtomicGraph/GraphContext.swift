@@ -6,7 +6,7 @@
 import CAtomicGraph
 import Foundation
 
-/// Observation and invalidation context over a `Graph`.
+/// What a `Graph` is told of, and what it owns, apart from the other graphs that share its storage.
 public final class GraphContext {
     /// The graph observed by this context. The context does not keep it alive.
     public var graph: Graph { link.graph }
@@ -14,23 +14,28 @@ public final class GraphContext {
     /// Keeps the C graph alive until this context's C handle is destroyed.
     private let store: GraphStore
     let cCtx: OpaquePointer
-    private let ownsCContext: Bool
 
     /// Creates and owns a shared context for a graph.
     /// - Parameter graph: The graph to observe. The C context is released when this object is deinitialized.
-    public init(graph: Graph) {
+    public convenience init(graph: Graph) {
+        self.init(graph, atg_context_create_shared)
+    }
+
+    /// Gives the context that the storage of `graph` has from the start.
+    convenience init(ownOf graph: Graph) {
+        self.init(graph, atg_graph_get_context)
+    }
+
+    private init(_ graph: Graph, _ make: (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> atg_status_t) {
         var out: OpaquePointer?
-        atgCheck(atg_context_create_shared(graph.handle, &out))
+        atgCheck(make(graph.handle, &out))
         self.link = GraphLink(graph)
         self.store = graph.store
         self.cCtx = out!
-        self.ownsCContext = true
     }
 
     deinit {
-        if ownsCContext {
-            atg_context_destroy(cCtx)
-        }
+        atg_context_destroy(cCtx)
     }
 
     /// Marks this context as needing a graph update.
@@ -42,6 +47,9 @@ public final class GraphContext {
     public var context: UnsafeRawPointer? = nil
 
     /// Registers an update callback on this context.
+    ///
+    /// It runs once for each time that `setNeedsUpdate()` is called, when a rule is read from outside of any update or a
+    /// subgraph updates. Subgraphs that it invalidates go later, as in an update.
     /// - Parameter callback: Closure invoked when the context updates.
     public func setUpdateCallback(_ callback: @escaping () -> Void) {
         let box = Unmanaged.passRetained(UpdateCallbackBox(callback)).toOpaque()
@@ -49,7 +57,8 @@ public final class GraphContext {
             cCtx,
             { rawBox in
                 guard let rawBox else { return }
-                Unmanaged<UpdateCallbackBox>.fromOpaque(rawBox).takeUnretainedValue().body()
+                let box = Unmanaged<UpdateCallbackBox>.fromOpaque(rawBox).takeUnretainedValue()
+                Graph.withoutUpdate { box.body() }
             },
             box,
             { rawBox in
@@ -59,17 +68,19 @@ public final class GraphContext {
         ))
     }
 
-    /// Registers an invalidation callback on this context for cross-context dirty propagation.
-    /// - Parameter callback: Closure invoked with the invalidated attribute handle.
+    /// Registers a callback for the changes that come to this context from another one of the same storage.
+    ///
+    /// It is told of the first one, and of no other until something is read from outside of any update. What it reads is not
+    /// an input of the rule that runs, if any.
+    /// - Parameter callback: Closure invoked with the attribute that changed.
     public func setInvalidationCallback(_ callback: @escaping (AnyAttribute) -> Void) {
         let box = Unmanaged.passRetained(InvalidationCallbackBox(callback)).toOpaque()
         atgCheck(atg_context_set_invalidation_callback(
             cCtx,
             { attrId, rawBox in
                 guard let rawBox else { return }
-                Unmanaged<InvalidationCallbackBox>.fromOpaque(rawBox)
-                    .takeUnretainedValue()
-                    .body(AnyAttribute(rawValue: attrId))
+                let box = Unmanaged<InvalidationCallbackBox>.fromOpaque(rawBox).takeUnretainedValue()
+                Graph.withoutUpdate { box.body(AnyAttribute(rawValue: attrId)) }
             },
             box,
             { rawBox in
@@ -79,7 +90,7 @@ public final class GraphContext {
         ))
     }
 
-    /// Invalidates this context and its associated work.
+    /// Invalidates this context and the subgraphs made through it. With the last context goes the whole graph.
     public func invalidate() {
         atgCheck(atg_context_invalidate(cCtx))
     }

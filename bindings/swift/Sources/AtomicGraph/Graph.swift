@@ -164,15 +164,11 @@ public final class Graph {
     }
 
     /// Returns the `GraphContext` associated with this graph.
-    public private(set) lazy var currentContext: GraphContext = GraphContext(graph: self)
+    public private(set) lazy var currentContext = isSharedView ? GraphContext(graph: self) : GraphContext(ownOf: self)
 
-    /// Invalidates the graph and all of its attributes and subgraphs.
+    /// Invalidates the graph and all of its attributes and subgraphs. Those of the graphs that share its storage stay.
     public func invalidate() {
-        if sharedParent != nil {
-            currentContext.invalidate()
-        } else {
-            atgCheck(atg_graph_invalidate(handle))
-        }
+        currentContext.invalidate()
     }
 
     func typeID<T>(for type: T.Type) -> atg_type_id_t {
