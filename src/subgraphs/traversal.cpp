@@ -7,10 +7,13 @@
 #include <algorithm>
 #include <unordered_set>
 namespace atg {
-std::vector<Id> Graph::flaggedMembers(Id owner, std::uint8_t flags) const {
+std::vector<Id> Graph::flaggedMembers(Id owner, std::uint8_t flags, bool onlyDirty) const {
     const auto& members = subgraph(owner).members;
     std::vector<Id> result;
-    for (auto id = members.rbegin(); id != members.rend(); ++id) if (node(*id).flags & flags) result.push_back(*id);
+    for (auto id = members.rbegin(); id != members.rend(); ++id) {
+        const auto& member = node(*id);
+        if ((member.flags & flags) && (member.dirty || !onlyDirty)) result.push_back(*id);
+    }
     const auto goesBefore = [&](Id a, Id b) {
         const auto& first = node(a); const auto& second = node(b);
         if (first.reservation.local != second.reservation.local)
@@ -75,8 +78,9 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
         auto& sg = subgraph(next);
         while (isValid(next) && (sg.dirtyOwn & flags)) {
             sg.dirtyOwn &= ~flags;
-            // One that loses its flags meanwhile still has its turn. One that gets them waits for the next round.
-            for (auto id : flaggedMembers(next, flags)) {
+            // One that loses its flags meanwhile still has its turn. One that gets them, or that was up to date, waits
+            // for the next round.
+            for (auto id : flaggedMembers(next, flags, true)) {
                 if (!isValid(next)) break;
                 if (contains(id) && node(id).dirty) update(id);
             }

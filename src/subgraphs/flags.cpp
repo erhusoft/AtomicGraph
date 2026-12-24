@@ -18,6 +18,8 @@ void Graph::markDirtyFlags(Id id, std::uint8_t flags) {
     auto& sg = subgraph(id);
     if ((sg.dirtyOwn & flags) == flags) return;
     sg.dirtyOwn |= flags;
+    // A pass may have taken from those over it what it still has to do: they get all of it again.
+    flags = sg.dirtyOwn | sg.dirtyDescendant;
     std::vector<Id> stack = sg.parents;
     while (!stack.empty()) {
         auto next = stack.back(); stack.pop_back(); auto& parent = subgraph(next);
@@ -32,6 +34,8 @@ void Graph::setFlags(Id id, std::uint8_t flags) {
 void Graph::setFlags(Id id, std::uint8_t flags, std::uint8_t mask) {
     auto& n = node(id);
     std::uint8_t next = static_cast<std::uint8_t>((n.flags & ~mask) | (flags & mask));
+    // A subgraph hears only of flags that change: a running rule is still dirty.
+    if (n.flags == next) return;
     if (!n.flags != !next) n.listSequence = ++listCounter_;
     n.flags = next; addSummary(n.owner, next);
     if (n.dirty) markDirtyFlags(n.owner, next);

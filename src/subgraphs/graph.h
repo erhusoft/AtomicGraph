@@ -222,7 +222,7 @@ class Graph {
     /// The attributes of a subgraph in the order in which they are disconnected, and then let go.
     std::vector<Id> membersInRemovalOrder(Id owner) const;
     /// The members of `owner` with any of `flags`: newer pages first, and in each one the last that got its flags first.
-    std::vector<Id> flaggedMembers(Id owner, std::uint8_t flags) const;
+    std::vector<Id> flaggedMembers(Id owner, std::uint8_t flags, bool onlyDirty = false) const;
     /// Calls who observes a subgraph that ends, and lets go of each one after it.
     void tellObservers(Id subgraph);
     /// Says that a subgraph ends, once.
