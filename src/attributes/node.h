@@ -85,6 +85,8 @@ enum class NodeKind : std::uint8_t {
 };
 /// Where a part of a value begins when it is not known, because it is not some bytes of it.
 inline constexpr std::size_t unknownStart = SIZE_MAX;
+/// Leaves in `part` what an attribute shows of `whole`, the value of its source. What it leaves may point into `whole`.
+using TakePart = std::function<void(const std::any& whole, std::any& part)>;
 /// What an indirect attribute follows when its source is given as an offset: a part of the value of what is behind the
 /// offset, which may outlive it.
 struct Part {
@@ -92,30 +94,43 @@ struct Part {
     Id given;
     std::size_t start = 0;
     bool fullRange = true;
-    std::function<std::any(const std::any&)> project;
+    /// Null for all of the value.
+    TakePart take;
     std::function<bool(const std::any&, const std::any&)> equal;
 
     bool isSame(const Part& other) const {
         return given == other.given || (start != unknownStart && start == other.start && fullRange == other.fullRange);
     }
 };
-/// What only an offset or an indirect attribute has.
+/// What only an offset or an indirect attribute has. It has no value of its own: it shows that of its source, so nothing
+/// that its source let go of lives on for it.
 struct Projection {
-    /// Makes the value of the attribute from that of its source.
-    std::function<std::any(const std::any&)> project;
-    /// The last value seen through the attribute, read or not.
-    std::any observed;
+    /// What an offset takes of the value of its source, or null for all of it.
+    TakePart take;
+    /// Where `take` leaves it each time that it is read. It is good only until the value of the source changes.
+    mutable std::any seen;
     Id initialSource, dependency;
     /// What an indirect attribute follows of its source and of its first one, or null if it is all of it.
     std::shared_ptr<const Part> part, initialPart;
     /// Where an offset begins in its source.
     std::size_t start = unknownStart;
+    /// Whether what is seen changed since it was last read.
+    bool hasChanged = false;
     /// Whether any change of the source counts, and not only one in the part that is seen.
-    bool sticky = false, fullRange = false;
+    bool fullRange = false;
+    /// Whether it has been read. Before that it counts as without a value.
+    bool isKnown = false;
 
-    explicit Projection(std::function<std::any(const std::any&)> project) : project(std::move(project)) {}
-    /// The value of the attribute when that of its source is `value`.
-    std::any of(const std::any& value) const { return part ? part->project(value) : project(value); }
+    Projection() = default;
+    explicit Projection(TakePart take) : take(std::move(take)) {}
+    const TakePart& taker() const { return part ? part->take : take; }
+    /// What is seen when the value of the source is `whole`, left in `place` unless it is all of it.
+    const std::any& of(const std::any& whole, std::any& place) const {
+        const auto& take = taker();
+        if (!take) return whole;
+        take(whole, place);
+        return place;
+    }
 };
 /// What few attributes have.
 struct NodeExtras {
@@ -159,8 +174,8 @@ struct Node {
     std::unique_ptr<Projection> projection;
     std::unique_ptr<NodeExtras> extras;
 
-    /// What its projections see: the stored value, or the last one seen through a projection.
-    const std::any& seen() const { return kind == NodeKind::direct ? value : projection->observed; }
+    /// Whether it has a value, or is a view that has been read.
+    bool hasValue() const { return kind == NodeKind::direct ? value.has_value() : projection->isKnown; }
     Id dependency() const { return projection ? projection->dependency : Id{}; }
     NodeExtras& more() {
         if (!extras) extras = std::make_unique<NodeExtras>();

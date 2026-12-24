@@ -206,25 +206,29 @@ atg_status_t atg_attr_create_offset(
     auto srcType = graph->findType(itSrc->type);
     auto fldType = graph->findType(field_type);
     if (!srcType || !fldType) return setError(ATG_ERR_TYPE_MISMATCH, "unknown type");
-    if (!srcType->isPOD() || !fldType->isPOD())
-        return setError(ATG_ERR_TYPE_MISMATCH, "offset requires POD source and field types");
     if (byte_offset > srcType->size || fldType->size > srcType->size - byte_offset)
         return setError(ATG_ERR_OUT_OF_RANGE, "offset range exceeds source layout");
+    const bool isWhole = compare_mode == ATG_COMPARE_AS_WHOLE && byte_offset == 0 && fldType->size == srcType->size;
+    if (isWhole && fldType == srcType && graph->graph.isView(toId(source))) {
+        *out_attr = source;
+        return ATG_OK;
+    }
     try {
         auto id = graph->graph.createCustomOffset(
             toId(subgraph),
             toId(source),
             std::type_index(typeid(CValue)),
             layout(*fldType),
-            [fldType, byte_offset, compare_mode](const std::any& srcAny) -> std::any {
-                const auto& parentVal = std::any_cast<const CValue&>(srcAny);
-                const auto* fieldPtr = static_cast<const std::byte*>(parentVal.ptr) + byte_offset;
-                return CValue(fldType, compare_mode, fieldPtr);
+            [fldType, byte_offset, compare_mode](const std::any& whole, std::any& part) {
+                auto* place = std::any_cast<CValue>(&part);
+                if (!place) place = &part.emplace<CValue>();
+                place->show(std::any_cast<const CValue&>(whole), fldType, compare_mode, byte_offset);
             },
             [](const std::any& a, const std::any& b) {
                 return std::any_cast<const CValue&>(a) == std::any_cast<const CValue&>(b);
             },
-            byte_offset);
+            byte_offset,
+            isWhole);
         graph->attributes.record(id.raw(), field_type, compare_mode, true);
         *out_attr = id.raw();
         return ATG_OK;

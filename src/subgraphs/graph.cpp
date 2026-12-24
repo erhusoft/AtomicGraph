@@ -213,11 +213,13 @@ bool Graph::hasDependencyBehind(Id id) const {
 bool Graph::hasLiveTerminal(Id id) const { return contains(producerOf(id)); }
 
 ValueState Graph::valueState(Id id) const {
-    auto& n = node(id);
+    const auto producer = producerOf(id);
+    // A view that follows nothing has only its own.
+    auto& n = node(contains(producer) ? producer : id);
     ValueState s = ValueState::none;
     if (n.dirty) s = s | ValueState::dirty;
     if (n.force) s = s | ValueState::pending;
-    if (n.value.has_value()) s = s | ValueState::valueExists;
+    if (n.hasValue()) s = s | ValueState::valueExists;
     if (n.mainThreadDirty) s = s | ValueState::mainThread;
     if (n.mainRef) s = s | ValueState::mainRef;
     if (n.requiresMainThread) s = s | ValueState::requiresMainThread;
@@ -273,7 +275,7 @@ void Graph::prefetchValue(Id id) {
     auto& n = node(id);
     if (n.kind == NodeKind::direct && !n.evaluate && !n.value.has_value())
         throw std::logic_error("External attribute has no value");
-    if (n.dirty || n.pendingView || !n.value.has_value()) update(id);
+    if (n.dirty || n.pendingView || !n.hasValue()) update(id);
 }
 
 void Graph::prepareExternalRead(Id id) {
@@ -378,10 +380,11 @@ Id Graph::createCustomOffset(
     Id source,
     std::type_index valueType,
     Layout valueLayout,
-    std::function<std::any(const std::any&)> project,
+    TakePart take,
     std::function<bool(const std::any&, const std::any&)> equal,
-    std::size_t start) {
-    auto& original = node(source);
+    std::size_t start,
+    bool fullRange) {
+    node(source);
     auto id = createNode(owner, {}, {}, false, 16);
     ++liveIndirectNodes_;
     ++createdIndirectNodes_;
@@ -391,10 +394,10 @@ Id Graph::createCustomOffset(
     n.type = valueType;
     n.valueLayout = valueLayout;
     n.pendingView = true;
-    n.projection = std::make_unique<Projection>(std::move(project));
+    n.projection = std::make_unique<Projection>(std::move(take));
     n.projection->start = start;
+    n.projection->fullRange = fullRange;
     n.equal = std::move(equal);
-    if (original.seen().has_value()) n.projection->observed = n.projection->project(original.seen());
     rebuildView(id);
     return id;
 }

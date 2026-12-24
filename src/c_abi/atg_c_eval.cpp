@@ -113,11 +113,10 @@ atg_status_t readStoredFor(
     if (!g->graph.contains(id)) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
     try {
         const atg::Attribute<CValue> attribute{id};
-        const bool hasValue = g->graph.hasValue(id);
         // What is stored knows its type; only what has never been evaluated has to be looked up.
-        if (hasValue) {
-            const auto& type = g->graph.stored(attribute).type;
-            if (!type || type->id != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
+        if (const auto* known = std::any_cast<CValue>(&g->graph.valueOf(id))) {
+            if (!known->type || known->type->id != expected_type)
+                return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         } else {
             const auto* it = g->attributes.find(attr);
             if (!it) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");

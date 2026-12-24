@@ -111,7 +111,8 @@ atg_status_t atg_type_register(atg_graph_t* graph, const atg_type_desc_t* desc, 
         rec->type_ctx = desc->type_ctx;
         rec->destroy_ctx = desc->destroy_ctx;
         rec->move_init = desc->move_init;
-        if (desc->struct_size >= sizeof(atg_type_desc_t)) rec->equal_in_mode = desc->equal_in_mode;
+        if (desc->struct_size >= offsetof(atg_type_desc_t, equal_in_range)) rec->equal_in_mode = desc->equal_in_mode;
+        if (desc->struct_size >= sizeof(atg_type_desc_t)) rec->equal_in_range = desc->equal_in_range;
         graph->types.push_back(std::move(rec));
         *out_type = static_cast<atg_type_id_t>(graph->types.size());
         return ATG_OK;

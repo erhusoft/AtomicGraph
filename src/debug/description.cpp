@@ -27,7 +27,7 @@ std::vector<Id> Graph::findAttributes(const SearchOptions& options) const {
         if (options.subgraph && n.owner != options.subgraph) continue;
         if (options.flagsMask && (n.flags & options.flagsMask) == 0) continue;
         if (options.onlyDirty && !n.dirty) continue;
-        if (options.onlyWithValue && !n.value.has_value()) continue;
+        if (options.onlyWithValue && !n.hasValue()) continue;
         if (options.kind && n.kind != *options.kind) continue;
         result.push_back(n.id);
     }
@@ -89,13 +89,13 @@ std::string Graph::description(const DescriptionOptions& options) const {
                 << " [" << kindName(n.kind)
                 << (n.evaluate ? ", rule" : ", input")
                 << (n.dirty ? ", dirty" : "")
-                << (n.value.has_value() ? ", hasValue" : "")
+                << (n.hasValue() ? ", hasValue" : "")
                 << ", v=" << n.version
                 << ", flags=" << static_cast<unsigned>(n.flags)
                 << ", in=" << n.inputs.size()
                 << ", out=" << n.outputs.size();
-            if (options.includeValues && n.value.has_value()) {
-                out << ", value=" << serializeDescriptionValue(n.value, options.truncationLimit, &hook);
+            if (options.includeValues && n.hasValue()) {
+                out << ", value=" << serializeDescriptionValue(valueOf(n.id), options.truncationLimit, &hook);
             }
             out << "]\n";
         }
@@ -167,7 +167,7 @@ std::string Graph::jsonDescription() const {
             << ",\"kind\":\"" << kindName(n.kind) << "\""
             << ",\"isRule\":" << (n.evaluate ? "true" : "false")
             << ",\"dirty\":" << (n.dirty ? "true" : "false")
-            << ",\"hasValue\":" << (n.value.has_value() ? "true" : "false")
+            << ",\"hasValue\":" << (n.hasValue() ? "true" : "false")
             << ",\"version\":" << n.version
             << ",\"flags\":" << static_cast<unsigned>(n.flags)
             << ",\"outputs\":[";
@@ -204,8 +204,8 @@ std::string Graph::graphDictDescription(bool includeValues) const {
         firstNd = false;
         out << R"({"id":)" << i << R"(,"type":0,"flags":)" << static_cast<unsigned>(nd.flags);
         out << R"(,"desc":")" << kindName(nd.kind) << '"';
-        if (includeValues && nd.value.has_value()) {
-            out << R"(,"value":")" << serializeDescriptionValue(nd.value, 64, nullptr) << '"';
+        if (includeValues && nd.hasValue()) {
+            out << R"(,"value":")" << serializeDescriptionValue(valueOf(nd.id), 64, nullptr) << '"';
         }
         out << '}';
     }

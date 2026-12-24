@@ -36,43 +36,55 @@ void Graph::rebuildView(Id id) {
     const auto& n = node(id);
     if (!contains(n.source)) return;
     recordRead(id, n.source, true, true, n.kind == NodeKind::indirect);
-    const auto& value = node(n.source).seen();
-    if (value.has_value()) n.projection->observed = n.projection->of(value);
+}
+const std::any& Graph::valueOf(Id id) const {
+    static const std::any none;
+    // Those that take a part, from the last one to the first. Most often there is one.
+    const Projection* first = nullptr;
+    std::vector<const Projection*> others;
+    for (; node(id).kind != NodeKind::direct; id = node(id).source) {
+        const auto& n = node(id);
+        if (!contains(n.source)) return none;
+        if (!n.projection->taker()) continue;
+        if (first) others.push_back(first);
+        first = n.projection.get();
+    }
+    const auto& whole = node(id).value;
+    if (!first || !whole.has_value()) return whole;
+    const auto* seen = &first->of(whole, first->seen);
+    for (auto next = others.rbegin(); next != others.rend(); ++next) seen = &(*next)->of(*seen, (*next)->seen);
+    return *seen;
 }
 std::pair<Id, std::shared_ptr<const Part>> Graph::placeOf(Id given) const {
     if (node(given).kind != NodeKind::offset) return {given, nullptr};
     auto part = std::make_shared<Part>();
     part->given = given; part->equal = node(given).equal;
-    std::vector<std::function<std::any(const std::any&)>> steps;
+    std::vector<TakePart> steps;
     auto id = given;
     for (; contains(id) && node(id).kind == NodeKind::offset; id = node(id).source) {
         const auto& projection = *node(id).projection;
         const bool known = part->start != unknownStart && projection.start != unknownStart;
         part->start = known ? part->start + projection.start : unknownStart;
         part->fullRange &= projection.fullRange;
-        steps.push_back(projection.project);
+        if (projection.take) steps.push_back(projection.take);
     }
-    if (steps.size() == 1) part->project = std::move(steps.front());
-    else part->project = [steps = std::move(steps)](const std::any& whole) {
-        auto value = steps.back()(whole);
-        for (auto step = steps.rbegin() + 1; step != steps.rend(); ++step) value = (*step)(value);
-        return value;
+    if (steps.size() == 1) part->take = std::move(steps.front());
+    else if (!steps.empty()) part->take = [steps = std::move(steps)](const std::any& whole, std::any& part) {
+        steps.back()(whole, part);
+        for (auto step = steps.rbegin() + 1; step != steps.rend(); ++step) {
+            auto outer = std::move(part);
+            (*step)(outer, part);
+        }
     };
     return {contains(id) ? id : Id{}, std::move(part)};
 }
 void Graph::refreshView(Id id) {
     auto& n = node(id);
     if (!contains(n.source)) throw std::logic_error("Attribute follows nothing: its source is gone");
-    auto& source = node(n.source);
-    if (!source.value.has_value()) throw std::logic_error("Indirect source has no value");
+    if (!node(n.source).hasValue()) throw std::logic_error("Indirect source has no value");
     auto& projection = *n.projection;
-    auto value = projection.of(source.value);
-    bool sourceChanged = false;
-    for (auto& e : n.inputs) if (e.source == n.source) sourceChanged = e.seen != source.version;
-    bool changed = !n.value.has_value() || !n.equal(n.value, value) || n.force || projection.sticky
-        || (projection.fullRange && sourceChanged);
-    n.value = std::move(value); projection.observed = n.value; projection.sticky = false;
-    if (changed) ++n.version;
+    if (!projection.isKnown || projection.hasChanged || n.force) ++n.version;
+    projection.isKnown = true; projection.hasChanged = false;
     for (auto& e : n.inputs) { e.seen = node(e.source).version; e.changed = false; }
 }
 void Graph::settleView(Id id) {
@@ -126,8 +138,6 @@ void Graph::moveView(Id id, Id source, std::shared_ptr<const Part> part) {
     n.dirty = true;
     if (!source) return;
     n.equal = projection.part ? projection.part->equal : node(source).equal;
-    const auto& value = node(source).seen();
-    if (value.has_value()) projection.observed = projection.of(value);
     for (auto& e : n.inputs) if (e.source == source) e.seen = node(source).version;
 }
 void Graph::redirect(Id id, Id source, std::shared_ptr<const Part> part) {
@@ -142,7 +152,7 @@ void Graph::redirect(Id id, Id source, std::shared_ptr<const Part> part) {
         if (!contains(view) || !visited.insert(view.raw()).second) continue;
         auto& dependent = node(view);
         if (dependent.kind == NodeKind::direct) continue;
-        dependent.projection->sticky = true;
+        dependent.projection->hasChanged = true;
         views.insert(views.end(), dependent.outputs.begin(), dependent.outputs.end());
     }
     propagate(id);
@@ -158,8 +168,6 @@ void Graph::fallBack(Id id) {
     if (traceTable_ && traceTable_->indirectNodeSetSource) traceTable_->indirectNodeSetSource(id, source);
     moveView(id, source, remains ? projection.initialPart : nullptr);
     // What is seen through it is read again too, and is no news either.
-    const bool isKnown = remains && node(first).seen().has_value();
-    if (isKnown && n.value.has_value()) n.value = projection.observed;
     std::vector<Id> views{id};
     while (!views.empty()) {
         const auto view = views.back(); views.pop_back();
@@ -167,10 +175,6 @@ void Graph::fallBack(Id id) {
             auto& dependent = node(out);
             if (dependent.kind == NodeKind::direct || dependent.source != view) continue;
             dependent.dirty = true;
-            if (isKnown) {
-                dependent.projection->observed = dependent.projection->of(node(view).seen());
-                if (dependent.value.has_value()) dependent.value = dependent.projection->observed;
-            }
             views.push_back(out);
         }
     }

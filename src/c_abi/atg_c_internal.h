@@ -76,6 +76,7 @@ struct TypeRecord {
     atg_destroy_value_fn destroy = nullptr;
     atg_equal_fn equal = nullptr;
     atg_equal_in_mode_fn equal_in_mode = nullptr;
+    atg_equal_in_range_fn equal_in_range = nullptr;
     void* type_ctx = nullptr;
     atg_destroy_ctx_fn destroy_ctx = nullptr;
     atg_move_init_fn move_init = nullptr;
@@ -135,15 +136,32 @@ struct TypeRecord {
         case ATG_COMPARE_EQUATABLE_ALWAYS:
             if (equal) return equal(lhs, rhs, type_ctx);
             return std::memcmp(lhs, rhs, size) == 0;
+        case ATG_COMPARE_AS_WHOLE:
+            break;
         }
         return std::memcmp(lhs, rhs, size) == 0;
     }
+
+    /// Whether two parts are equal as the type compares them inside of its values. `lhs` and `rhs` are the values.
+    /// - Parameter part: The type of the parts, which decides if this one cannot.
+    bool partsEqual(const void* lhs, const void* rhs, std::size_t offset, const TypeRecord& part,
+                    atg_compare_mode_t mode) const {
+        const auto* first = static_cast<const std::byte*>(lhs) + offset;
+        const auto* second = static_cast<const std::byte*>(rhs) + offset;
+        if (part.size == 0) return true;
+        if (layoutPending.load(std::memory_order_acquire)) return std::memcmp(first, second, part.size) == 0;
+        if (equal_in_range) return equal_in_range(lhs, rhs, offset, part.size, mode, type_ctx);
+        return part.valuesEqual(first, second, mode);
+    }
 };
 
+/// A value of the graph, or a part of one: that is not a copy, but where it is in the other.
 struct CValue {
     /// Of the graph that has the value, which keeps its types until its values are gone.
     const TypeRecord* type = nullptr;
     atg_compare_mode_t mode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
+    /// Whether it is a part, which `inlineBuffer` then tells where it is.
+    bool isPart = false;
     void* ptr = nullptr;
     alignas(std::max_align_t) std::byte inlineBuffer[32];
 
@@ -183,6 +201,33 @@ struct CValue {
 
     struct Moving {};
 
+    /// Where a part is.
+    struct Place {
+        const TypeRecord* whole;
+        /// Of the whole.
+        atg_compare_mode_t mode;
+        std::size_t offset;
+    };
+
+    Place place() const noexcept {
+        if (!isPart) return {type, mode, 0};
+        Place place;
+        std::memcpy(&place, inlineBuffer, sizeof(place));
+        return place;
+    }
+
+    /// Becomes the part of `whole` at `offset`, for as long as that is where it is.
+    void show(const CValue& whole, const TypeRecord* partType, atg_compare_mode_t partMode, std::size_t offset) {
+        auto place = whole.place();
+        place.offset += offset;
+        reset();
+        type = partType;
+        mode = partMode;
+        isPart = true;
+        ptr = whole.ptr ? static_cast<std::byte*>(whole.ptr) + offset : nullptr;
+        std::memcpy(inlineBuffer, &place, sizeof(place));
+    }
+
     CValue() = default;
 
     CValue(const TypeRecord* t, atg_compare_mode_t m, void* src, Moving) : type(t), mode(m) {
@@ -193,12 +238,16 @@ struct CValue {
         copyFrom(src);
     }
 
-    CValue(const CValue& other) : type(other.type), mode(other.mode) {
+    /// The copy of a part is a value of its own.
+    CValue(const CValue& other)
+        : type(other.type), mode(other.mode == ATG_COMPARE_AS_WHOLE ? other.place().mode : other.mode) {
         copyFrom(other.ptr);
     }
 
     CValue(CValue&& other) : type(other.type), mode(other.mode) {
-        if (other.isInline()) {
+        if (other.isPart) {
+            takePart(other);
+        } else if (other.isInline()) {
             moveFrom(other.ptr);
             other.ptr = nullptr;
         } else {
@@ -218,7 +267,9 @@ struct CValue {
         reset();
         mode = other.mode;
         type = other.type;
-        if (other.isInline()) {
+        if (other.isPart) {
+            takePart(other);
+        } else if (other.isInline()) {
             moveFrom(other.ptr);
             other.ptr = nullptr;
         } else {
@@ -230,17 +281,28 @@ struct CValue {
     ~CValue() { reset(); }
 
     void reset() noexcept {
-        if (ptr && type) {
+        if (ptr && type && !isPart) {
             type->destroyValue(ptr);
             if (!isInline()) ::operator delete(ptr, std::align_val_t{type->align});
-            ptr = nullptr;
         }
+        ptr = nullptr;
+        isPart = false;
     }
 
     bool operator==(const CValue& other) const {
         if (!type || !other.type || type->id != other.type->id) return false;
         if (!ptr || !other.ptr) return ptr == other.ptr;
-        return type->valuesEqual(ptr, other.ptr, mode);
+        if (mode != ATG_COMPARE_AS_WHOLE) return type->valuesEqual(ptr, other.ptr, mode);
+        const auto [whole, wholeMode, offset] = place();
+        return whole->partsEqual(static_cast<const std::byte*>(ptr) - offset,
+                                 static_cast<const std::byte*>(other.ptr) - offset, offset, *type, wholeMode);
+    }
+
+private:
+    void takePart(CValue& other) noexcept {
+        isPart = true;
+        ptr = std::exchange(other.ptr, nullptr);
+        std::memcpy(inlineBuffer, other.inlineBuffer, sizeof(Place));
     }
 };
 

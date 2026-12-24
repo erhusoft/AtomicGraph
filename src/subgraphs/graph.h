@@ -236,8 +236,8 @@ class Graph {
     bool follows(Id id, Id other) const;
     /// Refreshes a view after its source or dependency changes.
     void refreshView(Id id);
-    /// Records changes produced while refreshing a view.
-    void recordViewChanges(Id id);
+    /// Records in the views of `id` whether what they show changed with its value, which was `before`.
+    void recordViewChanges(Id id, const std::any& before);
     /// Detaches readers of an offset attribute.
     void detachOffsetReaders(Id id);
     /// Marks user flags dirty within a subgraph.
@@ -395,7 +395,11 @@ public:
     /// Returns the ``ValueState`` bitmask for attribute `id`.
     ValueState valueState(Id id) const;
     /// Returns `true` if attribute `id` currently has a materialized value.
-    bool hasValue(Id id) const { return node(id).value.has_value(); }
+    bool hasValue(Id id) const { return node(id).hasValue(); }
+    /// Returns the value of attribute `id`, or what it shows of that of its source. Empty if there is none.
+    ///
+    /// The one of a view may point into the value of its source, and is good only until that changes.
+    const std::any& valueOf(Id id) const;
     /// Marks this graph as needing an update.
     void setNeedsUpdate() {
         defaultContext().setNeedsUpdate();
@@ -711,17 +715,24 @@ public:
     Id child(Id id, std::size_t index, std::uint8_t* tagOut = nullptr) const;
     /// Returns `true` if `id` refers to a live attribute in this graph.
     bool contains(Id id) const;
+    /// Returns `true` if attribute `id` has no value of its own: an offset or an indirect.
+    bool isView(Id id) const { return node(id).kind != NodeKind::direct; }
     /// Returns `true` if `id` resolves to a live terminal attribute (false for indirects whose source died).
     bool hasLiveTerminal(Id id) const;
-    /// Creates a type-erased `NodeKind::offset` node (used by the C ABI for POD field projections).
+    /// Creates a type-erased `NodeKind::offset` node (used by the C ABI).
+    /// - Parameter take: Leaves in its second argument the part of the first one, which may point into it.
+    /// - Parameter equal: Compares two parts, both taken out of values of the same attribute.
+    /// - Parameter start: Where the part begins.
+    /// - Parameter fullRange: Whether the part is all of the value, and so changes whenever it does.
     Id createCustomOffset(
         Id owner,
         Id source,
         std::type_index valueType,
         Layout valueLayout,
-        std::function<std::any(const std::any&)> project,
+        TakePart take,
         std::function<bool(const std::any&, const std::any&)> equal,
-        std::size_t start = unknownStart);
+        std::size_t start = unknownStart,
+        bool fullRange = false);
     /// Returns `true` if `id` refers to a live subgraph in this graph.
     bool isLive(Id id) const;
     /// Returns the total number of live attributes (direct, indirect, and offset).
@@ -757,7 +768,7 @@ public:
         };
         if (!node(reader).dirty && findInput(node(reader), source) == std::string::npos) update(true);
         const auto& n = node(source);
-        const bool outdated = n.dirty || n.pendingView || !n.value.has_value();
+        const bool outdated = n.dirty || n.pendingView || !n.hasValue();
         recordDynamicRead(reader, source);
         const bool begins = needsUpdate_ && hasDependencyBehind(source);
         if (!outdated && !begins) return;
@@ -841,7 +852,7 @@ public:
             return std::any_cast<const T&>(n.value);
         }
         beginTransaction(a.id);
-        if (n.dirty || n.pendingView || !n.value.has_value()) update(a.id);
+        if (n.dirty || n.pendingView || !n.hasValue()) update(a.id);
         return stored(a);
     }
     /// Reads a live weak attribute, or returns no value if it has expired.
@@ -958,7 +969,7 @@ public:
         -> Attribute<std::remove_cvref_t<std::invoke_result_t<F&, const Source&>>>;
     /// Returns a const reference to the currently stored value of `a` without triggering an update.
     template<class T> const T& stored(Attribute<T> a) const {
-        return std::any_cast<const T&>(node(a.id).value);
+        return std::any_cast<const T&>(valueOf(a.id));
     }
 };
 }

@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 8u
+#define ATG_ABI_VERSION_MINOR 9u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -97,7 +97,9 @@ typedef enum atg_compare_mode_t {
     ATG_COMPARE_BITWISE = 0,
     ATG_COMPARE_INDIRECT = 1,
     ATG_COMPARE_EQUATABLE_UNLESS_POD = 2,
-    ATG_COMPARE_EQUATABLE_ALWAYS = 3
+    ATG_COMPARE_EQUATABLE_ALWAYS = 3,
+    /// Only for an offset (ABI 1.9): in the mode of the value it is a part of, and as that part of the value.
+    ATG_COMPARE_AS_WHOLE = 4
 } atg_compare_mode_t;
 
 /* =========================================================================
@@ -141,6 +143,18 @@ typedef bool (*atg_equal_fn)(const void* lhs, const void* rhs, void* type_ctx);
 /// - Parameter type_ctx: The context supplied by the type descriptor.
 /// - Returns: Whether the values compare equal.
 typedef bool (*atg_equal_in_mode_fn)(const void* lhs, const void* rhs, atg_compare_mode_t mode, void* type_ctx);
+/// Callback that tests whether the same bytes of two live values are as good as each other in one comparison mode.
+///
+/// It is asked only after the whole values, which are not.
+/// - Parameter lhs: The first value.
+/// - Parameter rhs: The second value.
+/// - Parameter offset: Where the bytes start in both.
+/// - Parameter size: How many bytes count.
+/// - Parameter mode: The mode of the attribute that has the values.
+/// - Parameter type_ctx: The context supplied by the type descriptor.
+/// - Returns: Whether the parts compare equal.
+typedef bool (*atg_equal_in_range_fn)(
+    const void* lhs, const void* rhs, size_t offset, size_t size, atg_compare_mode_t mode, void* type_ctx);
 /// Callback that releases a retained callback or type context.
 /// - Parameter ctx: The context to release exactly once.
 typedef void (*atg_destroy_ctx_fn)(void* ctx);
@@ -159,6 +173,7 @@ typedef struct atg_type_desc_t {
     atg_destroy_ctx_fn destroy_ctx;   /* Optional destructor for type_ctx. */
     atg_move_init_fn move_init;       /* Optional; NULL copies and destroys instead. */
     atg_equal_in_mode_fn equal_in_mode; /* Optional (ABI 1.7); decides in every mode. */
+    atg_equal_in_range_fn equal_in_range; /* Optional (ABI 1.9); NULL compares a part as a value of its own type. */
 } atg_type_desc_t;
 
 /* =========================================================================
@@ -578,12 +593,16 @@ atg_status_t atg_indirect_get_dependency(const atg_graph_t* graph, atg_attr_id_t
 atg_status_t atg_indirect_set_dependency(atg_graph_t* graph, atg_attr_id_t indirect, atg_attr_id_t dep);
 
 /// Creates a typed projection into a source value at a byte offset.
+///
+/// It shows the part where it is, and keeps nothing: what the source lets go of does not live on for it. All of the value
+/// of an offset or of an indirect, compared as the whole, is that attribute itself.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter subgraph: The subgraph identifier used by this operation.
 /// - Parameter source: The source attribute identifier.
-/// - Parameter field_type: The registered type of the projected field.
+/// - Parameter field_type: The registered type of the projected field, which may hold references.
 /// - Parameter byte_offset: The byte offset of the field within the source value.
-/// - Parameter compare_mode: The policy for comparing old and new values.
+/// - Parameter compare_mode: How the old and the new part are compared: as values of the field type in a mode, or as the
+///   source compares that part of its own value (`ATG_COMPARE_AS_WHOLE`).
 /// - Parameter out_attr: Receives the resulting attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_create_offset(
