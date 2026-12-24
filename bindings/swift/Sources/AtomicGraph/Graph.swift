@@ -212,6 +212,9 @@ extension Graph {
     public static func noteRead() { ActiveEvalContext.current?.reads &+= 1 }
 
     /// Suspends the current thread-local graph update token and returns it.
+    ///
+    /// What is read meanwhile is not an input of the rule being computed. Its update has not ended, though: invalidated
+    /// subgraphs and update callbacks wait for it, and cancelling an update that starts meanwhile cancels it too.
     public static func clearUpdate() -> UnsafeMutableRawPointer? {
         guard let active = ActiveEvalContext.current else { return nil }
         // Nothing tells what is read from here on.
@@ -287,7 +290,7 @@ extension Graph {
         return cancelled
     }
 
-    /// Runs a closure without an active graph update context.
+    /// Runs a closure without an active graph update context, as `clearUpdate()` does.
     /// - Parameter body: The work to execute.
     /// - Returns: The value produced by `body`.
     @discardableResult

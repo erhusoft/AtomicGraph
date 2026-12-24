@@ -752,6 +752,9 @@ typedef struct atg_update_token_t {
 } atg_update_token_t;
 
 /// Suspends the active update state of a graph and returns the previous token.
+/// Nothing is recorded as an input meanwhile, and attributes can be read and written as outside of an update. The update
+/// has not ended, though: the teardown of invalidated subgraphs and the update callbacks wait for it, and cancelling an
+/// update that starts meanwhile cancels it too.
 /// - Parameter graph: The graph used by this operation.
 /// - Parameter out_token: Receives the suspended update token.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -773,7 +776,7 @@ atg_status_t atg_graph_has_deadline_passed(atg_graph_t* graph, bool* out_passed)
 atg_status_t atg_graph_cancel_update_if_needed(atg_graph_t* graph);
 /// Checks whether the current attribute's rule body was modified.
 atg_status_t atg_graph_current_was_modified(const atg_graph_t* graph, bool* out_modified);
-/// Runs a callback with the active update temporarily suspended.
+/// Runs a callback with the active update temporarily suspended, as `atg_graph_clear_update` does.
 atg_status_t atg_graph_without_update(atg_graph_t* graph, atg_callback_fn cb, void* user_ctx);
 
 /// Intercepts a dirty update. Call `run(run_ctx)` once before returning.
