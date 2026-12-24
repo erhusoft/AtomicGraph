@@ -195,6 +195,64 @@ void anUpdateCallbackThatFails() {
     CHECK((log == Log{"1", "2"}));
 }
 
+/// What each view depends on has an update of its own, from the outside in, before the one of what they follow.
+void whatViewsDependOnAsksForUpdates() {
+    Graph g;
+    Log log;
+    bool stop = false;
+    const auto a = g.input<int>(g.root(), 1);
+    const auto rule = [&](const char* name, bool asks) {
+        return g.rule<int>(g.root(), [&, a, name, asks](Context& c) -> RuleTask {
+            const int v = co_await c.read(a);
+            log.push_back(name);
+            if (asks) g.setNeedsUpdate();
+            if (asks && stop) g.cancelUpdate();
+            co_return v;
+        });
+    };
+    const auto d = rule("d", true), e = rule("e", true), x = rule("x", false);
+    const auto i = g.indirect(g.root(), x), j = g.indirect(g.root(), i);
+    g.setDependency(i.id, d.id);
+    g.setDependency(j.id, e.id);
+    g.defaultContext().setUpdateCallback([&] { log.push_back("updated"); });
+    CHECK(g.value(j) == 1);
+    CHECK((log == Log{"e", "updated", "d", "updated", "x"}));
+    log.clear();
+    CHECK(g.value(j) == 1);
+    CHECK(log.empty());
+    // One that is cancelled runs only once for each read, and does not stop what comes next.
+    stop = true;
+    g.set(a, 2);
+    CHECK(g.value(j) == 2);
+    CHECK((log == Log{"e", "updated", "d", "updated", "x"}));
+    CHECK(g.isDirty(d.id) && g.isDirty(e.id) && !g.isDirty(x.id));
+    log.clear();
+    // For a rule that reads them they are all part of its update.
+    stop = false;
+    const auto r = copy(g, g.root(), j);
+    CHECK(g.value(r) == 2);
+    CHECK((log == Log{"e", "d"}));
+    CHECK(g.needsUpdate());
+    g.verify();
+}
+
+/// Who is told of an update may end the graph, or the subgraph of the view that is being read.
+void aViewThatGoesBeforeItIsRead() {
+    for (const bool whole : {false, true}) {
+        Graph g;
+        const auto s = g.makeSubgraph(g.root());
+        const auto a = g.input<int>(g.root(), 1), x = copy(g, g.root(), a);
+        const auto d = copy(g, s, a);
+        const auto i = g.indirect(s, x);
+        g.setDependency(i.id, d.id);
+        g.defaultContext().setUpdateCallback([&] { if (whole) g.invalidate(); else g.invalidate(s); });
+        g.setNeedsUpdate();
+        // A subgraph that ends meanwhile still is there for this read.
+        if (whole) rejects([&] { (void)g.value(i); });
+        else CHECK(g.value(i) == 1 && !g.isValid(s) && g.value(x) == 1);
+    }
+}
+
 /// An indirect with a dependency begins an update when it is read, though there is nothing to run.
 void anIndirectWithADependency() {
     Graph g;
@@ -305,6 +363,8 @@ int main() {
     updateCallbacksThatAskForOthers();
     anUpdateCallbackThatFails();
     anIndirectWithADependency();
+    whatViewsDependOnAsksForUpdates();
+    aViewThatGoesBeforeItIsRead();
     contextsEndOneByOne();
     aWriteThatEndsWhatIsWritten();
 }

@@ -189,5 +189,30 @@ int main() {
         g.removeTrace(traceId);
     }
 
+    // What needs the main thread goes on through a view that something else reached before.
+    for (const bool mainFirst : {false, true}) {
+        atg::Graph g;
+        const auto sg = g.root();
+        const auto a = g.input<int>(sg, 1);
+        const auto m = g.rule<int>(sg, [a](atg::Context& c) -> atg::RuleTask { co_return co_await c.read(a); });
+        g.requireMainThread(m.id, true);
+        const auto x = g.rule<int>(sg, [=](atg::Context& c) -> atg::RuleTask {
+            const int first = co_await c.read(mainFirst ? m : a);
+            co_return first + co_await c.read(mainFirst ? a : m);
+        });
+        const auto i = g.indirect(sg, x), j = g.indirect(sg, i);
+        const auto through = [&](atg::Attribute<int> view) {
+            return g.rule<int>(sg, [view](atg::Context& c) -> atg::RuleTask { co_return co_await c.read(view); });
+        };
+        const auto r = through(i), q = through(j);
+        for (int v = 2; v < 5; ++v) {
+            CHECK(g.value(r) == 2 * v - 2 && g.value(q) == 2 * v - 2);
+            for (const auto id : {x.id, r.id, q.id}) CHECK(!atg::hasFlag(g.valueState(id), atg::ValueState::mainThread));
+            g.set(a, v);
+            for (const auto id : {m.id, x.id, r.id, q.id}) CHECK(atg::hasFlag(g.valueState(id), atg::ValueState::mainThread));
+        }
+        g.verify();
+    }
+
     return 0;
 }
