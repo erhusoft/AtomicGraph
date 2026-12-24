@@ -486,7 +486,8 @@ void Graph::update(Id target, bool dependenciesUpdated) {
                 }
                 else {
                     kept = e.source;
-                    if (!f.cancelled && !srcDirty && isView && source) settleView(e.source);
+                    // A view that something else reads for this rule may be of one that has not given its first value yet.
+                    if (!f.cancelled && !srcDirty && isView && source && source->hasValue()) settleView(e.source);
                     if (!f.cancelled) e.seen = node(e.source).version;
                 }
             }

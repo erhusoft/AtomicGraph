@@ -230,9 +230,30 @@ void passesInARule() {
     CHECK(f.g.isDirty(r.id));
     f.said({"r", "x", "after"});
 }
+
+/// A rule runs in a pass while what is read for it, behind a view, still has no value.
+void readForItBeforeThereIsAValue() {
+    Fixture f;
+    const auto s = f.g.makeSubgraph(f.g.root());
+    const auto r = f.g.rule<int>(s, [&](Context& c) -> RuleTask { co_return co_await c.read(f.a); });
+    const auto m = f.g.rule<int>(f.g.root(), [&](Context& c) -> RuleTask {
+        const int v = co_await c.read(f.a);
+        f.g.updateSubgraph(s, 1);
+        co_return v * 10;
+    });
+    const auto view = f.g.indirect(f.g.root(), m);
+    f.g.setFlags(r.id, 1);
+    const int now = f.g.value(f.a);
+    f.g.readInput(r.id, view.id);
+    CHECK(f.g.value(view) == now * 10 && f.g.value(r) == now && !f.g.isDirty(r.id));
+    f.g.set(f.a, now + 1);
+    CHECK(f.g.isDirty(r.id) && f.g.value(r) == now + 1 && f.g.value(view) == (now + 1) * 10);
+    f.g.verify();
+}
 }
 
 int main() {
+    readForItBeforeThereIsAValue();
     cancelledWhileLeftAside();
     cancelledWhereThereIsNothing();
     cancelledByTheHandler();
