@@ -276,7 +276,10 @@ void Graph::update(Id target) {
         stack.pop_back();
     };
     static constexpr ActiveUpdate::Frames functions{
-        [](void* frames) { for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled = true; },
+        [](void* frames) {
+            // To read a view is to read what it depends on and then what it follows: a cancelled one does not stop the next.
+            for (auto& f : *static_cast<std::vector<Frame>*>(frames)) f.cancelled |= !f.view || f.as == Push::input;
+        },
         [](const void* frames) -> std::optional<bool> {
             const auto& all = *static_cast<const std::vector<Frame>*>(frames);
             if (all.empty()) return {};

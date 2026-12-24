@@ -156,6 +156,32 @@ void cancelsWhatItIsPartOf() {
     f.said({"other", "r"});
 }
 
+void cancelledByWhatAViewDependsOn() {
+    Fixture f;
+    bool cancels = true;
+    const auto d = f.rule("d", f.a, [&](int) { if (cancels) f.g.cancelUpdate(); }), x = f.rule("x", f.b);
+    const auto view = f.g.indirect<int>(f.g.root(), x);
+    f.g.setDependency(view.id, d.id);
+    // To read the view goes on with what it follows, which may have no value yet.
+    CHECK(f.g.value(view) == 1);
+    CHECK(f.g.isDirty(d.id) && !f.g.isDirty(x.id));
+    f.said({"d", "x"});
+    f.g.set(f.b, 2);
+    CHECK(f.g.value(view) == 2);
+    f.said({"d", "x"});
+    // For a rule that depends on it, it is one more of its inputs.
+    cancels = false;
+    const auto r = f.rule("r", view);
+    CHECK(f.g.value(r) == 2);
+    f.said({"d", "r"});
+    cancels = true;
+    f.g.set(f.a, 2);
+    f.g.set(f.b, 3);
+    CHECK(f.g.value(r) == 2);
+    CHECK(f.g.isDirty(x.id) && f.g.isDirty(r.id));
+    f.said({"d"});
+}
+
 void passesInARule() {
     Fixture f;
     const auto s = f.g.makeSubgraph(), gone = f.g.makeSubgraph();
@@ -195,5 +221,6 @@ int main() {
     readInItsPlace();
     itsRuleRunsMeanwhile();
     cancelsWhatItIsPartOf();
+    cancelledByWhatAViewDependsOn();
     passesInARule();
 }
