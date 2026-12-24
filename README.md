@@ -147,8 +147,14 @@ the current page. Only blocks of exact size and valid alignment are recycled.
 
 `offset<S,T>` declares a stored field of trivially copyable types;
 the caller guarantees that the range contains a valid `T`. `slice` reads the
-whole value but compares the declared range. Projections of non-trivial
-types are expressed with rules and typed access to their fields.
+whole value but compares the declared range.
+An offset or an indirect keeps no value: it shows that of its source where it is,
+so what the source lets go of does not live on for it. In the C ABI and in Swift
+an offset may show a part with references. It is compared as the whole compares
+that part of its own value (`ATG_COMPARE_AS_WHOLE`, `equal_in_range`): what is all
+in the part by its own `==`, and a piece of something larger by its bytes.
+In Swift `attribute[keyPath:]` is such an offset for a stored property, and a rule
+for any other.
 Mutable indirects allow redirection, reset and a producing dependency.
 Writes to offsets and indirects are rejected.
 
