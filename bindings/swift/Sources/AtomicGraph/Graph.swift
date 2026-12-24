@@ -176,6 +176,28 @@ public final class Graph {
     }
 }
 
+private final class MainThreadWork {
+    let graph: Graph
+    let handler: (() -> Void) -> Void
+    let body: () -> Void
+
+    init(graph: Graph, handler: @escaping (() -> Void) -> Void, body: @escaping () -> Void) {
+        self.graph = graph
+        self.handler = handler
+        self.body = body
+    }
+
+    static func from(_ raw: UnsafeMutableRawPointer) -> MainThreadWork {
+        Unmanaged<MainThreadWork>.fromOpaque(raw).takeUnretainedValue()
+    }
+
+    func ask(_ work: () -> Void) {
+        // A rule that waits for one of its reads is already known in this thread.
+        if ActiveEvalContext.current?.graph === graph { return handler(work) }
+        ThreadUpdate.asking(graph) { handler(work) }
+    }
+}
+
 private final class SavedUpdateToken {
     let activeEval: ActiveEvalContext?
     let cToken: atg_update_token_t?
@@ -216,7 +238,7 @@ extension Graph {
         active.reads &+= 1
         var cTok = atg_update_token_t(updating: false, evaluating: 0)
         atgCheck(atg_graph_clear_update(active.graph.handle, &cTok))
-        ActiveEvalContext.clearCurrent()
+        ActiveEvalContext.leaveAside(active)
         let saved = SavedUpdateToken(activeEval: active, cToken: cTok)
         return Unmanaged.passRetained(saved).toOpaque()
     }
@@ -286,20 +308,50 @@ private struct MapRule<Input, Output>: Rule {
 }
 
 extension Graph {
-    /// Requests cooperative cancellation of the current graph evaluation. A running update is required.
+    /// Requests cooperative cancellation of the updates under way in this thread, of any graph.
+    ///
+    /// An update that was left aside by ``clearUpdate()``, or that waits for the handler of ``withMainThreadHandler(_:do:)``,
+    /// is under way too. In an update callback there is nothing to cancel. Without any update the program stops.
     public static func cancelUpdate() {
-        guard let active = ActiveEvalContext.current else {
+        guard ThreadUpdate.cancelAll() else {
             preconditionFailure("cancelUpdate: no update is currently running")
         }
-        atgCheck(atg_eval_cancel_update(active.cCtx))
     }
 
-    /// Whether the active evaluation has been cancelled; false outside an update.
+    /// Whether the active evaluation has been cancelled, or that which waits for the handler of
+    /// ``withMainThreadHandler(_:do:)``. It is false outside an update, and while it is left aside.
     public static var updateWasCancelled: Bool {
-        guard let active = ActiveEvalContext.current else { return false }
         var cancelled = false
-        atgCheck(atg_eval_was_cancelled(active.cCtx, &cancelled))
+        if let active = ActiveEvalContext.current {
+            atgCheck(atg_eval_was_cancelled(active.cCtx, &cancelled))
+        } else if let waiting = ThreadUpdate.last, !(waiting is ActiveEvalContext) {
+            // In an update callback there is none to ask for.
+            _ = atg_graph_update_was_cancelled(waiting.graph.handle, &cancelled)
+        }
         return cancelled
+    }
+
+    /// Runs a closure with someone to ask for the main thread.
+    ///
+    /// The handler is called when a rule that needs the main thread is about to run, once for each read that has to run one
+    /// of them. It has to call what it is given, in that thread, before it returns: the rest of what that read needs goes on
+    /// there. See ``RuleFlags`` for which rules need it.
+    /// - Parameters:
+    ///   - handler: Called with the work to do in the main thread.
+    ///   - body: The work to execute. What it invalidates ends when it has ended.
+    public func withMainThreadHandler(_ handler: (() -> Void) -> Void, do body: () -> Void) {
+        withoutActuallyEscaping(handler) { handler in
+            withoutActuallyEscaping(body) { body in
+                let work = MainThreadWork(graph: self, handler: handler, body: body)
+                withExtendedLifetime(work) {
+                    atgCheck(atg_graph_with_main_thread_handler(
+                        handle,
+                        { run, runContext, work in MainThreadWork.from(work!).ask { run!(runContext) } },
+                        { MainThreadWork.from($0!).body() },
+                        Unmanaged.passUnretained(work).toOpaque()))
+                }
+            }
+        }
     }
 
     /// Runs a closure without an active graph update context, as `clearUpdate()` does.

@@ -6,7 +6,8 @@
 import CAtomicGraph
 import Foundation
 
-/// The address of the running evaluation of each thread. Every read of an attribute looks at it.
+/// The address of the running evaluation of each thread, or that of the one left aside, with its lowest bit set. Every read
+/// of an attribute looks at it.
 private enum ThreadSlot {
     #if canImport(Darwin) || canImport(Glibc)
     private static let key: pthread_key_t = {
@@ -29,10 +30,59 @@ private enum ThreadSlot {
     #endif
 }
 
-final class ActiveEvalContext {
+/// An update of a graph that is under way in a thread, whether a rule runs in it or not.
+class ThreadUpdate {
     /// The graph being evaluated. Not retained: Foundation may autorelease this context after the thread-local
     /// lookup, and the graph is always alive while one of its rules runs.
     unowned let graph: Graph
+    /// What was in the slot of the thread when it began. It is there again when it ends.
+    fileprivate var outer: UnsafeMutableRawPointer?
+
+    init(graph: Graph) { self.graph = graph }
+
+    private static let asideBit: UInt = 1
+
+    /// The slot for an update that is left aside: nothing that is read is for it.
+    fileprivate static func aside(_ update: ThreadUpdate) -> UnsafeMutableRawPointer? {
+        UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: Unmanaged.passUnretained(update).toOpaque()) | asideBit)
+    }
+
+    @inline(__always) fileprivate static func isAside(_ slot: UnsafeMutableRawPointer) -> Bool {
+        UInt(bitPattern: slot) & asideBit != 0
+    }
+
+    /// The last update that began in this thread and has not ended, be it left aside or not.
+    static var last: ThreadUpdate? { at(ThreadSlot.object) }
+
+    private static func at(_ slot: UnsafeMutableRawPointer?) -> ThreadUpdate? {
+        slot.flatMap { UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: $0) & ~asideBit) }
+            .map { Unmanaged<ThreadUpdate>.fromOpaque($0).takeUnretainedValue() }
+    }
+
+    /// Runs what a graph calls in the middle of an update, and is no rule.
+    static func asking<R>(_ graph: Graph, _ body: () -> R) -> R {
+        let update = ThreadUpdate(graph: graph)
+        update.outer = ThreadSlot.object
+        ThreadSlot.object = aside(update)
+        defer { ThreadSlot.object = update.outer }
+        return withExtendedLifetime(update, body)
+    }
+
+    /// Cancels all the updates of this thread, of whatever graph.
+    /// - Returns: Whether there was any.
+    static func cancelAll() -> Bool {
+        guard var update = last else { return false }
+        atgCheck(atg_graph_cancel_update(update.graph.handle))
+        while let next = at(update.outer) {
+            // Each graph cancels all of its own.
+            if next.graph.handle != update.graph.handle { atgCheck(atg_graph_cancel_update(next.graph.handle)) }
+            update = next
+        }
+        return true
+    }
+}
+
+final class ActiveEvalContext: ThreadUpdate {
     private(set) var cCtx: OpaquePointer
     private(set) var selfId: atg_attr_id_t = 0
     /// Whether the rule has given its output to the C context.
@@ -41,8 +91,8 @@ final class ActiveEvalContext {
     var reads = 0
 
     init(graph: Graph, cCtx: OpaquePointer) {
-        self.graph = graph
         self.cCtx = cCtx
+        super.init(graph: graph)
         begin(cCtx)
     }
 
@@ -54,11 +104,14 @@ final class ActiveEvalContext {
     }
 
     static var current: ActiveEvalContext? {
-        ThreadSlot.object.map { Unmanaged<ActiveEvalContext>.fromOpaque($0).takeUnretainedValue() }
+        guard let slot = ThreadSlot.object, !isAside(slot) else { return nil }
+        return Unmanaged<ActiveEvalContext>.fromOpaque(slot).takeUnretainedValue()
     }
 
-    static func clearCurrent() {
-        ThreadSlot.object = nil
+    /// Leaves aside the current context.
+    /// - Parameter ctx: A context that `with` still keeps.
+    static func leaveAside(_ ctx: ActiveEvalContext) {
+        ThreadSlot.object = aside(ctx)
     }
 
     /// - Parameter ctx: A context that `with` still keeps.
@@ -77,6 +130,7 @@ final class ActiveEvalContext {
         } else {
             context = ActiveEvalContext(graph: graph, cCtx: cCtx)
         }
+        context.outer = prev
         ThreadSlot.object = Unmanaged.passUnretained(context).toOpaque()
         defer {
             ThreadSlot.object = prev

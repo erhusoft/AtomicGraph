@@ -93,9 +93,45 @@ public struct AnyRuleContext {
     public func changedValue<T>(of dep: Attribute<T>) -> (value: T, changed: Bool) {
         graph.changedInputValue(of: dep, for: attribute)
     }
+
+    /// Runs a closure in the place of the rule of the attribute.
+    ///
+    /// What it reads is an input of the attribute, and not of the rule that is running, if any. If the rule of the attribute
+    /// does not read it too, it is so until the rule has run once more. There is no output to give there.
+    /// - Parameter body: The work to execute.
+    public func update(body: () -> Void) {
+        withoutActuallyEscaping(body) { body in
+            let work = WorkInPlace(graph: graph, body: body)
+            withExtendedLifetime(work) {
+                atgCheck(atg_attr_with_evaluation(
+                    graph.handle, attribute.rawValue,
+                    { context, work in
+                        let work = Unmanaged<WorkInPlace>.fromOpaque(work!).takeUnretainedValue()
+                        ActiveEvalContext.with(graph: work.graph, cCtx: context!, work.body)
+                    },
+                    Unmanaged.passUnretained(work).toOpaque()))
+            }
+        }
+    }
+}
+
+private final class WorkInPlace {
+    let graph: Graph
+    let body: () -> Void
+
+    init(graph: Graph, body: @escaping () -> Void) {
+        self.graph = graph
+        self.body = body
+    }
 }
 
 extension RuleContext {
+    /// Runs a closure in the place of the rule of the attribute, as ``AnyRuleContext/update(body:)`` does.
+    /// - Parameter body: The work to execute.
+    public func update(body: () -> Void) {
+        AnyRuleContext(attribute: attribute).update(body: body)
+    }
+
     /// Checks whether any input attribute (excluding `excluding`) changed. Only valid during evaluation.
     /// - Parameter excluding: Attributes to exclude from the check.
     /// - Returns: `true` if any non-excluded input changed.

@@ -52,13 +52,13 @@ public final class GraphContext {
     /// subgraph updates. Subgraphs that it invalidates go later, as in an update.
     /// - Parameter callback: Closure invoked when the context updates.
     public func setUpdateCallback(_ callback: @escaping () -> Void) {
-        let box = Unmanaged.passRetained(UpdateCallbackBox(callback)).toOpaque()
+        let box = Unmanaged.passRetained(UpdateCallbackBox(link, callback)).toOpaque()
         atgCheck(atg_context_set_update_callback(
             cCtx,
             { rawBox in
                 guard let rawBox else { return }
                 let box = Unmanaged<UpdateCallbackBox>.fromOpaque(rawBox).takeUnretainedValue()
-                Graph.withoutUpdate { box.body() }
+                box.run()
             },
             box,
             { rawBox in
@@ -97,8 +97,20 @@ public final class GraphContext {
 }
 
 private final class UpdateCallbackBox {
-    let body: () -> Void
-    init(_ body: @escaping () -> Void) { self.body = body }
+    private let link: GraphLink
+    private let body: () -> Void
+
+    init(_ link: GraphLink, _ body: @escaping () -> Void) {
+        self.link = link
+        self.body = body
+    }
+
+    func run() {
+        Graph.withoutUpdate {
+            guard let graph = link.graphIfAlive else { return body() }
+            ThreadUpdate.asking(graph, body)
+        }
+    }
 }
 
 private final class InvalidationCallbackBox {
