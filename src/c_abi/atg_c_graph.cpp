@@ -140,6 +140,17 @@ atg_status_t atg_context_create_shared(atg_graph_t* graph, atg_context_t** out_c
     }
 }
 
+atg_status_t atg_graph_get_context(atg_graph_t* graph, atg_context_t** out_ctx) {
+    if (!graph || !out_ctx) return setError(ATG_ERR_INVALID_ARG, "null argument");
+    if (graph->graph.isInvalidated()) return setError(ATG_ERR_GRAPH_INVALIDATED, "graph is invalidated");
+    try {
+        *out_ctx = new atg_context{graph, graph->graph.defaultContext().shared_from_this()};
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
 void atg_context_destroy(atg_context_t* ctx) {
     delete ctx;
 }

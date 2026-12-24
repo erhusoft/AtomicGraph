@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 7u
+#define ATG_ABI_VERSION_MINOR 8u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -630,21 +630,29 @@ atg_status_t atg_weak_get_value(
 /// - Parameter out_ctx: Receives the caller-owned shared context.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_create_shared(atg_graph_t* graph, atg_context_t** out_ctx);
-/// Releases a shared graph context.
+/// Gives the context that a graph has from the start, which is that of the subgraphs made with `atg_subgraph_create`.
+/// - Parameter graph: The graph used by this operation.
+/// - Parameter out_ctx: Receives a caller-owned handle to the context.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_graph_get_context(atg_graph_t* graph, atg_context_t** out_ctx);
+/// Releases a handle to a graph context, which ends if it is a shared one.
 /// The context handle must not be used afterward.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 void atg_context_destroy(atg_context_t* ctx);
-/// Invalidates a shared graph context.
+/// Invalidates a graph context, and with it the subgraphs made through it. With the last context of a graph goes the
+/// whole graph.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_invalidate(atg_context_t* ctx);
-/// Creates a subgraph associated with a shared context.
+/// Creates a subgraph associated with a context.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter parent: The parent subgraph identifier.
 /// - Parameter out_subgraph: Receives the new subgraph identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_create_subgraph(atg_context_t* ctx, atg_subgraph_id_t parent, atg_subgraph_id_t* out_subgraph);
 /// Installs a callback for updates requested by a context.
+/// It runs once for each request, when something out of date may be read from outside of any update or a subgraph updates.
+/// Subgraphs that it invalidates go later, as in an update.
 /// The context owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter cb: The callback invoked for matching events.
@@ -653,7 +661,8 @@ atg_status_t atg_context_create_subgraph(atg_context_t* ctx, atg_subgraph_id_t p
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_context_set_update_callback(
     atg_context_t* ctx, atg_callback_fn cb, void* user_ctx, atg_destroy_ctx_fn destroy_ctx);
-/// Installs a callback for attribute invalidation in a context.
+/// Installs a callback for changes that come to a context from another one of the same graph.
+/// It is told of the first one, and of no other until something is read from outside of any update.
 /// The context owns `user_ctx` after successful registration and releases it through `destroy_ctx`.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter cb: The callback invoked for matching events.
@@ -676,7 +685,7 @@ atg_status_t atg_graph_set_needs_update(atg_graph_t* graph);
 /// - Parameter out_value: Receives the requested counter value.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_graph_get_counter(const atg_graph_t* graph, atg_counter_query_t query, uint64_t* out_value);
-/// Reads a diagnostic counter from a shared context.
+/// Reads a diagnostic counter from a context.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter query: The counter to read.
 /// - Parameter out_value: Receives the requested counter value.
