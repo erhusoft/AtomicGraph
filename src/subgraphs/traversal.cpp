@@ -7,6 +7,20 @@
 #include <algorithm>
 #include <unordered_set>
 namespace atg {
+std::vector<Id> Graph::flaggedMembers(Id owner, std::uint8_t flags) const {
+    const auto& members = subgraph(owner).members;
+    std::vector<Id> result;
+    for (auto id = members.rbegin(); id != members.rend(); ++id) if (node(*id).flags & flags) result.push_back(*id);
+    const auto goesBefore = [&](Id a, Id b) {
+        const auto& first = node(a); const auto& second = node(b);
+        if (first.reservation.local != second.reservation.local)
+            return first.reservation.local > second.reservation.local;
+        return first.listSequence > second.listSequence;
+    };
+    // They are in order already unless the flags were given in another one than that of creation.
+    if (!std::is_sorted(result.begin(), result.end(), goesBefore)) std::sort(result.begin(), result.end(), goesBefore);
+    return result;
+}
 void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& body) {
     if (!isValid(root) || !intersects(root, flags)) return;
     auto defer = beginDeferringInvalidation();
@@ -17,15 +31,8 @@ void Graph::forEach(Id root, std::uint8_t flags, const std::function<void(Id)>& 
             auto next = stack.back(); stack.pop_back();
             if (!isValid(next) || subgraph(next).context != context || !visited.insert(next.raw()).second)
                 continue;
-            auto& sg = subgraph(next); std::vector<Id> matching;
-            for (auto id : sg.members) if (node(id).flags & flags) matching.push_back(id);
-            std::sort(matching.begin(), matching.end(), [&](Id a, Id b) {
-                auto& first = node(a); auto& second = node(b);
-                if (first.reservation.local != second.reservation.local)
-                    return first.reservation.local > second.reservation.local;
-                return first.listSequence > second.listSequence;
-            });
-            for (auto id : matching) if (contains(id) && (node(id).flags & flags)) body(id);
+            auto& sg = subgraph(next);
+            for (auto id : flaggedMembers(next, flags)) if (contains(id) && (node(id).flags & flags)) body(id);
             for (auto [child, tag] : sg.children) { (void)tag; stack.push_back(child); }
         }
     } catch (...) { endDeferringInvalidation(defer); throw; }
@@ -68,10 +75,10 @@ void Graph::updateSubgraph(Id root, std::uint8_t flags) {
         auto& sg = subgraph(next);
         while (isValid(next) && (sg.dirtyOwn & flags)) {
             sg.dirtyOwn &= ~flags;
-            auto members = sg.members;
-            for (auto i = members.rbegin(); i != members.rend(); ++i) {
+            // One that loses its flags meanwhile still has its turn. One that gets them waits for the next round.
+            for (auto id : flaggedMembers(next, flags)) {
                 if (!isValid(next)) break;
-                if (contains(*i) && (node(*i).flags & flags) && node(*i).dirty) update(*i);
+                if (contains(id) && node(id).dirty) update(id);
             }
         }
         if (isValid(next) && (sg.dirtyDescendant & flags)) {
