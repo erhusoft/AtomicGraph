@@ -86,7 +86,7 @@ final class ActiveEvalContext: ThreadUpdate {
     private(set) var cCtx: OpaquePointer
     private(set) var selfId: atg_attr_id_t = 0
     /// Whether the rule has given its output to the C context.
-    var hasPendingOutput = false
+    var hasGivenOutput = false
     /// How many times the rule read something, as ``Graph/readCount`` tells it.
     var reads = 0
 
@@ -98,7 +98,7 @@ final class ActiveEvalContext: ThreadUpdate {
 
     private func begin(_ cCtx: OpaquePointer) {
         self.cCtx = cCtx
-        hasPendingOutput = false
+        hasGivenOutput = false
         reads = 0
         atgCheck(atg_eval_self(cCtx, &selfId))
     }
@@ -302,8 +302,8 @@ private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
 
     override func run(_ cCtx: OpaquePointer, in graph: Graph) {
         rule.updateValue()
-        // What there was before, for a rule that gave nothing.
-        if ActiveEvalContext.current?.hasPendingOutput != true { giveOutput(rule.value, to: cCtx) }
+        // One that gives nothing keeps what there was. If there was nothing, to ask for it stops the program.
+        if ActiveEvalContext.current?.hasGivenOutput != true, !rule.hasValue { giveOutput(rule.value, to: cCtx) }
     }
 
     override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
@@ -354,7 +354,6 @@ extension StatefulRule {
     /// Whether the stateful rule currently has a stored output value.
     public var hasValue: Bool {
         guard let active = ActiveEvalContext.current else { return false }
-        if active.hasPendingOutput { return true }
         guard active.selfId != 0 else { return false }
         var hasVal = false
         atgCheck(atg_attr_has_value(active.graph.handle, active.selfId, &hasVal))

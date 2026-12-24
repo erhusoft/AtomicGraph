@@ -472,7 +472,10 @@ atg_status_t atg_eval_poll(
     void* out_value,
     bool* out_ready);
 
-/// Copies a rule output into the current evaluation.
+/// Copies a rule output into the current evaluation. It is the value of the attribute from then on.
+///
+/// A rule may give several. Each one is compared with the one there is, which stays if they are equal; otherwise who reads
+/// the attribute has to run, also if the rule goes back later to the value it had.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter value: The value to copy as the current output.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -480,7 +483,7 @@ atg_status_t atg_eval_set_output(
     atg_eval_ctx_t* ctx,
     const void* value);
 
-/// Moves a rule output into the current evaluation.
+/// Moves a rule output into the current evaluation, as `atg_eval_set_output` copies it.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter value: The value to take; when this succeeds its storage holds nothing, and must not be destroyed.
 /// - Returns: `ATG_OK` on success, or an error status.
@@ -488,7 +491,7 @@ atg_status_t atg_eval_move_output(
     atg_eval_ctx_t* ctx,
     void* value);
 
-/// Copies the output already given to the current evaluation, if any.
+/// Copies the value of the attribute, if the current evaluation has already given one.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
 /// - Parameter expected_type: The expected registered value type.
 /// - Parameter out_value: Uninitialized caller storage; it is populated only when `out_has_value` is true.
@@ -542,12 +545,13 @@ atg_status_t atg_eval_any_inputs_changed(
     const atg_attr_id_t* excluded,
     size_t excluded_count,
     bool* out_changed);
-/// Copies the previously stored output value of the currently evaluating attribute without recording a dependency.
+/// Copies the stored value of the currently evaluating attribute without recording a dependency: the last one that its rule
+/// has given in this evaluation, or else the one from before.
 /// Destroy the copied value only when `out_has_value` is true.
 /// - Parameter ctx: The evaluation context, valid only during its callback.
 /// - Parameter expected_type: The expected registered value type.
 /// - Parameter out_value: Uninitialized caller storage for a copied value.
-/// - Parameter out_has_value: Receives whether a previous value was stored.
+/// - Parameter out_has_value: Receives whether a value was stored.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_eval_get_previous(
     const atg_eval_ctx_t* ctx,

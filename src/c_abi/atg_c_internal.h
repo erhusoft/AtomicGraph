@@ -410,7 +410,9 @@ struct atg_eval_ctx {
     atg::Id selfId;
     const atg_c_abi::TypeRecord* outputType = nullptr;
     atg_compare_mode_t outputMode = ATG_COMPARE_EQUATABLE_UNLESS_POD;
-    std::optional<CValue> output;
+    /// Null when it is not the rule of the attribute that runs.
+    atg::Context* context = nullptr;
+    bool hasGivenOutput = false;
     std::unordered_map<std::uint64_t, CValue> polled;
     bool isResumable = false;
 };

@@ -101,8 +101,6 @@ class Graph {
             std::optional<bool> (*wasCancelled)(const void* frames);
             /// Whether the last rule runs again because of a cycle, if there is any rule.
             std::optional<bool> (*runsAgain)(const void* frames);
-            /// Takes the output that a rule has given before its end, if it is one of theirs.
-            std::any (*takeOutput)(void* frames, Id id);
         };
         void* frames;
         const Frames* functions;
@@ -575,8 +573,7 @@ public:
         static constexpr ActiveUpdate::Frames functions{
             [](void* cancelled) { *static_cast<bool*>(cancelled) = true; },
             [](const void* cancelled) -> std::optional<bool> { return *static_cast<const bool*>(cancelled); },
-            [](const void*) -> std::optional<bool> { return {}; },
-            [](void*, Id) { return std::any{}; }};
+            [](const void*) -> std::optional<bool> { return {}; }};
         struct Guard {
             Graph& graph;
             bool updating;

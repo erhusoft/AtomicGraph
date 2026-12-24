@@ -168,10 +168,6 @@ bool Graph::hasValueInCycle(Id id) {
                                  static_cast<unsigned long long>(id.raw()));
         if (stops) throw std::logic_error("Evaluation cycle");
     }
-    std::any output;
-    for (auto* update = activeUpdate_; update && !output.has_value(); update = update->outer)
-        output = update->functions->takeOutput(update->frames, id);
-    if (output.has_value()) commitValue(id, std::move(output));
     return node(id).value.has_value() || takeInitialValue(id);
 }
 bool Graph::takeInitialValue(Id id) {
@@ -290,13 +286,6 @@ void Graph::update(Id target) {
             for (auto f = all.rbegin(); f != all.rend(); ++f)
                 if (!f->view) return f->again;
             return {};
-        },
-        [](void* frames, Id id) {
-            auto& all = *static_cast<std::vector<Frame>*>(frames);
-            for (auto f = all.rbegin(); f != all.rend(); ++f)
-                if (f->id == id && f->context)
-                    if (auto output = f->context->takeOutput(); output.has_value()) return output;
-            return std::any{};
         }};
     ActiveUpdate active{&stack, &functions, activeUpdate_};
     activeUpdate_ = &active;
@@ -405,6 +394,7 @@ void Graph::update(Id target) {
                 if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
                 f.context = std::make_unique<Context>(*this, f.id);
                 if (traceTable_ && traceTable_->beginNodeUpdate) traceTable_->beginNodeUpdate(f.id);
+                if (traceTable_ && traceTable_->beginValueUpdate) traceTable_->beginValueUpdate(f.id);
                 f.task.emplace(n.evaluate(*f.context)); f.started = true;
             }
             if (f.waiting) {
@@ -441,9 +431,8 @@ void Graph::update(Id target) {
                 if (node(source).dirty || node(source).pendingView) push(source, Push::read);
                 continue;
             }
-            bool committed = false;
-            if (traceTable_ && traceTable_->beginValueUpdate) traceTable_->beginValueUpdate(f.id);
-            if (promise.result) committed = commitValue(f.id, std::move(*promise.result));
+            bool committed = f.context->gaveChange();
+            if (promise.result) committed |= commitValue(f.id, std::move(*promise.result));
             // In a cycle, a view may have been read before with the value of another run.
             if (committed && cycleCount_ != f.cyclesBefore) refreshViews(f.id);
             if (traceTable_ && traceTable_->endValueUpdate) traceTable_->endValueUpdate(f.id, committed);

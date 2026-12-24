@@ -39,6 +39,9 @@ public struct RuleContext<Value> {
     }
 
     /// Gets or sets the rule output while the rule runs, or else the value of the attribute.
+    ///
+    /// What is set is the value of the attribute from then on. If it is equal to the one there is, that one stays;
+    /// otherwise who reads the attribute has to run, also if the rule goes back later to the value it had.
     public var value: Value {
         get {
             if let active = evaluation {
@@ -47,12 +50,7 @@ public struct RuleContext<Value> {
                 let known: Value? = withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
                     let value = buffer.baseAddress!
                     var hasValue = false
-                    if active.hasPendingOutput {
-                        atgCheck(atg_eval_get_output(active.cCtx, tid, value, &hasValue))
-                    }
-                    if !hasValue {
-                        atgCheck(atg_eval_get_previous(active.cCtx, tid, value, &hasValue))
-                    }
+                    atgCheck(atg_eval_get_previous(active.cCtx, tid, value, &hasValue))
                     return hasValue ? value.move() : nil
                 }
                 if let known { return known }
@@ -61,7 +59,7 @@ public struct RuleContext<Value> {
         }
         nonmutating set {
             if let active = evaluation {
-                active.hasPendingOutput = true
+                active.hasGivenOutput = true
                 withUnsafePointer(to: newValue) { ptr in
                     atgCheck(atg_eval_set_output(active.cCtx, ptr))
                 }

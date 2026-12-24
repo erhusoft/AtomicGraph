@@ -13,10 +13,7 @@ atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
     evaluation.outputType = record->type;
     evaluation.outputMode = record->mode;
     evaluation.isResumable = record->resume != nullptr;
-    context.setOutput(&evaluation.output, [](void* output) -> std::any {
-        auto value = std::exchange(*static_cast<std::optional<CValue>*>(output), std::nullopt);
-        return value ? std::any(std::move(*value)) : std::any{};
-    });
+    evaluation.context = &context;
     if (record->eval) record->eval(&evaluation, record->ctx);
     while (evaluation.isResumable) {
         const atg_rule_step_t step = record->resume(&evaluation, record->ctx);
@@ -26,7 +23,7 @@ atg::RuleTask atg_c_abi::RuleFunction::operator()(atg::Context& context) const {
         auto value = co_await context.read(atg::Attribute<CValue>{toId(step.input)});
         evaluation.polled.insert_or_assign(step.input, std::move(value));
     }
-    if (evaluation.output.has_value()) co_return std::move(*evaluation.output);
+    // What it gave is there already.
     co_return atg::keepValue;
 }
 
@@ -262,7 +259,8 @@ atg_status_t atg_eval_set_output(atg_eval_ctx_t* ctx, const void* value) {
     if (ctx->outputType->size > 0 && !value)
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {
-        ctx->output.emplace(ctx->outputType, ctx->outputMode, value);
+        ctx->context->give(CValue(ctx->outputType, ctx->outputMode, value));
+        ctx->hasGivenOutput = true;
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -275,7 +273,8 @@ atg_status_t atg_eval_move_output(atg_eval_ctx_t* ctx, void* value) {
     if (ctx->outputType->size > 0 && !value)
         return setError(ATG_ERR_INVALID_ARG, "value is null");
     try {
-        ctx->output.emplace(ctx->outputType, ctx->outputMode, value, CValue::Moving{});
+        ctx->context->give(CValue(ctx->outputType, ctx->outputMode, value, CValue::Moving{}));
+        ctx->hasGivenOutput = true;
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -289,16 +288,7 @@ atg_status_t atg_eval_get_output(
     bool* out_has_value) {
     if (!ctx || !ctx->outputType || !out_has_value) return setError(ATG_ERR_INVALID_ARG, "null argument");
     *out_has_value = false;
-    if (!ctx->output) return ATG_OK;
-    if (ctx->outputType->id != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
-    if (ctx->outputType->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
-    try {
-        ctx->outputType->copyInit(out_value, ctx->output->ptr);
-        *out_has_value = true;
-        return ATG_OK;
-    } catch (const std::exception& ex) {
-        return translateException(ex);
-    }
+    return ctx->hasGivenOutput ? atg_eval_get_previous(ctx, expected_type, out_value, out_has_value) : ATG_OK;
 }
 
 atg_status_t atg_eval_cancel_update(atg_eval_ctx_t* ctx) {

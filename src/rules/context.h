@@ -11,8 +11,7 @@ namespace atg {
 class Context {
     Graph& graph_;
     Id self_;
-    void* output_ = nullptr;
-    std::any (*takeOutput_)(void* output) = nullptr;
+    bool gaveChange_ = false;
 public:
     /// Creates an evaluation context bound to `graph` and the executing attribute `self`.
     Context(Graph& graph, Id self) : graph_(graph), self_(self) {}
@@ -136,11 +135,13 @@ public:
         }
         return false;
     }
-    /// Says where the rule leaves its output until it ends. In a cycle, those that need it have it before.
-    /// - Parameter take: Gives what there is in `output`, and leaves nothing.
-    void setOutput(void* output, std::any (*take)(void* output)) { output_ = output; takeOutput_ = take; }
-    /// Takes the output that the rule has given, if any.
-    std::any takeOutput() { return output_ ? takeOutput_(output_) : std::any{}; }
+    /// Gives the attribute a value before the rule ends, as many times as there is something to give.
+    ///
+    /// Each one is compared with the one there is, which stays if they are equal. Otherwise the readers of the attribute
+    /// have to run, even if the rule goes back later to the value it had.
+    void give(std::any value) { gaveChange_ |= graph_.commitValue(self_, std::move(value)); }
+    /// Whether some of what ``give`` got was not equal to what there was.
+    bool gaveChange() const { return gaveChange_; }
     /// Returns the ``Id`` of the attribute currently being evaluated.
     Id attribute() const { return self_; }
 };
