@@ -188,8 +188,7 @@ class Graph {
     /// Tells the context of `consumer` that `source`, of another one, has changed, unless it was told of some change since
     /// the last time that something was read from outside.
     void notifyCrossContextInvalidation(Id source, Id consumer);
-    /// Resolves a projection (offset) or indirect attribute to its backing attribute
-    /// for breadth-first searches.
+    /// What a search goes through for `id`: what an offset is a part of, or the attribute itself.
     Id resolveForSearch(Id id) const;
     /// Returns the current subgraph or rejects a missing scope.
     Id requireCurrentSubgraph() const;
@@ -509,10 +508,10 @@ public:
     /// Searches live attributes matching `options` (`SearchOptions`).
     std::vector<Id> findAttributes(const SearchOptions& options = {}) const;
     /// Breadth-first search over dependency edges starting at `start`.
-    /// Projection (offset) and indirect attributes resolve to their backing attribute
-    /// before being visited; the start attribute is visited first and only reachable
-    /// attributes sharing its graph context are traversed unless `traverseGraphContexts`
-    /// is set (native `AGGraphSearch` behavior).
+    /// Only attributes with a value of their own are visited, `start` the first one. In the place of an offset
+    /// goes what it is a part of. An indirect takes its turn without being visited: its input is what it
+    /// follows, and its outputs are who reads it, not who reads what it follows. Only attributes that share the
+    /// graph context of the one before are reached unless `traverseGraphContexts` is set.
     bool breadthFirstSearch(Id start, std::uint32_t options,
                             const std::function<bool(Id)>& predicate);
     /// Returns a human-readable text description of the graph's counters, subgraphs, and attributes.

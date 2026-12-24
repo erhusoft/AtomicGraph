@@ -328,15 +328,9 @@ void Graph::mutateBody(Id id, const std::function<void(std::any&)>& mutator, boo
     }
 }
 
-// Projection and indirect attributes resolve to their backing attribute, transitively,
-// before a search visits them. An indirect without a source resolves to itself.
+// A search sees what an offset is a part of in its place. It goes through an indirect, which has readers of its own.
 Id Graph::resolveForSearch(Id id) const {
-    while (contains(id)) {
-        const auto& n = nodes_.at(id.index());
-        if (n.kind == NodeKind::direct) return id;
-        if (!n.source || !contains(n.source) || n.source == id) return id;
-        id = n.source;
-    }
+    while (contains(id) && nodes_.at(id.index()).kind == NodeKind::offset) id = nodes_.at(id.index()).source;
     return id;
 }
 
@@ -353,7 +347,7 @@ bool Graph::breadthFirstSearch(Id start, std::uint32_t options, const std::funct
         queue.pop_front();
         if (!contains(candidate)) continue;
         const auto& node = nodes_.at(candidate.index());
-        if (node.kind != NodeKind::indirect && predicate(candidate)) return true;
+        if (node.kind == NodeKind::direct && predicate(candidate)) return true;
         const auto candidateContext = subgraph(node.owner).context;
         auto enqueue = [&](Id neighbor) {
             if (!neighbor || !contains(neighbor)) return;
@@ -371,7 +365,8 @@ bool Graph::breadthFirstSearch(Id start, std::uint32_t options, const std::funct
             }
         }
         if (options & searchOutputs) {
-            for (const auto& reader : node.outputs) enqueue(reader);
+            // Those that read a part of it are among them.
+            for (const auto& slot : node.terminalOutputs) enqueue(slot.reader);
         }
     }
     return false;

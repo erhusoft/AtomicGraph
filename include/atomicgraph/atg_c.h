@@ -916,8 +916,9 @@ typedef enum atg_graph_search_options_t {
 } atg_graph_search_options_t;
 /// Return true to stop the search. The predicate must not mutate the graph or start another search.
 typedef bool (*atg_attr_predicate_fn)(atg_attr_id_t attr, void* user_ctx);
-/// Visits reachable attributes breadth-first, starting at `start` or its backing attribute.
-/// With zero options only the resolved start attribute is considered.
+/// Visits the attributes with a value of their own that are reached from `start`, breadth-first and `start` the first one.
+/// In the place of an offset goes what it is a part of. An indirect takes its turn without being visited: its input is what
+/// it follows, and its outputs are who reads it. With zero options only `start` is considered.
 atg_status_t atg_graph_breadth_first_search(
     atg_graph_t* graph, atg_attr_id_t start, uint32_t options, atg_attr_predicate_fn cb,
     void* user_ctx, bool* out_found);
