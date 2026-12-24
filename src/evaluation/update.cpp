@@ -400,7 +400,8 @@ void Graph::update(Id target) {
             if (f.waiting) {
                 // The edge recorded at the suspension is normally still where it was put.
                 auto index = f.waitingIndex;
-                if (index >= n.inputs.size() || n.inputs[index].source != f.waiting) index = findInput(n, f.waiting);
+                if (index >= n.inputs.size() || n.inputs[index].source != f.waiting || n.inputs[index].always)
+                    index = findInput(n, f.waiting).index;
                 if (index != std::string::npos) {
                     auto& e = n.inputs[index];
                     e.changed |= e.seen != node(e.source).version;
@@ -444,6 +445,7 @@ void Graph::update(Id target) {
             // Native prunes unused inputs from the end of the edge vector. A cancelled run leaves them all: it may not have
             // read what the next one needs, and without them there would be no next one.
             const auto unused = [&f](const InputEdge& e) { return !e.read && !e.always && !f.cancelled; };
+            Id kept;
             for (auto it = n.inputs.rbegin(); it != n.inputs.rend(); ++it) {
                 auto& e = *it;
                 // Also of the ones that go: the rule had them while they got out of date. A write behind a view that was read
@@ -459,20 +461,26 @@ void Graph::update(Id target) {
                     && ((source && source->cancelledUpdate && !nodes_.timesInStack(source->id.index()))
                         || f.propagationEpoch != propagationEpoch_);
                 if (srcDirty) anySourceStillDirty = true;
+                const bool wasChanged = e.changed;
+                // A cancelled update preserves input edges' changed/seen state so a real input change
+                // still re-runs on the next read while clearing n.force (AGValueStatePending).
+                if (!f.cancelled && !srcDirty) {
+                    e.changed = false;
+                    if (wasChanged && traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
+                }
                 if (unused(e)) {
                     if (!traces_.empty()) emitTrace(TraceEventKind::removeEdge, f.id, e.source);
                     if (traceTable_ && traceTable_->nodeRemoveEdge) traceTable_->nodeRemoveEdge(f.id, e.source);
                     releaseOutput(e, f.id);
-                    std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
+                    // It may still be there for another reason. Those with the same source are one after another.
+                    const auto next = std::next(it);
+                    if (e.source != kept && (next == n.inputs.rend() || next->source != e.source)) {
+                        std::erase(node(e.source).outputs, f.id); parkIfUnreferenced(e.source);
+                    }
                 }
                 else {
-                    // A cancelled update preserves input edges' changed/seen state so a real input change
-                    // still re-runs on the next read while clearing n.force (AGValueStatePending).
-                    if (!f.cancelled && !srcDirty) {
-                        if (isView && source) settleView(e.source);
-                        e.changed = false;
-                        if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(f.id, e.source, false);
-                    }
+                    kept = e.source;
+                    if (!f.cancelled && !srcDirty && isView && source) settleView(e.source);
                     if (!f.cancelled) e.seen = node(e.source).version;
                 }
             }

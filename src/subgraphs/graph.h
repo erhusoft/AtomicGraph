@@ -209,8 +209,16 @@ class Graph {
     void propagateMainRef(Id consumer, Id source, bool syncMainRef);
     /// Most sorted runs an input vector keeps before they are merged.
     static constexpr std::size_t kMaxInputRuns = 32;
-    /// Returns the index of the edge from `source` among the inputs of `n`, or `npos`.
-    std::size_t findInput(const Node& n, Id source) const;
+    struct FoundInput {
+        /// Where it is, or `npos`.
+        std::size_t index = std::string::npos;
+        /// Whether `source` is among the inputs, be it the one looked for or another.
+        bool isInput = false;
+    };
+    /// Finds the input that a read of `source` by `n` uses. A rule may have others with the same source, given by hand.
+    FoundInput findInput(const Node& n, Id source, bool prefetches = true) const;
+    /// Where the inputs with `source` begin, in those of a node that have been put in order.
+    std::size_t firstInput(const Node& n, Id source) const;
     /// Merges the sorted runs of the inputs of `n` into one sorted vector.
     void settleInputs(Node& n);
     /// Resolves the terminal producer for an attribute output.
@@ -798,7 +806,7 @@ public:
     std::vector<Id> inputs(Id id) const;
     /// Returns the current output attribute IDs of `id`.
     std::vector<Id> outputs(Id id) const { return node(id).outputs; }
-    /// Explicitly registers a dependency edge from `source` to `consumer`.
+    /// Explicitly registers a dependency edge from `source` to `consumer`. It is always one more, also if there are others.
     void addInput(Id consumer, Id source, bool always = false) {
         if (node(consumer).kind != NodeKind::direct) throw std::logic_error("Non-direct reader");
         recordRead(consumer, source, false, always);
@@ -813,7 +821,7 @@ public:
             if (tells && needsUpdate_) drainUpdateCallbacks();
             withoutUpdate([&] { prefetchValue(source); });
         };
-        if (!node(reader).dirty && findInput(node(reader), source) == std::string::npos) update(true);
+        if (!node(reader).dirty && findInput(node(reader), source).index == std::string::npos) update(true);
         const auto& n = node(source);
         const bool outdated = n.dirty || n.pendingView || !n.hasValue();
         recordDynamicRead(reader, source);

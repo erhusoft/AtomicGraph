@@ -512,7 +512,8 @@ int main() {
         alwaysReads = false;
         always.invalidateValue(alwaysReader.id);
         CHECK(always.value(alwaysReader) == 0);
-        CHECK(removed.empty());
+        // What it read was another input, which goes. The one that was given for good is still there.
+        CHECK(removed == std::vector<atg::Id>{alwaysSource.id});
         CHECK(always.inputs(alwaysReader.id) == std::vector<atg::Id>{alwaysSource.id});
         always.removeTrace(trace);
     }

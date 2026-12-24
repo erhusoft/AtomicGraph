@@ -19,7 +19,8 @@ int main() {
     CHECK(!g.body(g.input(g.root(), 1).id).has_value());
     g.addInput(body.id, a.id);
     g.addInput(body.id, a.id);
-    CHECK(g.inputs(body.id).size() == 1);
+    // Each one that is given by hand is an input of its own.
+    CHECK((g.inputs(body.id) == std::vector<atg::Id>{a.id, a.id}));
     CHECK(g.outputs(a.id) == std::vector<atg::Id>{body.id});
     CHECK(g.inputBlock(body.id).size == 10);
     CHECK(g.outputBlock(a.id).size == 8);

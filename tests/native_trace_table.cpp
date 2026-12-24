@@ -175,7 +175,9 @@ int main() {
         reads = false;
         g.invalidateValue(reader.id);
         CHECK(g.value(reader) == 0);
-        CHECK(rec.nodeRemoveEdge.empty()); // The always edge is never pruned.
+        // The always edge is never pruned. The one of the read is another.
+        CHECK((rec.nodeRemoveEdge == std::vector<std::pair<Id, Id>>{{reader.id, source.id}}));
+        CHECK(g.inputs(reader.id) == std::vector<Id>{source.id});
 
         // A dynamic edge created by the body is pruned when the body drops it.
         Graph g2;

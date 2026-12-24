@@ -7,7 +7,8 @@
 #include <algorithm>
 #include <string>
 namespace atg {
-std::size_t Graph::findInput(const Node& n, Id source) const {
+Graph::FoundInput Graph::findInput(const Node& n, Id source, bool prefetches) const {
+    FoundInput result;
     const auto offset = node(source).reservation.offset();
     auto before = [&](const InputEdge& e, std::uint64_t value) { return node(e.source).reservation.offset() < value; };
     for (std::size_t run = 0; run <= n.inputRuns.size(); ++run) {
@@ -15,9 +16,22 @@ std::size_t Graph::findInput(const Node& n, Id source) const {
         auto end = run < n.inputRuns.size() ? n.inputs.begin() + n.inputRuns[run] : n.inputs.end();
         for (auto it = std::lower_bound(begin, end, offset, before);
              it != end && node(it->source).reservation.offset() == offset; ++it)
-            if (it->source == source) return static_cast<std::size_t>(it - n.inputs.begin());
+            if (it->source == source) {
+                result.isInput = true;
+                // What was given by hand to be there always is not what a read uses, nor is one asked for in another way.
+                if (n.kind == NodeKind::direct && (it->always || it->prefetches != prefetches)) continue;
+                result.index = static_cast<std::size_t>(it - n.inputs.begin());
+                return result;
+            }
     }
-    return std::string::npos;
+    return result;
+}
+std::size_t Graph::firstInput(const Node& n, Id source) const {
+    const auto offset = node(source).reservation.offset();
+    const auto first = std::lower_bound(n.inputs.begin(), n.inputs.end(), offset, [&](const InputEdge& e, std::uint64_t value) {
+        return node(e.source).reservation.offset() < value;
+    });
+    return static_cast<std::size_t>(first - n.inputs.begin());
 }
 void Graph::settleInputs(Node& n) {
     if (n.inputRuns.empty()) return;
@@ -69,16 +83,15 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     const bool extends = n.inputs.empty() || node(n.inputs.back().source).reservation.offset() < srcOffset;
     // Every edge has its consumer among the source's outputs, so a short output list without it rules one out.
     const bool knownNew = s.outputs.size() <= 16 && std::find(s.outputs.begin(), s.outputs.end(), consumer) == s.outputs.end();
+    bool isInput = false;
     if (!knownNew && (!extends || !n.inputRuns.empty())) {
-        if (auto found = findInput(n, source); found != std::string::npos) {
-            auto& e = n.inputs[found];
-            e.read |= read; e.always |= always; e.prefetches |= prefetches;
-            if (externalAdd && !read && n.dirty) {
-                e.changed = true;
-                if (traceTable_ && traceTable_->nodeSetEdgePending)
-                    traceTable_->nodeSetEdgePending(consumer, source, true);
-            }
-            return found;
+        const auto found = findInput(n, source, prefetches);
+        isInput = found.isInput;
+        // One that is given by hand is always one more.
+        const bool byHand = n.kind == NodeKind::direct && !read;
+        if (!byHand && found.index != std::string::npos) {
+            n.inputs[found.index].read |= read;
+            return found.index;
         }
     }
     if (n.kind == NodeKind::direct && n.inputs.size() == n.inputCapacity) {
@@ -91,10 +104,17 @@ std::size_t Graph::recordRead(Id consumer, Id source, bool read, bool always, bo
     // What changed before is no news for the new reader, so the next change is to be compared again.
     if (s.projection) s.projection->hasChanged = false;
     auto index = n.inputs.size();
-    n.inputs.push_back(edge); s.outputs.push_back(consumer);
-    if (!extends) {
-        n.inputRuns.push_back(static_cast<std::uint32_t>(index));
-        if (n.inputRuns.size() > kMaxInputRuns) { settleInputs(n); index = findInput(n, source); }
+    if (isInput) {
+        // Of those with the same source, the last one goes first.
+        settleInputs(n);
+        index = firstInput(n, source);
+        n.inputs.insert(n.inputs.begin() + static_cast<std::ptrdiff_t>(index), edge);
+    } else {
+        n.inputs.push_back(edge); s.outputs.push_back(consumer);
+        if (!extends) {
+            n.inputRuns.push_back(static_cast<std::uint32_t>(index));
+            if (n.inputRuns.size() > kMaxInputRuns) { settleInputs(n); index = firstInput(n, source); }
+        }
     }
     s.hasOffsetReaders |= n.kind == NodeKind::offset;
     s.hasUnprefetchedReaders |= !prefetches;
