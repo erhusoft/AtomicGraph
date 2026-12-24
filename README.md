@@ -123,6 +123,14 @@ initial value; `c.previous<T>()`, `c.hasChanged()` and `c.anyInputsChanged()`
 query the context. `co_return atg::keepValue` keeps the value and version.
 Usage errors throw C++ exceptions instead of running Swift preconditions.
 
+A rule that needs itself through others is not an error while there is a value
+to go on with: the one it already had, the output that it has given in this
+run, or the first value that its C descriptor or its Swift type has for this.
+Without any, the rule runs again inside its own run, and the third time it is
+an error. Each cycle is told once in the error output; `ATG_PRINT_CYCLES=0`
+silences it and `ATG_TRAP_CYCLES=1` makes every cycle an error. A rule that
+reads itself directly, and a view that follows itself, always are.
+
 Body and value reservation layouts are separate arguments of
 `input`, `rule` and `stateful`. By default an input body is empty,
 a closure body is `{16,8}` and the value uses `sizeof(T), alignof(T)`.
@@ -181,7 +189,7 @@ changed when the files were split.
 | `subgraphs/subgraph.h` / `subgraph.cpp` | `Subgraph` data, `SubgraphLease`, current-subgraph scope, creation, DAG edges, parent/child/ancestor queries |
 | `subgraphs/context.*`, `flags.cpp`, `traversal.cpp`, `scope.h` | `GraphContext` (including callback order keys `setUpdateCallbackOrderKey`/`clearUpdateCallbackOrderKey`), flag summaries, update traversal, scopes |
 
-**C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header (ABI version 1.5). A type can be registered with `ATG_TYPE_FLAG_LAYOUT_PENDING`: until the adapter calls `atg_type_set_ready`, the engine compares it by bytes, as native does while the layout of a type is still being built. Building the layout and deciding when it is ready belong to the language adapter. A type registered with `ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE` needs no call: its first comparison in each mode is bytewise and the later ones apply that mode. Inside a rule, `atg_eval_read_changed` reports whether a dependency changed and `atg_eval_any_inputs_changed` whether any input outside an excluded list did. `atg_attr_get_rule_ctx` gives an adapter the context of the rule of a living attribute, so it needs no table of its own.
+**C ABI (`src/c_abi/`)**: `include/atomicgraph/atg_c.h` remains the only public header (ABI version 1.6). A type can be registered with `ATG_TYPE_FLAG_LAYOUT_PENDING`: until the adapter calls `atg_type_set_ready`, the engine compares it by bytes, as native does while the layout of a type is still being built. Building the layout and deciding when it is ready belong to the language adapter. A type registered with `ATG_TYPE_FLAG_PUBLISH_AFTER_FIRST_COMPARE` needs no call: its first comparison in each mode is bytewise and the later ones apply that mode. Inside a rule, `atg_eval_read_changed` reports whether a dependency changed and `atg_eval_any_inputs_changed` whether any input outside an excluded list did. `atg_attr_get_rule_ctx` gives an adapter the context of the rule of a living attribute, so it needs no table of its own.
 
 | File | Responsibility |
 |---|---|
