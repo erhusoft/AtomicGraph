@@ -453,11 +453,18 @@ struct RuleFunction {
         record->type = type;
         record->mode = desc.compare_mode;
         if (desc.struct_size >= offsetof(Desc, threads)) record->initialValue = desc.initial_in_cycle;
-        if (desc.struct_size >= sizeof(Desc)) threads = desc.threads;
+        if (desc.struct_size >= offsetof(Desc, threads) + sizeof(desc.threads)) threads = desc.threads;
     }
 
     atg::RuleTask operator()(atg::Context& context) const;
 };
+
+/// What a rule takes by itself in the page of its attribute.
+template<class Desc> atg::Layout bodyLayout(const Desc& desc) {
+    if constexpr (requires { desc.body_alignment; })
+        if (desc.struct_size >= sizeof(Desc) && desc.body_alignment) return {desc.body_size, desc.body_alignment};
+    return {16, 8};
+}
 
 /// Tells the graph in which threads a rule can run.
 inline void declareThreads(atg::Graph& graph, atg::Id rule, uint32_t threads) {

@@ -449,7 +449,7 @@ atg_status_t atg_attr_read_cached(
                 std::optional<CValue> initial;
                 if (desc->initial_value) initial.emplace(type, desc->compare_mode, desc->initial_value);
                 const auto made = graph->graph.stateful<CValue>(
-                    owner, std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
+                    owner, std::move(rule), std::move(initial), bodyLayout(*desc), layout(*type));
                 declareThreads(graph->graph, made.id, threads);
                 return made;
             });

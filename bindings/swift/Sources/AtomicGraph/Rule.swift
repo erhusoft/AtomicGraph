@@ -244,6 +244,8 @@ class RuleRecord {
     fileprivate func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { false }
     /// In which threads the rule can run.
     var flags: RuleFlags { .mainThread }
+    /// What the rule takes by itself, which tells the engine the page of its attribute.
+    fileprivate var layout: (size: Int, alignment: Int) { (16, 8) }
 
     /// Goes on with a rule that can wait for its inputs.
     fileprivate func resume(_ cCtx: OpaquePointer, in graph: Graph) -> atg_rule_step_t { .finished }
@@ -285,6 +287,7 @@ private final class PlainRuleRecord<R: Rule>: RuleRecord {
     override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
 
     override var flags: RuleFlags { R.flags }
+    override var layout: (size: Int, alignment: Int) { (MemoryLayout<R>.size, MemoryLayout<R>.alignment) }
 
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
@@ -309,6 +312,7 @@ private final class StatefulRuleRecord<R: StatefulRule>: RuleRecord {
     override func giveInitialValue(to out: UnsafeMutableRawPointer) -> Bool { give(R.initialValue, to: out) }
 
     override var flags: RuleFlags { R.flags }
+    override var layout: (size: Int, alignment: Int) { (MemoryLayout<R>.size, MemoryLayout<R>.alignment) }
 
     override func mutate<Body>(as bodyType: Body.Type, _ body: (inout Body) -> Void) {
         AtomicGraph.mutate(&rule, as: bodyType, body)
@@ -495,7 +499,9 @@ extension Graph {
                 guard let context, let out else { return false }
                 return RuleRecord.with(context) { record, _ in record.giveInitialValue(to: out) } ?? false
             },
-            threads: record.flags.threads
+            threads: record.flags.threads,
+            body_size: UInt32(clamping: record.layout.size),
+            body_alignment: UInt32(record.layout.alignment)
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_rule(handle, subgraph.id, &desc, &id))

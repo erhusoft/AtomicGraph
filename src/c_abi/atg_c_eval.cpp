@@ -39,14 +39,14 @@ std::any atg_c_abi::initialValue(const atg::Graph& graph, atg::Id id) {
 }
 
 namespace {
-atg_attr_id_t createRule(atg_graph_t* graph, atg_subgraph_id_t subgraph, RuleFunction rule, const void* initialValue) {
+atg_attr_id_t createRule(atg_graph_t* graph, atg_subgraph_id_t subgraph, RuleFunction rule, const void* initialValue, atg::Layout body) {
     const auto type = rule.record->type;
     const auto mode = rule.record->mode;
     const auto threads = rule.threads;
     std::optional<CValue> initial;
     if (initialValue) initial.emplace(type, mode, initialValue);
     auto attribute = graph->graph.stateful<CValue>(
-        toId(subgraph), std::move(rule), std::move(initial), atg::Layout{16, 8}, layout(*type));
+        toId(subgraph), std::move(rule), std::move(initial), body, layout(*type));
     declareThreads(graph->graph, attribute.id, threads);
     graph->attributes.record(attribute.id.raw(), type->id, mode);
     return attribute.id.raw();
@@ -69,7 +69,7 @@ atg_status_t atg_attr_create_rule(
     try {
         RuleFunction rule(graph, type, *desc);
         rule.record->eval = desc->eval;
-        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value);
+        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value, bodyLayout(*desc));
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);
@@ -90,7 +90,7 @@ atg_status_t atg_attr_create_resumable_rule(
     try {
         RuleFunction rule(graph, type, *desc);
         rule.record->resume = desc->resume;
-        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value);
+        *out_attr = createRule(graph, subgraph, std::move(rule), desc->initial_value, bodyLayout(*desc));
         return ATG_OK;
     } catch (const std::exception& ex) {
         return translateException(ex);

@@ -19,7 +19,7 @@ extern "C" {
  * ========================================================================= */
 
 #define ATG_ABI_VERSION_MAJOR 1u
-#define ATG_ABI_VERSION_MINOR 13u
+#define ATG_ABI_VERSION_MINOR 14u
 
 /// Writes the supported C ABI major and minor versions.
 /// - Parameter out_major: Receives the ABI major version.
@@ -238,6 +238,9 @@ typedef struct atg_rule_desc_t {
     const void* initial_value;      /* Optional initial value (copied via copy_init). */
     atg_rule_initial_value_fn initial_in_cycle; /* Optional (ABI 1.6). */
     uint32_t threads;               /* Bits of atg_rule_threads_t (ABI 1.10). */
+    /// Bytes that the rule itself takes and their alignment, which tell the page that it is in (ABI 1.14).
+    /// With an alignment of 0 it is as a closure: 16 bytes aligned to 8.
+    uint32_t body_size, body_alignment;
 } atg_rule_desc_t;
 
 /// Result kind returned by a resumable rule step.
