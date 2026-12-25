@@ -23,7 +23,8 @@ void Graph::releaseOutput(const InputEdge& edge, Id reader) {
     if (!contains(edge.outputTarget)) return;
     auto& target = node(edge.outputTarget);
     auto& outputs = target.terminalOutputs;
-    auto position = std::find(outputs.begin(), outputs.end(), OutputEdge{reader, edge.source});
+    auto position = std::find_if(outputs.begin(), outputs.end(),
+        [slot = OutputEdge{reader, edge.source}](const auto& other) { return other == slot; });
     if (position == outputs.end()) return;
     // Native slots are keyed by reader. Keep the input associated with the surviving slot
     // when two edges from the same reader into this producer use different projections.

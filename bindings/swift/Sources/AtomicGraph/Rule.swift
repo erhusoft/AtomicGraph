@@ -174,8 +174,8 @@ public struct RuleFlags: OptionSet, Hashable, Sendable {
     public static let asyncThread = RuleFlags(rawValue: 1 << 5)
 
     fileprivate var threads: UInt32 {
-        (contains(.mainThread) ? ATG_RULE_MAIN_THREAD.rawValue : ATG_RULE_ANY_THREAD.rawValue)
-            | (contains(.asyncThread) ? ATG_RULE_ASYNC.rawValue : 0)
+        UInt32(contains(.mainThread) ? ATG_RULE_MAIN_THREAD.rawValue : ATG_RULE_ANY_THREAD.rawValue)
+            | UInt32(contains(.asyncThread) ? ATG_RULE_ASYNC.rawValue : 0)
     }
 }
 
@@ -529,7 +529,7 @@ extension Graph {
             destroy_ctx: { RuleRecord.release($0) },
             initial_value: nil,
             initial_in_cycle: nil,
-            threads: ATG_RULE_MAIN_THREAD.rawValue
+            threads: UInt32(ATG_RULE_MAIN_THREAD.rawValue)
         )
         var id: atg_attr_id_t = 0
         atgCheck(atg_attr_create_resumable_rule(handle, sg.id, &desc, &id))

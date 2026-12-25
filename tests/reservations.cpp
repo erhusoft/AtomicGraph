@@ -18,7 +18,7 @@ void edgeGrowth(bool separate) {
     CHECK(g.reservation(inputs[1].id).start == 88);
     CHECK(g.reservation(inputs[2].id).start == 128);
     auto nextReader = g.input<std::int64_t>(readerOwner, 9);
-    CHECK(g.reservation(nextReader.id).start == (separate ? 120 : 272));
+    CHECK(g.reservation(nextReader.id).start == (separate ? 120u : 272u));
     if (separate) {
         auto nextSource = g.input<std::int64_t>(sourceOwner, 9);
         CHECK(g.reservation(nextSource.id).start == 192);

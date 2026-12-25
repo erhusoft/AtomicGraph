@@ -126,9 +126,9 @@ struct Projection {
     const TakePart& taker() const { return part ? part->take : take; }
     /// What is seen when the value of the source is `whole`, left in `place` unless it is all of it.
     const std::any& of(const std::any& whole, std::any& place) const {
-        const auto& take = taker();
-        if (!take) return whole;
-        take(whole, place);
+        const auto& taken = taker();
+        if (!taken) return whole;
+        taken(whole, place);
         return place;
     }
 };

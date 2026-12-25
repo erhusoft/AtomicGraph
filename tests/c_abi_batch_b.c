@@ -6,6 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define TRACE_PATH "atg_c_abi_batch_b.ag-trace"
+#else
+#define TRACE_PATH "/tmp/atg_c_abi_batch_b.ag-trace"
+#endif
+
 #define CHECK(cond) \
     do { \
         if (!(cond)) { \
@@ -119,7 +125,7 @@ int main(void) {
     /* 4. Live tracing recorder. */
     bool active = true;
     CHECK(atg_trace_is_active(g, &active) == ATG_OK && !active);
-    CHECK(atg_trace_start(g, "/tmp/atg_c_abi_batch_b.ag-trace", ATG_TRACE_MASK_ALL) == ATG_OK);
+    CHECK(atg_trace_start(g, TRACE_PATH, ATG_TRACE_MASK_ALL) == ATG_OK);
     CHECK(atg_trace_is_active(g, &active) == ATG_OK && active);
     CHECK(atg_trace_event_enabled(g, (atg_trace_mask_t)1 << ATG_TRACE_SET_VALUE, &active) == ATG_OK && active);
 
@@ -129,9 +135,9 @@ int main(void) {
     CHECK(atg_trace_sync(g) == ATG_OK);
     atg_string_t path = {NULL, 0};
     CHECK(atg_trace_copy_path(g, &path) == ATG_OK);
-    CHECK(strcmp(path.data, "/tmp/atg_c_abi_batch_b.ag-trace") == 0);
+    CHECK(strcmp(path.data, TRACE_PATH) == 0);
     atg_string_free(path);
-    FILE* f = fopen("/tmp/atg_c_abi_batch_b.ag-trace", "r");
+    FILE* f = fopen(TRACE_PATH, "r");
     CHECK(f != NULL);
     char header[32] = {0};
     CHECK(fgets(header, sizeof(header), f) == header);
@@ -224,7 +230,7 @@ int main(void) {
 
     atg_graph_destroy(g);
     g = NULL;
-    remove("/tmp/atg_c_abi_batch_b.ag-trace");
+    remove(TRACE_PATH);
     printf("c_abi_batch_b: all checks passed\n");
     return 0;
 }

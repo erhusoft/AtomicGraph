@@ -10,7 +10,7 @@ struct UpdateLeftAsideTests {
     private func isDirty<T>(_ attribute: Attribute<T>) -> Bool {
         var state: UInt8 = 0
         atgCheck(atg_attr_get_value_state(attribute.graph.handle, attribute.id, &state))
-        return UInt32(state) & ATG_VALUE_STATE_DIRTY.rawValue != 0
+        return UInt32(state) & UInt32(ATG_VALUE_STATE_DIRTY.rawValue) != 0
     }
 
     @Test func cancellingReachesTheUpdateThatWasLeftAside() {

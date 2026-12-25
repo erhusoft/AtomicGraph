@@ -42,7 +42,7 @@ struct RuleFlagsTests {
             let a = Attribute(value: 1), main = Attribute(Plain(of: a)), anywhere = Attribute(Anywhere(of: a))
             #expect(Plain.flags == .mainThread && Async.flags == .asyncThread)
             #expect(asked(anywhere) == 0 && asked(main) == 1)
-            let needs = ATG_VALUE_STATE_REQUIRES_MAIN_THREAD.rawValue
+            let needs = UInt32(ATG_VALUE_STATE_REQUIRES_MAIN_THREAD.rawValue)
             #expect(state(main) & needs != 0 && state(anywhere) & needs == 0 && state(a) & needs == 0)
             // Neither a closure that maps a value nor a part of one that is calculated need it.
             #expect(asked(graph.makeMap(a) { $0 + 1 }) == 0 && asked(a[keyPath: \.magnitude.trailingZeroBitCount]) == 0)
@@ -55,7 +55,7 @@ struct RuleFlagsTests {
         Subgraph(graph: graph).apply {
             let list = Attribute(List(of: Attribute(value: 1))), copy = Attribute(Copy(of: list)), async = Attribute(Async(of: list))
             #expect(copy.value == [1] && async.value == [1])
-            let references = ATG_VALUE_STATE_MAIN_REF.rawValue
+            let references = UInt32(ATG_VALUE_STATE_MAIN_REF.rawValue)
             #expect(state(list) & references != 0 && state(copy) & references != 0 && state(async) & references == 0)
         }
     }
