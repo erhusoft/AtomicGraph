@@ -74,7 +74,8 @@ struct ContentEqualityTests {
         #expect(areEqual(Kind.content([.value(label(1)), .nothing]), .content([.value(label(1)), .nothing])))
         #expect(!areEqual(Kind.content([.value(label(1)), .nothing]), .content([.value(label(2)), .nothing])))
         #expect(!areEqual(Kind.content([]), .empty))
-        func action(_ title: String) -> () -> Void { { _ = title.count } }
+        // Optimized, each call could have a closure of its own.
+        @inline(never) @_optimize(none) func action(_ title: String) -> () -> Void { { _ = title.count } }
         #expect(areEqual(Kind.action(action(text(1))), .action(action(text(1)))))
         #expect(!areEqual(Kind.action(action(text(1))), .action(action(text(2)))))
 
