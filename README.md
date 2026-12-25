@@ -333,7 +333,7 @@ ignored by git, and the images in `assets/`.
 | `bindings/swift/Tests/AtomicGraphTests/Block2AdapterTests.swift` | 123 |
 | `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
 | `bindings/swift/Tests/AtomicGraphTests/Block4AdapterTests.swift` | 110 |
-| `bindings/swift/Tests/AtomicGraphTests/ContentEqualityTests.swift` | 399 |
+| `bindings/swift/Tests/AtomicGraphTests/ContentEqualityTests.swift` | 400 |
 | `bindings/swift/Tests/AtomicGraphTests/CycleTests.swift` | 68 |
 | `bindings/swift/Tests/AtomicGraphTests/GivenValueTests.swift` | 84 |
 | `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 136 |
@@ -487,7 +487,7 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, Release (`-O3`), ThreadSanitizer, and ASan with UBSan, with **75/75 CTest** in each. **85/85 Swift tests** pass in debug builds and 84/85 in optimized ones, where two equal closures stored in an enum can be taken for different ones.
+- **macOS arm64** (Apple Clang): Debug, Release (`-O3`), ThreadSanitizer, and ASan with UBSan, with **75/75 CTest** in each. **85/85 Swift tests** pass in debug and optimized builds.
 - **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the 25-target snapshot) and **10/10 Swift tests**. That snapshot is earlier than v0.1.0, and Windows has not been tested since.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.
