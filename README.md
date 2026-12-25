@@ -297,8 +297,8 @@ Commands for each phase: `cmake -S . -B build`, `cmake --build build -j 4`,
 followed by `python3 tests/verify.py stepN`. Each run of the script configures,
 builds and runs CTest in normal, ASan and UBSan, in that order.
 The lifecycle extensions passed 8/8 in all three configurations.
-The current suite contains 49 CTest targets (38 C++ suites, 9 C ABI tests and 2 nesting probes).
-Debug, ASan, UBSan and Release each passed 49/49 tests.
+The current suite contains 75 CTest targets (57 C++ suites, 16 C ABI tests and 2 nesting probes).
+Debug, Release, ThreadSanitizer, and ASan with UBSan each passed 75/75 tests.
 
 The suites use synthetic scenarios to test identity, graph updates, invalidation,
 edge tracking, cache reuse, contexts, and indirect and offset attributes.
@@ -308,129 +308,165 @@ Graphs are also created, used and destroyed concurrently on eight threads.
 ## Files and lines
 
 Counts exclude local material and generated build artifacts, which are
-ignored by git.
+ignored by git, and the images in `assets/`.
 
 | File | Lines |
 |---|---:|
 | `.gitignore` | 12 |
-| `CMakeLists.txt` | 127 |
+| `CMakeLists.txt` | 170 |
 | `LICENSE` | 202 |
-| `README.md` | 446 |
+| `README.md` | 499 |
 | `bindings/swift/Package.swift` | 50 |
-| `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 223 |
-| `bindings/swift/Sources/AtomicGraph/Graph.swift` | 417 |
-| `bindings/swift/Sources/AtomicGraph/GraphContext.swift` | 96 |
-| `bindings/swift/Sources/AtomicGraph/IndirectAndOffset.swift` | 203 |
-| `bindings/swift/Sources/AtomicGraph/Rule.swift` | 382 |
-| `bindings/swift/Sources/AtomicGraph/RuleContext.swift` | 128 |
-| `bindings/swift/Sources/AtomicGraph/Subgraph.swift` | 203 |
+| `bindings/swift/Sources/AtomicGraph/Attribute.swift` | 231 |
+| `bindings/swift/Sources/AtomicGraph/ContentEquality.swift` | 732 |
+| `bindings/swift/Sources/AtomicGraph/Graph.swift` | 553 |
+| `bindings/swift/Sources/AtomicGraph/GraphContext.swift` | 122 |
+| `bindings/swift/Sources/AtomicGraph/IndirectAndOffset.swift` | 211 |
+| `bindings/swift/Sources/AtomicGraph/Rule.swift` | 554 |
+| `bindings/swift/Sources/AtomicGraph/RuleContext.swift` | 147 |
+| `bindings/swift/Sources/AtomicGraph/Subgraph.swift` | 230 |
 | `bindings/swift/Sources/AtomicGraph/Trace.swift` | 59 |
-| `bindings/swift/Sources/AtomicGraph/TypeBridge.swift` | 118 |
+| `bindings/swift/Sources/AtomicGraph/TypeBridge.swift` | 172 |
 | `bindings/swift/Sources/CAtomicGraph/include/CAtomicGraph.h` | 6 |
 | `bindings/swift/Sources/CAtomicGraph/module.modulemap` | 4 |
 | `bindings/swift/Tests/AtomicGraphTests/Block1AdapterTests.swift` | 123 |
-| `bindings/swift/Tests/AtomicGraphTests/Block2AdapterTests.swift` | 100 |
+| `bindings/swift/Tests/AtomicGraphTests/Block2AdapterTests.swift` | 123 |
 | `bindings/swift/Tests/AtomicGraphTests/Block3AdapterTests.swift` | 58 |
 | `bindings/swift/Tests/AtomicGraphTests/Block4AdapterTests.swift` | 110 |
-| `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 103 |
-| `include/atomicgraph/atg_c.h` | 1247 |
+| `bindings/swift/Tests/AtomicGraphTests/ContentEqualityTests.swift` | 399 |
+| `bindings/swift/Tests/AtomicGraphTests/CycleTests.swift` | 68 |
+| `bindings/swift/Tests/AtomicGraphTests/GivenValueTests.swift` | 84 |
+| `bindings/swift/Tests/AtomicGraphTests/GraphLifetimeTests.swift` | 136 |
+| `bindings/swift/Tests/AtomicGraphTests/InputValueTests.swift` | 104 |
+| `bindings/swift/Tests/AtomicGraphTests/LetGoTests.swift` | 87 |
+| `bindings/swift/Tests/AtomicGraphTests/PartTests.swift` | 111 |
+| `bindings/swift/Tests/AtomicGraphTests/RuleFlagsTests.swift` | 62 |
+| `bindings/swift/Tests/AtomicGraphTests/SharedGraphTests.swift` | 195 |
+| `bindings/swift/Tests/AtomicGraphTests/UpdateLeftAsideTests.swift` | 165 |
+| `include/atomicgraph/atg_c.h` | 1472 |
 | `src/attributes/any_attribute.h` | 111 |
-| `src/attributes/attribute.h` | 157 |
-| `src/attributes/edges.cpp` | 126 |
-| `src/attributes/node.h` | 117 |
-| `src/c_abi/atg_c_attr.cpp` | 463 |
-| `src/c_abi/atg_c_eval.cpp` | 288 |
-| `src/c_abi/atg_c_graph.cpp` | 393 |
-| `src/c_abi/atg_c_internal.h` | 295 |
-| `src/c_abi/atg_c_subgraph.cpp` | 189 |
+| `src/attributes/attribute.h` | 159 |
+| `src/attributes/edges.cpp` | 145 |
+| `src/attributes/node.h` | 188 |
+| `src/c_abi/atg_c_attr.cpp` | 482 |
+| `src/c_abi/atg_c_eval.cpp` | 350 |
+| `src/c_abi/atg_c_graph.cpp` | 437 |
+| `src/c_abi/atg_c_internal.h` | 479 |
+| `src/c_abi/atg_c_subgraph.cpp` | 227 |
 | `src/c_abi/atg_c_trace.cpp` | 592 |
-| `src/cache/access.h` | 38 |
-| `src/cache/collection.cpp` | 148 |
+| `src/cache/access.h` | 41 |
+| `src/cache/collection.cpp` | 140 |
 | `src/cache/node_cache.h` | 137 |
 | `src/debug/description.cpp` | 256 |
 | `src/debug/description.h` | 34 |
 | `src/debug/server.cpp` | 310 |
 | `src/debug/server.h` | 41 |
 | `src/debug/verify.cpp` | 118 |
-| `src/evaluation/update.cpp` | 399 |
-| `src/identity/id.h` | 49 |
-| `src/invalidation/invalidate.cpp` | 209 |
-| `src/invalidation/values.cpp` | 40 |
-| `src/offsets/access.h` | 70 |
-| `src/offsets/changes.cpp` | 24 |
+| `src/evaluation/update.cpp` | 533 |
+| `src/identity/graph_tag.h` | 58 |
+| `src/identity/id.h` | 40 |
+| `src/invalidation/invalidate.cpp` | 239 |
+| `src/invalidation/values.cpp` | 45 |
+| `src/offsets/access.h` | 75 |
+| `src/offsets/changes.cpp` | 49 |
 | `src/offsets/detach.cpp` | 32 |
-| `src/offsets/views.cpp` | 100 |
+| `src/offsets/views.cpp` | 223 |
 | `src/pages/pool.h` | 125 |
-| `src/pages/zone.h` | 127 |
+| `src/pages/zone.h` | 134 |
 | `src/rules/combinators.h` | 86 |
-| `src/rules/context.h` | 140 |
+| `src/rules/context.h` | 153 |
 | `src/rules/task.h` | 74 |
-| `src/storage/node_table.h` | 117 |
+| `src/storage/node_table.h` | 129 |
 | `src/subgraphs/context.cpp` | 63 |
-| `src/subgraphs/context.h` | 79 |
-| `src/subgraphs/flags.cpp` | 47 |
-| `src/subgraphs/graph.cpp` | 403 |
-| `src/subgraphs/graph.h` | 871 |
+| `src/subgraphs/context.h` | 83 |
+| `src/subgraphs/flags.cpp` | 51 |
+| `src/subgraphs/graph.cpp` | 427 |
+| `src/subgraphs/graph.h` | 1067 |
 | `src/subgraphs/scope.h` | 63 |
-| `src/subgraphs/subgraph.cpp` | 164 |
-| `src/subgraphs/subgraph.h` | 57 |
-| `src/subgraphs/traversal.cpp` | 69 |
+| `src/subgraphs/subgraph.cpp` | 163 |
+| `src/subgraphs/subgraph.h` | 76 |
+| `src/subgraphs/traversal.cpp` | 103 |
 | `src/tracing/trace.cpp` | 261 |
 | `src/tracing/trace.h` | 229 |
 | `src/tree/tree.cpp` | 81 |
 | `src/tree/tree.h` | 48 |
+| `tests/attribute_table.cpp` | 79 |
 | `tests/base.cpp` | 7 |
 | `tests/bench.cpp` | 191 |
-| `tests/c_abi_adapter_support.c` | 114 |
+| `tests/c_abi_adapter_support.c` | 162 |
 | `tests/c_abi_batch_b.c` | 230 |
 | `tests/c_abi_block1.c` | 614 |
-| `tests/c_abi_block2.c` | 283 |
+| `tests/c_abi_block2.c` | 301 |
 | `tests/c_abi_block3.c` | 189 |
 | `tests/c_abi_cold_layout.c` | 63 |
-| `tests/c_abi_introspection.c` | 233 |
+| `tests/c_abi_cycles.c` | 101 |
+| `tests/c_abi_given_values.c` | 95 |
+| `tests/c_abi_input_value.c` | 80 |
+| `tests/c_abi_introspection.c` | 245 |
+| `tests/c_abi_let_go.c` | 77 |
 | `tests/c_abi_native_trace.c` | 115 |
 | `tests/c_abi_parity_fixes.c` | 191 |
+| `tests/c_abi_rule_threads.c` | 111 |
+| `tests/c_abi_updates_left_aside.c` | 121 |
+| `tests/c_abi_validity.c` | 45 |
 | `tests/cancellation.cpp` | 102 |
 | `tests/check.h` | 12 |
-| `tests/compute_parity.cpp` | 595 |
+| `tests/compute_parity.cpp` | 596 |
 | `tests/concurrent_graphs.cpp` | 29 |
+| `tests/context_callbacks.cpp` | 370 |
 | `tests/contexts_scopes_combinators.cpp` | 240 |
-| `tests/counters_state_handles.cpp` | 216 |
-| `tests/cross_context_invalidation.cpp` | 302 |
-| `tests/dependencies.cpp` | 173 |
+| `tests/counters_state_handles.cpp` | 254 |
+| `tests/cross_context_invalidation.cpp` | 304 |
+| `tests/cycles.cpp` | 123 |
+| `tests/dependencies.cpp` | 201 |
 | `tests/dirty_walk_stop.cpp` | 69 |
 | `tests/disconnect_order.cpp` | 68 |
 | `tests/evaluation.cpp` | 173 |
 | `tests/falling_owner_frames.cpp` | 40 |
 | `tests/falling_owner_reads.cpp` | 106 |
+| `tests/given_values.cpp` | 135 |
 | `tests/graph_dict_v2.cpp` | 50 |
-| `tests/hito5_core_extras.cpp` | 172 |
+| `tests/hito5_core_extras.cpp` | 174 |
 | `tests/hito6_subgraph_indirect.cpp` | 126 |
 | `tests/hito7_trace_profile_archive.cpp` | 131 |
 | `tests/hito8_debug_server.cpp` | 121 |
 | `tests/identity.cpp` | 17 |
 | `tests/indirect_source_once.cpp` | 62 |
+| `tests/input_reads.cpp` | 205 |
 | `tests/input_runs.cpp` | 62 |
 | `tests/invalid_owner_dirty.cpp` | 31 |
+| `tests/invalidate_all.cpp` | 104 |
 | `tests/invalidation_cache.cpp` | 159 |
 | `tests/invalidation_order.cpp` | 56 |
 | `tests/late_reader.cpp` | 38 |
+| `tests/let_go.cpp` | 152 |
 | `tests/lifecycle.cpp` | 170 |
-| `tests/main_ref_sync.cpp` | 193 |
+| `tests/lost_sources.cpp` | 198 |
+| `tests/main_ref_sync.cpp` | 218 |
+| `tests/main_thread_handler.cpp` | 223 |
+| `tests/many_graphs.cpp` | 92 |
 | `tests/native_nesting_probe.cpp` | 72 |
-| `tests/native_trace_table.cpp` | 412 |
+| `tests/native_trace_table.cpp` | 414 |
 | `tests/offsets.cpp` | 116 |
 | `tests/output_slots.cpp` | 96 |
 | `tests/page_cursor.cpp` | 101 |
 | `tests/pages.cpp` | 48 |
 | `tests/parity_7934bf0.cpp` | 133 |
+| `tests/pass_order.cpp` | 141 |
 | `tests/ranges.cpp` | 40 |
-| `tests/reservations.cpp` | 36 |
-| `tests/subgraphs.cpp` | 44 |
+| `tests/release_order.cpp` | 160 |
+| `tests/reservations.cpp` | 42 |
+| `tests/search_order.cpp` | 112 |
+| `tests/shown_parts.cpp` | 321 |
+| `tests/subgraph_loops.cpp` | 152 |
+| `tests/subgraphs.cpp` | 46 |
+| `tests/suspended_update.cpp` | 161 |
 | `tests/tracing_tree_debug.cpp` | 145 |
 | `tests/update_introspection.cpp` | 143 |
 | `tests/updates.cpp` | 142 |
+| `tests/updates_left_aside.cpp` | 266 |
 | `tests/verify.py` | 25 |
+| `tests/write_behind_views.cpp` | 111 |
 
 ## Folder tree
 
@@ -451,8 +487,8 @@ AtomicGraph/
 ## Limits of what was verified
 
 Verified on:
-- **macOS arm64** (Apple Clang): Debug, ASan, UBSan, ThreadSanitizer and Release (`-O3`), with **49/49 CTest** in Debug, ASan, UBSan and Release and **22/22 Swift tests**.
-- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the 25-target snapshot) and **10/10 Swift tests**.
+- **macOS arm64** (Apple Clang): Debug, Release (`-O3`), ThreadSanitizer, and ASan with UBSan, with **75/75 CTest** in each. **85/85 Swift tests** pass in debug builds and 84/85 in optimized ones, where two equal closures stored in an enum can be taken for different ones.
+- **Windows ARM64 VM** (Parallels on Mac mini M1; Clang 21.1.6, MSVC 19.51, Swift 6.4.1): Debug, Release, Clang UBSan (`/MT`), and MSVC ASan, with **25/25 CTest** in each configuration (the 25-target snapshot) and **10/10 Swift tests**. That snapshot is earlier than v0.1.0, and Windows has not been tested since.
 
 The C ABI is in `include/atomicgraph/atg_c.h`. Sharing one graph between threads and Swift `Comparison`/reflection remain outside the current scope.
 
