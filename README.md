@@ -307,7 +307,7 @@ Graphs are also created, used and destroyed concurrently on eight threads.
 
 ## Files and lines
 
-Counts exclude local probe material and generated build artifacts, which are
+Counts exclude local material and generated build artifacts, which are
 ignored by git.
 
 | File | Lines |
