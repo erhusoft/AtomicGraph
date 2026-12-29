@@ -48,9 +48,9 @@ static void on_begin_node_update(void* ctx, atg_attr_id_t a) {
     (void)ctx; (void)a;
     ++n_begin_node;
 }
-static void on_end_node_update(void* ctx, atg_attr_id_t a, bool changed) {
+static void on_end_node_update(void* ctx, atg_attr_id_t a, bool status) {
     (void)ctx; (void)a;
-    if (changed) ++n_end_node;
+    if (!status) ++n_end_node;
 }
 
 int main(void) {

@@ -15,16 +15,17 @@ void Graph::invalidateValue(Id id, bool again) {
         // With no value before, all that is seen of it is another one.
         recordViewChanges(id, {});
         if (traceTable_ && traceTable_->nodeMarkValue) traceTable_->nodeMarkValue(id);
+        markDirectOutputsPending(id);
         return propagate(id);
     }
     const bool wasDirty = n.dirty;
     if (n.evaluate) n.bodyModified = true;
     n.dirty = true; n.force = true;
     if (!wasDirty && !traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, id, {}, true);
-    // Native only reports setDirty/setPending for rule attributes holding a value.
+    // Native only reports setPending/setDirty for rule attributes holding a value.
     if (traceTable_ && n.evaluate && n.value.has_value()) {
-        if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(id, true);
         if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(id, true);
+        if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(id, true);
     }
     markDirtyFlags(n.owner, n.flags);
     if (again || !wasDirty) propagate(id);

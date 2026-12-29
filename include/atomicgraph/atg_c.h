@@ -1017,6 +1017,10 @@ atg_status_t atg_attr_invalidate_value(atg_graph_t* graph, atg_attr_id_t attr);
 /// - Parameter attr: The attribute identifier.
 /// - Returns: `ATG_OK` on success, or an error status.
 atg_status_t atg_attr_invalidate_body(atg_graph_t* graph, atg_attr_id_t attr);
+/// Begins a traced body-modification span for `attr`.
+atg_status_t atg_attr_begin_modify(atg_graph_t* graph, atg_attr_id_t attr);
+/// Ends a traced body-modification span for `attr`.
+atg_status_t atg_attr_end_modify(atg_graph_t* graph, atg_attr_id_t attr);
 /// Explicitly registers a dependency edge from `source` to `consumer`. Each call adds one more, apart from the one that
 /// the rule has if it reads `source`.
 /// - Parameter graph: The graph used by this operation.

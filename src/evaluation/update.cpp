@@ -26,10 +26,28 @@ constexpr unsigned maxRuns = 3;
 } // namespace
 
 namespace atg {
+void Graph::markDirectOutputsPending(Id source) {
+    if (!traceTable_ || !traceTable_->nodeSetEdgePending) return;
+    for (auto out : node(source).outputs) {
+        if (!contains(out)) continue;
+        auto& consumer = nodes_.at(out.index());
+        if (consumer.kind != NodeKind::direct) continue;
+        for (auto& e : consumer.inputs) {
+            if (e.source == source && !e.changed) {
+                e.changed = true;
+                traceTable_->nodeSetEdgePending(out, source, true);
+                break;
+            }
+        }
+    }
+}
 bool Graph::commitValue(Id id, std::any value) {
     auto& n = node(id);
     if (std::type_index(value.type()) != n.type) throw std::invalid_argument(std::string("Rule returned ") + value.type().name() + " instead of " + n.type.name() + " at " + std::to_string(id.index()));
-    if (n.value.has_value() && n.equal(n.value, value)) return false;
+    if (n.value.has_value() && n.equal(n.value, value)) {
+        if (traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, value);
+        return false;
+    }
     if (!n.valueReservation.size)
         n.valueReservation = subgraph(n.owner).zone.allocate(n.valueLayout.reservation().size, n.valueLayout.reservation().alignment);
     if (!n.value.has_value() && n.needsInitialUpdate) { n.dirty = true; n.force = true; }
@@ -38,6 +56,7 @@ bool Graph::commitValue(Id id, std::any value) {
     if (!traces_.empty()) emitTrace(TraceEventKind::setValue, id, {}, true);
     // The pointer addresses the stored std::any, which outlives the callback.
     if (traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
+    markDirectOutputsPending(id);
     // The views compare both values, and show the new one before anybody hears that the other one is gone.
     recordViewChanges(id, value);
     value.reset();
@@ -66,7 +85,7 @@ void Graph::propagate(Id id) {
             }
         }
     };
-    auto mark = [&](Id next, bool mainThread, Id from) {
+    auto mark = [&](Id next, bool mainThread, Id) {
         if (!contains(next)) return false;
         auto& n = nodes_.at(next.index());
         const bool direct = n.kind == NodeKind::direct;
@@ -87,12 +106,10 @@ void Graph::propagate(Id id) {
             ++invalidationCount_;
             markDirtyFlags(n.owner, n.flags);
             if (!traces_.empty() && n.kind == NodeKind::direct) emitTrace(TraceEventKind::markDirty, next, id, true);
-            // Native only reports setDirty/setPending for rule attributes holding a value.
-            if (traceTable_ && n.evaluate && n.value.has_value()) {
-                if (traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(next, true);
-                if (traceTable_->nodeSetPending) traceTable_->nodeSetPending(next, true);
+            // Native only reports setDirty for rule attributes holding a value during propagation.
+            if (traceTable_ && n.evaluate && n.value.has_value() && traceTable_->nodeSetDirty) {
+                traceTable_->nodeSetDirty(next, true);
             }
-            if (traceTable_ && traceTable_->nodeSetEdgePending) traceTable_->nodeSetEdgePending(next, from, true);
         }
         // Native stops the walk at already-dirty nodes: only newly dirtied readers,
         // main-thread flag transitions, and MUTABLE INDIRECTS continue the traversal
@@ -207,7 +224,7 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         bool changed = false, started = false, cancelled = false;
         Push as = Push::input;
         // Of a view, or of a rule that is already running and needs itself.
-        bool view = false, again = false;
+        bool view = false, again = false, tracedBegin = false;
         // An indirect frame brings its dependency and its source up to date once each.
         bool dependencyUpdated = false, sourceUpdated = false;
         Id waiting, prefetched;
@@ -236,13 +253,18 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         };
         // To read a rule is an update, and the inputs that it brings up to date before it runs are part of it. Its function
         // is looked at first, also for an input: it is needed soon, and in a long chain it is not in the cache.
-        if (const auto& pushed = node(id); pushed.evaluate && pushed.kind == NodeKind::direct && as != Push::input)
+        const auto& pushed = node(id);
+        if (pushed.evaluate && pushed.kind == NodeKind::direct && as != Push::input)
             ++updateCount_;
+        const bool tracedBegin = as == Push::read && pushed.kind == NodeKind::direct && pushed.evaluate
+            && traceTable_ && traceTable_->beginNodeUpdate;
+        if (tracedBegin) traceTable_->beginNodeUpdate(id);
         bool again = false;
         if (times) {
             again = node(id).kind == NodeKind::direct;
             if (again && hasValueInCycle(id)) {
                 countRead(node(id));
+                if (tracedBegin && traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(id, false);
                 return false;
             }
             // A view can be needed again each time that one of the two it follows runs.
@@ -253,7 +275,6 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         stack.back().again = again;
         stack.back().as = as;
         // It has to run even if in the meantime, in a cycle, its rule runs and gives a value.
-        const auto& pushed = node(id);
         countRead(pushed);
         stack.back().changed = pushed.force || !pushed.value.has_value();
         stack.back().view = pushed.kind != NodeKind::direct;
@@ -262,17 +283,24 @@ void Graph::update(Id target, bool dependenciesUpdated) {
             && std::all_of(stack.begin(), stack.end(), [](const Frame& f) { return f.view; });
         stack.back().cyclesBefore = cycleCount_;
         stack.back().propagationEpoch = propagationEpoch_;
+        stack.back().tracedBegin = tracedBegin;
         maxDepth_ = std::max(maxDepth_, stack.size());
         return true;
     };
+    std::vector<Id>* deferredEnds = nullptr;
     auto pop = [&] {
         const auto id = stack.back().id;
+        const bool tracedBegin = stack.back().tracedBegin;
         if (contains(id)) {
             auto& attribute = node(id);
             if (!attribute.dirty && !attribute.requiresMainThread) attribute.mainThreadDirty = false;
             nodes_.leaveStack(id.index());
         }
         stack.pop_back();
+        if (tracedBegin && traceTable_ && traceTable_->endNodeUpdate) {
+            if (deferredEnds) deferredEnds->push_back(id);
+            else traceTable_->endNodeUpdate(id, false);
+        }
     };
     static constexpr ActiveUpdate::Frames functions{
         [](void* frames) {
@@ -328,7 +356,6 @@ void Graph::update(Id target, bool dependenciesUpdated) {
                 // Without any value it has to run all the same. One that had to run anyway still has to.
                 if (f.cancelled && (n.value.has_value() || takeInitialValue(f.id))) {
                     n.dirty = true; n.cancelledUpdate = true;
-                    if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, false);
                     pop(); continue;
                 }
                 bool pushed = false;
@@ -372,6 +399,7 @@ void Graph::update(Id target, bool dependenciesUpdated) {
                 if (pushed) continue;
                 if (!n.evaluate || (!n.force && !f.changed && n.value.has_value())) {
                     bool wasDirty = n.dirty;
+                    bool wasForce = n.force;
                     bool newDirty = n.evaluate && f.propagationEpoch != propagationEpoch_
                         && std::any_of(n.inputs.begin(), n.inputs.end(), [&](const auto& edge) {
                             const auto source = producerOf(edge.source);
@@ -389,6 +417,8 @@ void Graph::update(Id target, bool dependenciesUpdated) {
                     n.force = false; n.bodyModified &= newDirty;
                     n.cancelledUpdate = false;
                     if (wasDirty && !n.dirty && (n.evaluate || initialExternal) && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+                    if (wasDirty && !n.dirty && n.evaluate && traceTable_ && traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(f.id, false);
+                    if (wasForce && !n.force && n.evaluate && traceTable_ && traceTable_->nodeSetPending) traceTable_->nodeSetPending(f.id, false);
                     pop(); continue;
                 }
                 if (mainThreadHandler_ && n.requiresMainThread) return false;
@@ -396,7 +426,6 @@ void Graph::update(Id target, bool dependenciesUpdated) {
                 f.changeCountBefore = changeCount_;
                 if (!traces_.empty()) emitTrace(TraceEventKind::beginUpdateAttribute, f.id);
                 f.context = std::make_unique<Context>(*this, f.id);
-                if (traceTable_ && traceTable_->beginNodeUpdate) traceTable_->beginNodeUpdate(f.id);
                 if (traceTable_ && traceTable_->beginValueUpdate) traceTable_->beginValueUpdate(f.id);
                 f.task.emplace(n.evaluate(*f.context)); f.started = true;
             }
@@ -440,7 +469,6 @@ void Graph::update(Id target, bool dependenciesUpdated) {
             // In a cycle, a view may have been read before with the value of another run.
             if (committed && cycleCount_ != f.cyclesBefore) refreshViews(f.id);
             if (traceTable_ && traceTable_->endValueUpdate) traceTable_->endValueUpdate(f.id, committed);
-            if (traceTable_ && traceTable_->endNodeUpdate) traceTable_->endNodeUpdate(f.id, committed);
             if (!traces_.empty()) emitTrace(TraceEventKind::updateAttribute, f.id, {}, committed || (changeCount_ != f.changeCountBefore));
             if (!n.value.has_value()) throw std::logic_error("Rule produced no value");
             bool anySourceStillDirty = false;
@@ -492,11 +520,14 @@ void Graph::update(Id target, bool dependenciesUpdated) {
             // What is read from now on is for the next run, or for the one of the same rule that this one is inside of.
             if (!f.cancelled) for (auto& e : n.inputs) e.read = false;
             bool wasDirty = n.dirty;
+            bool wasForce = n.force;
             if (nodeTracked(f.id.index()) && wasDirty != (f.cancelled || anySourceStillDirty))
                 std::fprintf(stderr, "[node %u] dirty->%d by frame-complete\n", f.id.index(), (int)(f.cancelled || anySourceStillDirty));
             n.dirty = f.cancelled || anySourceStillDirty; n.force = false; n.bodyModified &= n.dirty;
             n.cancelledUpdate = f.cancelled;
             if (wasDirty && !n.dirty && !traces_.empty()) emitTrace(TraceEventKind::markDirty, f.id, {}, false);
+            if (wasDirty && !n.dirty && traceTable_ && traceTable_->nodeSetDirty) traceTable_->nodeSetDirty(f.id, false);
+            if (wasForce && !n.force && traceTable_ && traceTable_->nodeSetPending) traceTable_->nodeSetPending(f.id, false);
             pop();
         }
         return true;
@@ -505,7 +536,14 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         // The rest of what this read needs goes with it.
         auto base = stack.size() - 1;
         while (stack[base].as != Push::read) --base;
+        std::vector<Id> ended;
+        auto* previousDeferred = deferredEnds;
+        deferredEnds = &ended;
         runInMainThread([&] { run(base); });
+        deferredEnds = previousDeferred;
+        if (traceTable_ && traceTable_->endNodeUpdate) {
+            for (auto id : ended) traceTable_->endNodeUpdate(id, false);
+        }
     }
 }
 void Graph::runInMainThread(const std::function<void()>& rest) {

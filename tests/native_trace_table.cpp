@@ -300,11 +300,16 @@ int main() {
         cancel = false;
         rec.clear();
         CHECK(g.value(reader) == 51);
-        bool sawCommittedEnd = false;
-        for (const auto& [attribute, changed] : rec.endNodeUpdate) {
-            if (attribute == reader.id && changed) sawCommittedEnd = true;
+        bool sawNodeEnd = false;
+        for (const auto& [attribute, status] : rec.endNodeUpdate) {
+            if (attribute == reader.id && !status) sawNodeEnd = true;
         }
-        CHECK(sawCommittedEnd);
+        CHECK(sawNodeEnd);
+        bool sawCommittedValue = false;
+        for (const auto& [attribute, changed] : rec.endValueUpdate) {
+            if (attribute == reader.id && changed) sawCommittedValue = true;
+        }
+        CHECK(sawCommittedValue);
     }
 
     // 9. begin/endValueUpdate: an equal recompute reports no change.

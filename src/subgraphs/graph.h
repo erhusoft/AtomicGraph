@@ -903,6 +903,15 @@ public:
     /// Returns the function of rule attribute `id` if it is an `F`, or null.
     template<class F> const F* ruleFunction(Id id) const { return node(id).evaluate.template target<F>(); }
     /// Mutates the stored body of attribute `id`, optionally invalidating it, and emits a trace.
+    void markDirectOutputsPending(Id source);
+    void beginModify(Id id) {
+        node(id);
+        if (traceTable_ && traceTable_->beginModifyNode) traceTable_->beginModifyNode(id);
+    }
+    void endModify(Id id) {
+        if (!traces_.empty()) emitTrace(TraceEventKind::mutateBody, id);
+        if (traceTable_ && traceTable_->endModifyNode) traceTable_->endModifyNode(id);
+    }
     void mutateBody(Id id, const std::function<void(std::any&)>& mutator, bool invalidating = true);
     /// Typed overload of ``mutateBody`` that mutates `std::any_cast<T&>(body)` in place.
     template<class T, class F> void mutateBody(Id id, F&& mutator) {
@@ -1022,8 +1031,8 @@ public:
         n.equal = [](const std::any& a, const std::any& b) {
             return std::any_cast<const T&>(a) == std::any_cast<const T&>(b);
         };
-        if (traceTable_ && traceTable_->nodeAdded) traceTable_->nodeAdded(id);
         if (!n.reused && traceTable_ && traceTable_->nodeSetValue) traceTable_->nodeSetValue(id, n.value);
+        if (traceTable_ && traceTable_->nodeAdded) traceTable_->nodeAdded(id);
         return {id};
     }
     /// Creates a mutable input attribute in the thread-local current subgraph.

@@ -129,7 +129,9 @@ public struct Attribute<Value>: Hashable {
     ///   - invalidating: Whether to invalidate the attribute after mutation.
     ///   - body: The mutation closure.
     public func mutateBody<Body>(as bodyType: Body.Type, invalidating: Bool, _ body: (inout Body) -> Void) {
+        atgCheck(atg_attr_begin_modify(graph.handle, id))
         RuleRecord.of(id, in: graph)?.mutate(as: bodyType, body)
+        atgCheck(atg_attr_end_modify(graph.handle, id))
         if invalidating {
             atgCheck(atg_attr_invalidate_body(graph.handle, id))
         }
