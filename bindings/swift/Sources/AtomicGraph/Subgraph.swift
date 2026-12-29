@@ -115,7 +115,7 @@ public struct Subgraph: Hashable {
     @discardableResult
     public func apply<Result>(_ body: () throws -> Result) rethrows -> Result {
         let prev = Subgraph.current
-        Subgraph.current = self
+        Subgraph.current = isValid ? self : nil
         defer { Subgraph.current = prev }
         return try body()
     }
