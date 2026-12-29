@@ -99,7 +99,7 @@ void aHandlerThatFails() {
     f.read(main, 2, {"asked", "main", "done"}, 2);
 }
 
-/// What the handler does by itself is no part of the read that waits.
+/// What the handler reads while a rule waits is recorded as an input of that rule (matching AttributeGraph).
 void whatTheHandlerDoes() {
     Fixture f;
     const auto a = f.g.input<int>(f.g.root(), 1), b = f.g.input<int>(f.g.root(), 1);
@@ -111,8 +111,8 @@ void whatTheHandlerDoes() {
         CHECK(f.g.value(other) == 2 && f.g.value(main) == 1);
         f.g.set(b, 3);
     }, [&] { CHECK(f.g.value(main) == 1); });
-    CHECK((f.log == std::vector<std::string>{"other", "main", "other"}));
-    CHECK(!hasFlag(f.g.valueState(main.id), ValueState::dirty) && hasFlag(f.g.valueState(other.id), ValueState::dirty));
+    CHECK((f.log == std::vector<std::string>{"other", "other", "main"}));
+    CHECK(hasFlag(f.g.valueState(main.id), ValueState::dirty) && hasFlag(f.g.valueState(other.id), ValueState::dirty));
     f.g.verify();
 }
 

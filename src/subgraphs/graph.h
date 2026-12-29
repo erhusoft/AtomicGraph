@@ -94,7 +94,7 @@ class Graph {
     Id writing_;
     std::size_t maxDepth_ = 0;
     std::uint64_t listCounter_ = 0;
-    bool updating_ = false, invalidating_ = false, ending_ = false, invalidated_ = false, needsUpdate_ = false;
+    bool updating_ = false, invalidating_ = false, ending_ = false, invalidated_ = false, needsUpdate_ = false, inMainHandler_ = false;
     /// An update under way and the one that was left aside for it to run, if any.
     struct ActiveUpdate {
         /// What is asked of its frames, whose type only the evaluation knows.
@@ -287,7 +287,7 @@ class Graph {
     /// Propagates dirtiness from a changed attribute.
     void propagate(Id id);
     /// Asks the handler of the main thread to run the rest of an update.
-    void runInMainThread(const std::function<void()>& rest);
+    void runInMainThread(Id waiting, const std::function<void()>& rest);
     /// Commits a value and reports whether it changed.
     bool commitValue(Id id, std::any value);
     /// Tells of a cycle, and gives an attribute that needs itself the value to go on with if it has none.
@@ -930,7 +930,13 @@ public:
     /// Reads the value of `a`, lazily updating it if dirty (for external reads outside rules).
     template<class T> T value(Attribute<T> a) {
         if (invalidated_) throw std::logic_error("Graph invalidated");
-        if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+        if (updating_) {
+            if (evaluating_ && activeUpdate_ && activeUpdate_->outsideRun) {
+                readInput(evaluating_, a.id);
+                return stored(a);
+            }
+            throw std::logic_error("Use co_await Context::read inside rules");
+        }
         noteExternalRead();
         auto& n = node(a.id);
         if (n.kind == NodeKind::direct) {
@@ -986,7 +992,7 @@ public:
     template<class T> void set(Attribute<T> a, T value) {
         if (node(a.id).kind != NodeKind::direct) throw std::logic_error("Non-direct attribute");
         if (node(a.id).type != typeid(T)) throw std::invalid_argument("Invalid value type");
-        if (evaluating_ && !node(a.id).terminalOutputs.empty())
+        if (evaluating_ && !inMainHandler_ && !node(a.id).terminalOutputs.empty())
             throw std::logic_error("Cannot write a value with readers during evaluation");
         const auto outer = std::exchange(writing_, a.id);
         struct Reset { Id& writing; Id outer; ~Reset() { writing = outer; } } reset{writing_, outer};

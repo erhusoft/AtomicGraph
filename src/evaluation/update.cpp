@@ -539,14 +539,14 @@ void Graph::update(Id target, bool dependenciesUpdated) {
         std::vector<Id> ended;
         auto* previousDeferred = deferredEnds;
         deferredEnds = &ended;
-        runInMainThread([&] { run(base); });
+        runInMainThread(stack.back().id, [&] { run(base); });
         deferredEnds = previousDeferred;
         if (traceTable_ && traceTable_->endNodeUpdate) {
             for (auto id : ended) traceTable_->endNodeUpdate(id, false);
         }
     }
 }
-void Graph::runInMainThread(const std::function<void()>& rest) {
+void Graph::runInMainThread(Id waiting, const std::function<void()>& rest) {
     // Meanwhile there is none to ask.
     struct RestoreHandler {
         std::function<void(const std::function<void()>&)>& slot;
@@ -554,15 +554,26 @@ void Graph::runInMainThread(const std::function<void()>& rest) {
         ~RestoreHandler() { slot = std::move(handler); }
     } saved{mainThreadHandler_, std::exchange(mainThreadHandler_, {})};
     bool ran = false;
-    withoutUpdate([&] {
+    withUpdate(waiting, [&] {
+        struct HandlerFlag {
+            bool& flag;
+            bool previous;
+            ~HandlerFlag() { flag = previous; }
+        } handlerFlag{inMainHandler_, std::exchange(inMainHandler_, true)};
         saved.handler([&] {
             if (std::exchange(ran, true)) return;
             ++mainThreadUpdateCount_;
+            inMainHandler_ = false;
+            updating_ = true;
+            evaluating_ = {};
+            activeUpdate_ = activeUpdate_ ? activeUpdate_->outer : nullptr;
             struct Leave {
                 Graph& graph;
-                ~Leave() { graph.clearUpdate(); }
+                ~Leave() {
+                    graph.updating_ = false;
+                    graph.evaluating_ = {};
+                }
             } leave{*this};
-            setUpdate({true, {}});
             rest();
         });
     });

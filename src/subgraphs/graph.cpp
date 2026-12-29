@@ -306,7 +306,13 @@ void Graph::prefetchValue(Id id, bool dependenciesUpdated) {
 
 void Graph::prepareExternalRead(Id id) {
     if (invalidated_) throw std::logic_error("Graph invalidated");
-    if (updating_) throw std::logic_error("Use co_await Context::read inside rules");
+    if (updating_) {
+        if (evaluating_ && activeUpdate_ && activeUpdate_->outsideRun) {
+            readInput(evaluating_, id);
+            return;
+        }
+        throw std::logic_error("Use co_await Context::read inside rules");
+    }
     noteExternalRead();
     const auto& n = node(id);
     bool dependenciesUpdated = false;
