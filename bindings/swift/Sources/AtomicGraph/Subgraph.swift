@@ -38,17 +38,25 @@ public struct Subgraph: Hashable {
     /// The subgraph identifier within `graph`.
     public var id: atg_subgraph_id_t { holder.id }
 
-    private static let currentKey = "SwiftAttributeGraph.Subgraph.current"
+    /// What a thread keeps as its current subgraph.
+    private final class Current {
+        let subgraph: Subgraph
+        init(_ subgraph: Subgraph) { self.subgraph = subgraph }
+    }
+
+    /// Keeps a `Current`, retained, which is let go of when the thread ends.
+    private static let currentSlot = ThreadLocalPointer(holdsObjects: true)
 
     /// The subgraph used for attribute creation on the current thread; `apply(_:)` restores the previous value.
     public static var current: Subgraph? {
-        get { Thread.current.threadDictionary[currentKey] as? Subgraph }
+        get {
+            guard let pointer = currentSlot.value else { return nil }
+            return Unmanaged<Current>.fromOpaque(pointer).takeUnretainedValue().subgraph
+        }
         set {
-            if let newValue {
-                Thread.current.threadDictionary[currentKey] = newValue
-            } else {
-                Thread.current.threadDictionary.removeObject(forKey: currentKey)
-            }
+            let old = currentSlot.value
+            currentSlot.value = newValue.map { Unmanaged.passRetained(Current($0)).toOpaque() }
+            if let old { Unmanaged<Current>.fromOpaque(old).release() }
         }
     }
 

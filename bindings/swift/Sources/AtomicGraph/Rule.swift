@@ -9,25 +9,12 @@ import Foundation
 /// The address of the running evaluation of each thread, or that of the one left aside, with its lowest bit set. Every read
 /// of an attribute looks at it.
 private enum ThreadSlot {
-    #if canImport(Darwin) || canImport(Glibc)
-    private static let key: pthread_key_t = {
-        var key = pthread_key_t()
-        guard pthread_key_create(&key, nil) == 0 else { preconditionFailure("AtomicGraph: no thread keys left") }
-        return key
-    }()
+    private static let slot = ThreadLocalPointer()
 
     static var object: UnsafeMutableRawPointer? {
-        get { pthread_getspecific(key) }
-        set { pthread_setspecific(key, newValue) }
+        get { slot.value }
+        set { slot.value = newValue }
     }
-    #else
-    private static let key = "AtomicGraph.ActiveEvalContext"
-
-    static var object: UnsafeMutableRawPointer? {
-        get { (Thread.current.threadDictionary[key] as? UInt).flatMap(UnsafeMutableRawPointer.init(bitPattern:)) }
-        set { Thread.current.threadDictionary[key] = newValue.map { UInt(bitPattern: $0) } }
-    }
-    #endif
 }
 
 /// An update of a graph that is under way in a thread, whether a rule runs in it or not.
