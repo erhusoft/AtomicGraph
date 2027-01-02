@@ -845,15 +845,17 @@ public:
     ///
     /// The input is there before `source` is up to date: in a cycle the rule may run again meanwhile, and leave it out.
     /// Only for a reader that is up to date it comes after, so that what changes then is not new for it.
-    void readInput(Id reader, Id source) {
+    /// A reader that does not prefetch `source` updates it only when it reads it, not before its rule runs; it runs again
+    /// whenever `source` was invalidated.
+    void readInput(Id reader, Id source, bool prefetches = true) {
         const auto update = [&](bool tells) {
             if (tells && needsUpdate_) drainUpdateCallbacks();
             withoutUpdate([&] { prefetchValue(source); });
         };
-        if (!node(reader).dirty && findInput(node(reader), source).index == std::string::npos) update(true);
+        if (!node(reader).dirty && findInput(node(reader), source, prefetches).index == std::string::npos) update(true);
         const auto& n = node(source);
         const bool outdated = n.dirty || n.pendingView || !n.hasValue();
-        recordDynamicRead(reader, source);
+        recordDynamicRead(reader, source, prefetches);
         const bool begins = needsUpdate_ && hasDependencyBehind(source);
         if (!outdated && !begins) return;
         // A view is out of date until it is read, but there may be nothing to run behind it.

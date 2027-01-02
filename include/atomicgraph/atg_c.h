@@ -479,6 +479,19 @@ atg_status_t atg_eval_read(
     atg_type_id_t expected_type,
     void* out_value);
 
+/// Reads an attribute like `atg_eval_read`, but the rule does not bring it up to date before it runs: it is brought up to
+/// date when it is read, and the rule runs again whenever it was invalidated, even if its value ends up the same.
+/// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.
+/// - Parameter attr: The attribute identifier.
+/// - Parameter expected_type: The expected registered value type.
+/// - Parameter out_value: Uninitialized caller storage for a copied value; destroy it with the type callback when populated.
+/// - Returns: `ATG_OK` on success, or an error status.
+atg_status_t atg_eval_read_unprefetched(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    void* out_value);
+
 /// Polls a dependency during resumable rule evaluation.
 /// Destroy the copied value only when `out_ready` is true.
 /// - Parameter ctx: The context used by this operation; evaluation contexts are borrowed for one callback.

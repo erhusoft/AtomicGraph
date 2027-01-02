@@ -101,7 +101,8 @@ namespace {
 /// Brings an attribute up to date and records that `reader` read it.
 /// - Parameter out: Receives the stored value, which stays where it is until the graph is used again.
 atg_status_t readStoredFor(
-    atg_graph_t* g, atg::Id reader, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
+    atg_graph_t* g, atg::Id reader, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out,
+    bool prefetches = true) {
     if (attr == ATG_ATTR_NIL) return setError(ATG_ERR_INVALID_HANDLE, "nil attribute");
     const auto id = toId(attr);
     if (!g->graph.contains(id)) return setError(ATG_ERR_INVALID_HANDLE, "invalid or dead attribute");
@@ -117,7 +118,7 @@ atg_status_t readStoredFor(
             if (it->type != expected_type) return setError(ATG_ERR_TYPE_MISMATCH, "expected_type mismatch");
         }
         if (id == reader) return setError(ATG_ERR_CYCLE, "self-referential attribute cycle");
-        g->graph.readInput(reader, id);
+        g->graph.readInput(reader, id, prefetches);
         *out = &g->graph.stored(attribute);
         return ATG_OK;
     } catch (const std::exception& ex) {
@@ -125,9 +126,10 @@ atg_status_t readStoredFor(
     }
 }
 
-atg_status_t readStored(atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out) {
+atg_status_t readStored(
+    atg_eval_ctx_t* ctx, atg_attr_id_t attr, atg_type_id_t expected_type, const CValue** out, bool prefetches = true) {
     if (!ctx || !ctx->owner) return setError(ATG_ERR_INVALID_ARG, "eval ctx is null");
-    return readStoredFor(ctx->owner, ctx->selfId, attr, expected_type, out);
+    return readStoredFor(ctx->owner, ctx->selfId, attr, expected_type, out, prefetches);
 }
 } // namespace
 
@@ -162,6 +164,23 @@ atg_status_t atg_eval_read(
     void* out_value) {
     const CValue* stored = nullptr;
     const auto status = readStored(ctx, attr, expected_type, &stored);
+    if (status != ATG_OK) return status;
+    if (stored->type->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
+    try {
+        stored->type->copyInit(out_value, stored->ptr);
+        return ATG_OK;
+    } catch (const std::exception& ex) {
+        return translateException(ex);
+    }
+}
+
+atg_status_t atg_eval_read_unprefetched(
+    atg_eval_ctx_t* ctx,
+    atg_attr_id_t attr,
+    atg_type_id_t expected_type,
+    void* out_value) {
+    const CValue* stored = nullptr;
+    const auto status = readStored(ctx, attr, expected_type, &stored, false);
     if (status != ATG_OK) return status;
     if (stored->type->size > 0 && !out_value) return setError(ATG_ERR_INVALID_ARG, "out_value is null");
     try {

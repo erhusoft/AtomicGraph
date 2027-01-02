@@ -147,6 +147,17 @@ final class ActiveEvalContext: ThreadUpdate {
             return value.move()
         }
     }
+
+    func readUnprefetched<T>(_ attr: Attribute<T>) -> T {
+        reads &+= 1
+        if isForeign(attr.id) { return readForeign(attr) }
+        let tid = graph.typeID(for: T.self)
+        return withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { buffer in
+            let value = buffer.baseAddress!
+            atgCheck(atg_eval_read_unprefetched(cCtx, attr.id, tid, value))
+            return value.move()
+        }
+    }
 }
 
 /// In which threads a rule can run.

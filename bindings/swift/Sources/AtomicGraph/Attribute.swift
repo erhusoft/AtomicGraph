@@ -77,6 +77,16 @@ public struct Attribute<Value>: Hashable {
         }
     }
 
+    /// The value, read as ``value`` reads it; but the rule that reads it does not bring it up to date before it runs. It is
+    /// brought up to date when it is read, and the rule runs again whenever it was invalidated, even if its value ends up
+    /// the same.
+    public var unprefetchedValue: Value {
+        if let ctx = ActiveEvalContext.current {
+            return ctx.readUnprefetched(self)
+        }
+        return value
+    }
+
     /// Reads the value outside any rule without tracking a dependency.
     public var wrappedValue: Value {
         get { value }
